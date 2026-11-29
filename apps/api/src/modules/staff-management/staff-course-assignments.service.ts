@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import {
   CONTROL_COURSE_ENTRY_PERMISSIONS,
   MAX_COURSE_DOCTORS,
+  type ControlCourseScope,
 } from '@student-portal/shared';
 import { InjectModel } from '@nestjs/mongoose';
 import { Types, type ClientSession, type Model } from 'mongoose';
@@ -52,7 +53,9 @@ export class StaffCourseAssignmentsService {
     const [items, total] = await Promise.all([
       this.courses
         .find(filter)
-        .select('_id code name nameAr nameEn level')
+        .select(
+          '_id code name nameAr nameEn level academicLevel semester curricula isActive',
+        )
         .sort({ code: 1, _id: 1 })
         .skip((query.page - 1) * query.limit)
         .limit(query.limit)
@@ -60,6 +63,49 @@ export class StaffCourseAssignmentsService {
       this.courses.countDocuments(filter),
     ]);
     return { items, totalPages: Math.ceil(total / query.limit) };
+  }
+
+  async validateControlCourseScopes(scopes: ControlCourseScope[]) {
+    if (!scopes.length) return [];
+    const normalized = scopes.map(({ courseId, academicYear, semester }) => ({
+      courseId: courseId.toLowerCase(),
+      academicYear,
+      semester,
+    }));
+    const keys = new Set(
+      normalized.map(({ courseId, academicYear, semester }) =>
+        [courseId, academicYear, semester].join(':'),
+      ),
+    );
+    if (keys.size !== normalized.length) {
+      throw new BadRequestException('Duplicate Control course assignment');
+    }
+    const courses = await this.courses
+      .find({
+        _id: { $in: normalized.map(({ courseId }) => courseId) },
+        isActive: { $ne: false },
+      })
+      .select('_id semester curricula')
+      .lean();
+    const byId = new Map(courses.map((course) => [String(course._id), course]));
+    for (const { courseId, semester, academicYear } of normalized) {
+      const [start, end] = academicYear.split('-').map(Number);
+      const course = byId.get(courseId);
+      if (
+        end !== start + 1 ||
+        !course ||
+        !(course.curricula?.length
+          ? course.curricula.some(
+              (placement) => placement.semester === semester,
+            )
+          : course.semester === semester)
+      ) {
+        throw new BadRequestException(
+          'Course, year, or semester is invalid for a Control assignment',
+        );
+      }
+    }
+    return normalized;
   }
 
   async listGradeEntryCourseIds(staffId: string): Promise<string[]> {

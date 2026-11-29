@@ -914,6 +914,8 @@ export class CoursesService {
     if (!caller || caller.role === 'admin') return;
     if (
       caller.role === 'staff' &&
+      caller.staffType !== 'control' &&
+      caller.permissions?.includes(PERMISSIONS.CONTROL_SCOPE_ALL) &&
       caller.permissions?.includes(PERMISSIONS.CONTROL_ACCESS) &&
       caller.permissions?.includes(PERMISSIONS.CONTROL_STAFF_ENTRY_MANAGE)
     ) {
@@ -3687,14 +3689,43 @@ export class CoursesService {
    */
   async getCourseEnrolledStudents(
     courseId: string,
-    options: { academicYear?: string; semester?: string; search?: string } = {},
+    options: {
+      academicYear?: string;
+      semester?: string;
+      search?: string;
+      approvedOnly?: boolean;
+    } = {},
+    caller?: AuthenticatedUser,
   ) {
     const course = await this.findOne(courseId);
     const codeUpper = course.code.toUpperCase();
     const codeLower = course.code.toLowerCase();
+    if (
+      caller?.role === 'staff' &&
+      isTeachingStaff(caller.staffType) &&
+      !isAssignedToCourse(course, caller._id)
+    ) {
+      const term =
+        options.academicYear &&
+        options.academicYear !== 'all' &&
+        options.semester &&
+        options.semester !== 'all';
+      if (
+        !term ||
+        !(await this.attendanceAssignments?.exists({
+          staffId: caller._id,
+          courseCode: codeUpper,
+          academicYear: options.academicYear,
+          semester: options.semester,
+          isActive: true,
+        }))
+      )
+        throw new ForbiddenException('Course is outside your assigned scope');
+    }
 
     const query: Record<string, any> = {
-      courses: { $in: [codeUpper, course.code, codeLower] },
+      courses: { $in: [codeUpper, course.code, codeLower, courseId] },
+      ...(options.approvedOnly ? { status: 'approved' } : {}),
     };
     if (options.academicYear && options.academicYear !== 'all') {
       query.academicYear = options.academicYear;
@@ -3782,9 +3813,18 @@ export class CoursesService {
    */
   async exportCourseEnrolledStudents(
     courseId: string,
-    options: { academicYear?: string; semester?: string } = {},
+    options: {
+      academicYear?: string;
+      semester?: string;
+      approvedOnly?: boolean;
+    } = {},
+    caller?: AuthenticatedUser,
   ): Promise<{ buffer: Buffer; filename: string; contentType: string }> {
-    const data = await this.getCourseEnrolledStudents(courseId, options);
+    const data = await this.getCourseEnrolledStudents(
+      courseId,
+      options,
+      caller,
+    );
     const { course, students } = data;
 
     const workbook = new ExcelJS.Workbook();

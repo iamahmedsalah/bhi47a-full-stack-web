@@ -127,7 +127,19 @@ export default function AdminSidebar() {
       key: "admissions",
       href: `/${locale}/admin/admissions`,
       icon: <CalendarDays className="h-5 w-5" />,
-      permissions: [PERMISSIONS.ADMISSIONS_PERIODS_READ, PERMISSIONS.ADMISSIONS_PERIODS_MANAGE, PERMISSIONS.STUDENT_CODES_READ, PERMISSIONS.ADMISSIONS_REQUESTS_READ, PERMISSIONS.ADMISSIONS_ACCESS_MANAGE, PERMISSIONS.ADMISSIONS_GROUPS_MANAGE, PERMISSIONS.ADMISSIONS_POLICY_MANAGE, PERMISSIONS.ADMISSIONS_MINISTRY_MANAGE, PERMISSIONS.TUITION_READ],
+      permission: PERMISSIONS.ADMISSIONS_ACCESS,
+    },
+    {
+      key: "studentCodes",
+      href: `/${locale}/admin/student-codes`,
+      icon: <CalendarDays className="h-5 w-5" />,
+      permission: PERMISSIONS.STUDENT_CODES_READ,
+    },
+    {
+      key: "financialSettlements",
+      href: `/${locale}/admin/tuition/settlements`,
+      icon: <CalendarDays className="h-5 w-5" />,
+      permission: PERMISSIONS.TUITION_READ,
     },
     {
       key: "academicEmails",
@@ -204,6 +216,10 @@ export default function AdminSidebar() {
       icon: <ShieldCheck className="h-5 w-5" />,
     },
   ].filter((item) => {
+    if (
+      item.key === "financialSettlements" &&
+      (user?.role === "admin" || user?.permissions?.includes(PERMISSIONS.ADMISSIONS_ACCESS))
+    ) return false;
     if (user?.role === "admin") return true;
     if (item.adminOnly) return false;
 

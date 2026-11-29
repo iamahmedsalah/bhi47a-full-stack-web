@@ -131,7 +131,7 @@ function StudentsPageContent() {
   const locale = params.locale as string;
   const queryClient = useQueryClient();
   const { user } = useAuth();
-  const isDoctor = user?.role === 'staff' && user?.staffType === 'doctor';
+  const canExportStudents = user?.role === 'admin' || user?.permissions?.includes(PERMISSIONS.STUDENTS_EXPORT);
 
   const {
     page,
@@ -175,14 +175,9 @@ function StudentsPageContent() {
   const canViewSensitiveStudentData = Boolean(
     isAdmin || user?.permissions?.includes('students.view_national_id'),
   );
-  const canManageTuition = Boolean(
-    isAdmin ||
-      user?.permissions?.includes('tuition.read') ||
-      user?.permissions?.includes('tuition.write'),
-  );
-  const canWriteTuition = Boolean(
-    isAdmin || user?.permissions?.includes('tuition.write'),
-  );
+  const canManageTuition = isAdmin || user?.permissions?.includes(PERMISSIONS.TUITION_READ) === true;
+  const canWriteTuition = isAdmin || user?.permissions?.includes(PERMISSIONS.TUITION_STATUS_MANAGE) === true;
+  const canImportTuition = isAdmin || user?.permissions?.includes(PERMISSIONS.TUITION_STATUS_IMPORT) === true;
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
@@ -511,13 +506,9 @@ function StudentsPageContent() {
       <PageTitleBanner
         title={t('title')}
         icon={<Users className="h-5 w-5" />}
-        subtitle={
-          isDoctor
-            ? t('doctorSubtitle')
-            : t('subtitle')
-        }
+        subtitle={t('subtitle')}
       >
-        <Button
+        {canExportStudents && (<Button
           variant="outline"
           size="sm"
           disabled={isExporting}
@@ -553,7 +544,7 @@ function StudentsPageContent() {
             <Download className="h-3.5 w-3.5" />
           )}
           <span>{locale === 'ar' ? 'تصدير Excel' : 'Export Excel'}</span>
-        </Button>
+        </Button>)}
 
         {canResetPassword && (
           <Button
@@ -699,6 +690,7 @@ function StudentsPageContent() {
         <StudentTuitionManagement
           locale={locale}
           canWrite={canWriteTuition}
+          canImport={canImportTuition}
         />
       ) : (
         <>

@@ -17,7 +17,7 @@ export class StudentsExportController {
 
   @Get('export/excel')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.STUDENTS_READ)
+  @RequirePermissions(PERMISSIONS.STUDENTS_READ, PERMISSIONS.STUDENTS_EXPORT)
   @ApiOperation({
     summary: 'Stream students list as Excel file with constant O(1) memory',
   })
@@ -84,10 +84,7 @@ export class StudentsExportController {
     ];
 
     try {
-      const cursor = await this.studentQueryService.getExportCursor(
-        query,
-        user,
-      );
+      const cursor = this.studentQueryService.getExportCursor(query, user);
 
       for await (const student of cursor) {
         worksheet

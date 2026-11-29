@@ -1,3 +1,6 @@
+import { Type } from 'class-transformer';
+import { ValidateNested } from 'class-validator';
+import { ControlCourseScopeDto } from './control-course-scope.dto';
 import { ArrayMaxSize, IsMongoId } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
@@ -37,6 +40,14 @@ export class CreateStaffDto {
   @ArrayMaxSize(100)
   @IsMongoId({ each: true })
   gradeEntryCourseIds?: string[];
+
+  @ApiPropertyOptional({ type: [ControlCourseScopeDto] })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => ControlCourseScopeDto)
+  controlCourseScopes?: ControlCourseScopeDto[];
 
   @ApiPropertyOptional({ enum: ['admin', 'staff'], example: 'staff' })
   @IsOptional()

@@ -130,6 +130,7 @@ export function StaffManagementPage() {
             ...(isAdmin
               ? {
                   permissions: values.permissions,
+                  ...(values.controlCourseScopes !== undefined ? { controlCourseScopes: values.controlCourseScopes } : {}),
                   ...(values.gradeEntryCourseIds !== undefined
                     ? { gradeEntryCourseIds: values.gradeEntryCourseIds }
                     : {}),

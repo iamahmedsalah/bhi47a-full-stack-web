@@ -1,3 +1,5 @@
+import type { Semester } from './course-levels';
+
 export const STAFF_TYPES = {
   DOCTOR: 'doctor',
   ASSISTANT_LECTURER: 'assistant_lecturer',
@@ -263,4 +265,10 @@ export function getStaffRoleLabel(
     default:
       return isAr ? 'إداري (شؤون طلاب)' : 'Administrative Staff';
   }
+}
+
+export interface ControlCourseScope {
+  courseId: string;
+  academicYear: string;
+  semester: Semester;
 }

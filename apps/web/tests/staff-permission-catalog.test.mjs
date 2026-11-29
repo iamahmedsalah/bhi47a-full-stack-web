@@ -26,6 +26,19 @@ test('every delegatable permission appears exactly once, including grace marks',
   assert(!displayed.includes(shared.PERMISSIONS.DANGER_ZONE_DELETE_ALL));
 });
 
+test('tuition and student groups omit retired permissions from delegation', () => {
+  const { PERMISSIONS } = shared;
+  assert.deepEqual(groups.find(({ key }) => key === 'tuition').permissions, [
+    PERMISSIONS.TUITION_READ,
+    PERMISSIONS.TUITION_WRITE,
+    PERMISSIONS.TUITION_STATUS_MANAGE,
+    PERMISSIONS.TUITION_STATUS_IMPORT,
+  ]);
+  for (const retired of ['tuition.audit_read', 'tuition.export_advanced', 'students.manage_status']) {
+    assert(!shared.PERMISSION_VALUES.includes(retired));
+  }
+});
+
 test('all categories and permissions have readable Arabic and English labels', () => {
   for (const locale of ['ar', 'en']) {
     const messages = JSON.parse(fs.readFileSync(path.join(root, `apps/web/src/messages/${locale}.json`), 'utf8')).staff.permissions;

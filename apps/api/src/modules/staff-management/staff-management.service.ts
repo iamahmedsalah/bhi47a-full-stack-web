@@ -31,17 +31,27 @@ import {
   StaffAuditLogDocument,
 } from './schemas/staff-audit-log.schema';
 import {
+  CONTROL_OFFICER_UNSCOPED_PERMISSIONS,
   DOCTOR_CONTROL_DEFAULT_PERMISSIONS,
+  PERMISSIONS,
+  PERMISSION_VALUES,
   STAFF_TYPE_DEFAULT_PERMISSIONS,
   inferDoctorPrefix,
   isAcademicTeachingStaff,
   isSupportingAcademicStaff,
   type StaffType,
+  type ControlCourseScope,
+  type Permission,
   type DoctorPrefix,
 } from '@student-portal/shared';
 
+const isControlOfficerPermission = (permission: string) =>
+  !CONTROL_OFFICER_UNSCOPED_PERMISSIONS.includes(permission as Permission);
+
+const KNOWN_PERMISSIONS = new Set<string>(PERMISSION_VALUES);
+
 const STAFF_PUBLIC_PROJECTION =
-  '_id userCode name nameAr username email phone role staffType titlePrefix permissions isActive deactivatedAt deactivationReason lastLoginAt createdAt updatedAt';
+  '_id userCode name nameAr username email phone role staffType titlePrefix permissions controlCourseScopes isActive deactivatedAt deactivationReason lastLoginAt createdAt updatedAt';
 
 export interface StaffItem {
   _id: string;
@@ -55,6 +65,7 @@ export interface StaffItem {
   staffType?: StaffType;
   titlePrefix?: DoctorPrefix;
   permissions: string[];
+  controlCourseScopes?: ControlCourseScope[];
   isActive: boolean;
   deactivatedAt?: Date;
   deactivationReason?: string;
@@ -75,6 +86,7 @@ interface StaffRecord {
   staffType?: StaffType;
   titlePrefix?: DoctorPrefix;
   permissions?: string[];
+  controlCourseScopes?: ControlCourseScope[];
   isActive?: boolean;
   deactivatedAt?: Date;
   deactivationReason?: string;
@@ -112,6 +124,7 @@ export class StaffManagementService implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     await this.ensureExistingDoctorsControlPermissions();
+    await this.initializePortalPermissionDefaults();
     if (!this.courseAssignments) return;
     try {
       const count = await this.courseAssignments.restoreStoredCourseGrants(
@@ -161,6 +174,71 @@ export class StaffManagementService implements OnModuleInit {
       );
       return 0;
     }
+  }
+
+  private async initializePortalPermissionDefaults() {
+    if (typeof this.users.updateMany !== 'function') return;
+    const admissionsPermissions = PERMISSION_VALUES.filter(
+      (permission) =>
+        permission.startsWith('admissions.') &&
+        permission !== PERMISSIONS.ADMISSIONS_ACCESS,
+    );
+    const permissions = { $ifNull: ['$permissions', []] };
+    await this.users.updateMany(
+      { role: 'staff', portalPermissionDefaultsInitialized: { $ne: true } },
+      [
+        {
+          $set: {
+            portalPermissionDefaultsInitialized: true,
+            permissions: {
+              $setUnion: [
+                {
+                  $cond: [
+                    { $eq: ['$staffType', 'control'] },
+                    {
+                      $setDifference: [
+                        permissions,
+                        CONTROL_OFFICER_UNSCOPED_PERMISSIONS,
+                      ],
+                    },
+                    permissions,
+                  ],
+                },
+                {
+                  $cond: [
+                    { $in: [PERMISSIONS.TUITION_WRITE, permissions] },
+                    [
+                      PERMISSIONS.TUITION_STATUS_MANAGE,
+                      PERMISSIONS.TUITION_STATUS_IMPORT,
+                    ],
+                    [],
+                  ],
+                },
+                {
+                  $cond: [
+                    {
+                      $gt: [
+                        {
+                          $size: {
+                            $setIntersection: [
+                              permissions,
+                              admissionsPermissions,
+                            ],
+                          },
+                        },
+                        0,
+                      ],
+                    },
+                    [PERMISSIONS.ADMISSIONS_ACCESS],
+                    [],
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      ],
+    );
   }
 
   async list(query: QueryStaffDto, actorRole?: string) {
@@ -242,7 +320,9 @@ export class StaffManagementService implements OnModuleInit {
   ): Promise<StaffItem> {
     if (
       actorRole !== 'admin' &&
-      (dto.permissions !== undefined || dto.gradeEntryCourseIds !== undefined)
+      (dto.permissions !== undefined ||
+        dto.gradeEntryCourseIds !== undefined ||
+        dto.controlCourseScopes !== undefined)
     ) {
       throw new ForbiddenException(
         'Only administrators may assign staff permissions',
@@ -263,7 +343,9 @@ export class StaffManagementService implements OnModuleInit {
       );
     }
     if (
-      (dto.courseIds?.length || dto.gradeEntryCourseIds?.length) &&
+      (dto.courseIds?.length ||
+        dto.gradeEntryCourseIds?.length ||
+        dto.controlCourseScopes?.length) &&
       !session
     ) {
       const result = await this.users.db.transaction((transaction) =>
@@ -305,7 +387,14 @@ export class StaffManagementService implements OnModuleInit {
         : dto.permissions !== undefined
           ? dto.permissions
           : [...(STAFF_TYPE_DEFAULT_PERMISSIONS[staffType!] || [])];
-    const permissions = basePermissions;
+    const permissions =
+      staffType === 'control'
+        ? basePermissions.filter(isControlOfficerPermission)
+        : basePermissions;
+    const controlCourseScopes = await this.validateControlCourseScopes(
+      staffType,
+      dto.controlCourseScopes,
+    );
 
     const titlePrefix =
       staffType === 'doctor'
@@ -334,6 +423,7 @@ export class StaffManagementService implements OnModuleInit {
         passwordHash,
         mustChangePassword: true,
         permissions,
+        ...(controlCourseScopes !== undefined ? { controlCourseScopes } : {}),
         ...(staffType === 'doctor'
           ? { controlEntryDefaultsInitialized: true }
           : {}),
@@ -373,6 +463,7 @@ export class StaffManagementService implements OnModuleInit {
           titlePrefix: created.titlePrefix,
           permissions: created.permissions,
           courseIds: dto.courseIds,
+          ...(controlCourseScopes !== undefined ? { controlCourseScopes } : {}),
           ...(dto.gradeEntryCourseIds !== undefined
             ? { gradeEntryCourseIds: dto.gradeEntryCourseIds }
             : {}),
@@ -400,14 +491,18 @@ export class StaffManagementService implements OnModuleInit {
   ): Promise<StaffItem> {
     if (
       actorRole !== 'admin' &&
-      (dto.permissions !== undefined || dto.gradeEntryCourseIds !== undefined)
+      (dto.permissions !== undefined ||
+        dto.gradeEntryCourseIds !== undefined ||
+        dto.controlCourseScopes !== undefined)
     ) {
       throw new ForbiddenException(
         'Only administrators may assign staff permissions',
       );
     }
     if (
-      (dto.courseIds !== undefined || dto.gradeEntryCourseIds !== undefined) &&
+      (dto.courseIds !== undefined ||
+        dto.gradeEntryCourseIds !== undefined ||
+        dto.controlCourseScopes !== undefined) &&
       !session
     ) {
       const result = await this.users.db.transaction((transaction) =>
@@ -455,6 +550,10 @@ export class StaffManagementService implements OnModuleInit {
     await this.assertUniqueIdentity(email, username, id);
 
     const effectiveStaffType = dto.staffType ?? current.staffType;
+    const controlCourseScopes = await this.validateControlCourseScopes(
+      effectiveStaffType,
+      dto.controlCourseScopes,
+    );
     const titlePrefix =
       current.role === 'staff' && effectiveStaffType === 'doctor'
         ? (dto.titlePrefix ??
@@ -476,7 +575,7 @@ export class StaffManagementService implements OnModuleInit {
 
     const initializedDoctor =
       effectiveStaffType === 'doctor' && current.staffType !== 'doctor';
-    const resolvedPermissions =
+    let resolvedPermissions =
       dto.permissions ??
       (initializedDoctor
         ? [
@@ -487,6 +586,16 @@ export class StaffManagementService implements OnModuleInit {
           ]
         : undefined);
 
+    if (
+      effectiveStaffType === 'control' &&
+      (resolvedPermissions !== undefined || current.staffType !== 'control')
+    ) {
+      resolvedPermissions = (
+        resolvedPermissions ??
+        current.permissions ??
+        []
+      ).filter(isControlOfficerPermission);
+    }
     const changes: Record<string, { from: unknown; to: unknown }> = {};
     const nextValues = {
       ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
@@ -500,6 +609,10 @@ export class StaffManagementService implements OnModuleInit {
         : {}),
       ...(dto.staffType !== undefined ? { staffType: dto.staffType } : {}),
       titlePrefix,
+      ...(controlCourseScopes !== undefined ? { controlCourseScopes } : {}),
+      ...(effectiveStaffType !== 'control' && current.staffType === 'control'
+        ? { controlCourseScopes: [] }
+        : {}),
       ...(initializedDoctor ? { controlEntryDefaultsInitialized: true } : {}),
       ...(resolvedPermissions !== undefined
         ? { permissions: resolvedPermissions }
@@ -582,7 +695,13 @@ export class StaffManagementService implements OnModuleInit {
     }
     const staff = await this.findStaffDocument(id);
     const before = [...(staff.permissions ?? [])].sort();
-    const after = [...dto.permissions].sort();
+    const after = dto.permissions
+      .filter(
+        (permission) =>
+          staff.staffType !== 'control' ||
+          isControlOfficerPermission(permission),
+      )
+      .sort();
     staff.permissions = after;
     staff.tokenVersion = (staff.tokenVersion ?? 0) + 1;
     await staff.save();
@@ -790,7 +909,12 @@ export class StaffManagementService implements OnModuleInit {
       staffType:
         record.staffType ||
         (record.role === 'admin' ? undefined : 'administrative'),
-      permissions: record.permissions ?? [],
+      permissions: (record.permissions ?? []).filter((permission) =>
+        KNOWN_PERMISSIONS.has(permission),
+      ),
+      ...(record.staffType === 'control'
+        ? { controlCourseScopes: record.controlCourseScopes ?? [] }
+        : {}),
       isActive: record.isActive ?? true,
       deactivatedAt: record.deactivatedAt,
       deactivationReason: record.deactivationReason,
@@ -798,6 +922,21 @@ export class StaffManagementService implements OnModuleInit {
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     };
+  }
+
+  private async validateControlCourseScopes(
+    staffType: StaffType | undefined,
+    scopes?: ControlCourseScope[],
+  ) {
+    if (scopes === undefined) return undefined;
+    if (staffType !== 'control') {
+      throw new BadRequestException(
+        'Only Control officers can receive Control course assignments',
+      );
+    }
+    if (!this.courseAssignments)
+      throw new BadRequestException('Course assignments are unavailable');
+    return this.courseAssignments.validateControlCourseScopes(scopes);
   }
 
   private async assertUniqueIdentity(

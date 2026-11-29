@@ -73,6 +73,11 @@ export const createStaffFormSchema = (
         .array(z.string().regex(/^[a-f0-9]{24}$/i))
         .max(100)
         .optional(),
+      controlCourseScopes: z.array(z.object({
+        courseId: z.string().regex(/^[a-f0-9]{24}$/i),
+        academicYear: z.string().regex(/^\d{4}-\d{4}$/),
+        semester: z.enum(["first", "second", "summer"]),
+      })).max(500).optional(),
       gradeEntryCourseIds: z
         .array(z.string().regex(/^[a-f0-9]{24}$/i))
         .max(100)

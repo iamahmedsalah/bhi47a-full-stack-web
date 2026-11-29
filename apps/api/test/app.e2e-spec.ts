@@ -667,11 +667,26 @@ describe('API authentication and session boundaries (isolated MongoDB)', () => {
       await request(app!.getHttpServer())
         .get(path)
         .set('Cookie', staff.cookie)
+        .expect(403);
+      await users.updateOne(
+        { _id: staffId },
+        { $addToSet: { permissions: PERMISSIONS.ADMISSIONS_ACCESS } },
+      );
+      await request(app!.getHttpServer())
+        .get(path)
+        .set('Cookie', staff.cookie)
         .expect(200);
       await patch(id, { revision: 0, isEnabled: true }, staff).expect(403);
       await users.updateOne(
         { _id: staffId },
-        { $set: { permissions: [PERMISSIONS.ADMISSIONS_PERIODS_MANAGE] } },
+        {
+          $set: {
+            permissions: [
+              PERMISSIONS.ADMISSIONS_ACCESS,
+              PERMISSIONS.ADMISSIONS_PERIODS_MANAGE,
+            ],
+          },
+        },
       );
       await request(app!.getHttpServer())
         .get(path)
@@ -691,6 +706,35 @@ describe('API authentication and session boundaries (isolated MongoDB)', () => {
       await patch(id, { revision: 1, isEnabled: true }, staff).expect(200);
       await users.updateOne({ _id: staffId }, { $set: { permissions: [] } });
       await patch(id, { revision: 2, isEnabled: false }, staff).expect(403);
+
+      const tuitionPath = '/api/admin/students/tuition/status-import';
+      await users.updateOne(
+        { _id: staffId },
+        { $set: { permissions: [PERMISSIONS.TUITION_READ] } },
+      );
+      await request(app!.getHttpServer())
+        .get('/api/admin/admissions/followups/settlement')
+        .set('Cookie', staff.cookie)
+        .expect(200);
+      await request(app!.getHttpServer())
+        .get(path)
+        .set('Cookie', staff.cookie)
+        .expect(403);
+      await request(app!.getHttpServer())
+        .get(`${tuitionPath}/template`)
+        .set('Cookie', staff.cookie)
+        .expect(403);
+      await users.updateOne(
+        { _id: staffId },
+        { $addToSet: { permissions: PERMISSIONS.TUITION_STATUS_IMPORT } },
+      );
+      await request(app!.getHttpServer())
+        .get(`${tuitionPath}/template`)
+        .set('Cookie', staff.cookie)
+        .expect(200);
+      await authenticatedPost('/api/admin/students/tuition/bulk-toggle', staff)
+        .send({ studentIds: [studentCode], isBlocked: true })
+        .expect(403);
     } finally {
       await periods.deleteMany({ code });
       await users.updateOne(

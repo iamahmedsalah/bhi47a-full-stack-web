@@ -1,3 +1,6 @@
+import { Type } from 'class-transformer';
+import { ValidateNested } from 'class-validator';
+import { ControlCourseScopeDto } from './control-course-scope.dto';
 import { ArrayUnique, IsArray, IsOptional } from 'class-validator';
 import { STAFF_ASSIGNABLE_PERMISSIONS } from '@student-portal/shared';
 import { ArrayMaxSize, IsMongoId } from 'class-validator';
@@ -38,6 +41,14 @@ export class UpdateStaffDto {
   @ArrayMaxSize(100)
   @IsMongoId({ each: true })
   gradeEntryCourseIds?: string[];
+
+  @ApiPropertyOptional({ type: [ControlCourseScopeDto] })
+  @ValidateIf((_, value: unknown) => value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => ControlCourseScopeDto)
+  controlCourseScopes?: ControlCourseScopeDto[];
 
   @ApiPropertyOptional({ type: [String] })
   @IsOptional()

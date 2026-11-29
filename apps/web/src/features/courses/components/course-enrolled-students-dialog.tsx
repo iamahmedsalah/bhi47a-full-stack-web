@@ -59,10 +59,11 @@ interface CourseEnrolledStudentsDialogProps {
     nameAr?: string;
     nameEn?: string;
     creditHours?: number;
-    level?: string;
+    level?: string | number;
     department?: string;
   } | null;
   isOpen: boolean;
+  approvedOnly?: boolean;
   onClose: () => void;
 }
 
@@ -72,6 +73,7 @@ export function CourseEnrolledStudentsDialog({
   course,
   isOpen,
   onClose,
+  approvedOnly = false,
 }: CourseEnrolledStudentsDialogProps) {
   const locale = useLocale();
   const isAr = locale === 'ar';
@@ -82,11 +84,12 @@ export function CourseEnrolledStudentsDialog({
   const courseId = course?._id;
 
   const { data, isLoading, isError, error, refetch } = useQuery<CourseEnrolledStudentsResponse>({
-    queryKey: ['admin-course-enrolled-students', courseId],
+    queryKey: ['admin-course-enrolled-students', courseId, approvedOnly],
     queryFn: async () => {
       if (!courseId) throw new Error('Course ID is required');
       const res = await api.get<CourseEnrolledStudentsResponse>(
         `/admin/courses/${courseId}/enrolled-students`,
+        { params: { approvedOnly } },
       );
       return res.data;
     },
@@ -134,7 +137,7 @@ export function CourseEnrolledStudentsDialog({
     try {
       const res = await api.get(
         `/admin/courses/${courseId}/enrolled-students/export`,
-        { responseType: 'blob' },
+        { responseType: 'blob', params: { approvedOnly } },
       );
       const filename = `كشف_طلاب_${course?.code || 'مقرر'}.xlsx`;
       await downloadFileBlob(res, filename, EXCEL_MIME_TYPE);

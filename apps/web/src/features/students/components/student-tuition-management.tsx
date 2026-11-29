@@ -1,7 +1,8 @@
 'use client';
 
-import { curriculumDepartmentLabel } from "@student-portal/shared";
+import { curriculumDepartmentLabel, PERMISSIONS } from "@student-portal/shared";
 
+import Link from 'next/link';
 import React, { useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -21,7 +22,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { getApiErrorMessage } from '@/lib/api';
-import { downloadFileBlob, EXCEL_MIME_TYPE, CSV_MIME_TYPE } from '@/lib/export-utils';
+import { downloadFileBlob, EXCEL_MIME_TYPE } from '@/lib/export-utils';
 import { Button } from '@/components/ui/button';
 import {
   Select,
@@ -38,11 +39,9 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { DataUploadProgress } from '@/components/ui/data-upload-progress';
 import { StatCard, StatCardRow } from '@/components/ui/stat-card';
 import { FilterBar } from '@/components/ui/filter-bar';
-import type { BatchUploadProgressState } from '@/features/uploads/use-batch-upload';
-import { extractRawSheetRows } from '@/features/uploads/pre-flight-inspector';
+import { useAuth } from '@/providers/auth-provider';
 
 interface TuitionStudent {
   _id: string;
@@ -78,14 +77,20 @@ interface TuitionStats {
 interface StudentTuitionManagementProps {
   locale: string;
   canWrite: boolean;
+  canImport: boolean;
 }
 
 export function StudentTuitionManagement({
   locale,
   canWrite,
+  canImport,
 }: StudentTuitionManagementProps) {
   const isAr = locale === 'ar';
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const settlementsPath = user?.role === 'admin' || user?.permissions?.includes(PERMISSIONS.ADMISSIONS_ACCESS)
+    ? 'admissions?tab=settlement'
+    : 'tuition/settlements';
 
   const searchParams = useSearchParams();
 
@@ -135,20 +140,8 @@ export function StudentTuitionManagement({
   const [isExporting, setIsExporting] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
-  const [progressState, setProgressState] = useState<BatchUploadProgressState>({
-    isUploading: false,
-    phase: 'idle',
-    percentage: 0,
-    currentBatch: 0,
-    totalBatches: 0,
-    processedRows: 0,
-    totalRows: 0,
-    elapsedSeconds: 0,
-    estimatedSecondsLeft: null,
-    rowsPerSecond: 0,
-    isNetworkInterrupted: false,
-    retrySecondsLeft: 0,
-  });
+  const [sheetValidated, setSheetValidated] = useState(false);
+  const [sheetApplied, setSheetApplied] = useState(false);
   const [uploadResult, setUploadResult] = useState<{
     totalRows: number;
     updatedCount: number;
@@ -272,20 +265,13 @@ export function StudentTuitionManagement({
   });
 
   // Download Template
-  const handleDownloadTemplate = async (format: 'xlsx' | 'csv' = 'xlsx') => {
+  const handleDownloadTemplate = async () => {
     try {
       setIsDownloadingTemplate(true);
-      const res = await api.get('/admin/students/tuition/template', {
-        params: { format },
+      const res = await api.get('/admin/students/tuition/status-import/template', {
         responseType: 'blob',
       });
-      await downloadFileBlob(
-        res,
-        format === 'csv'
-          ? 'tuition-fees-template.csv'
-          : 'tuition-fees-and-block-template.xlsx',
-        format === 'csv' ? CSV_MIME_TYPE : EXCEL_MIME_TYPE,
-      );
+      await downloadFileBlob(res, 'tuition-status-template.xlsx', EXCEL_MIME_TYPE);
       toast.success(isAr ? 'تم تحميل نموذج كشف المصروفات بنجاح' : 'Tuition template downloaded');
     } catch (err) {
       toast.error(getApiErrorMessage(err, isAr ? 'فشل تحميل النموذج' : 'Failed to download template'));
@@ -332,222 +318,25 @@ export function StudentTuitionManagement({
     }
   };
 
-  // Upload Excel File with Real Client Batching & Progress
   const handleUploadExcel = async () => {
-    if (!uploadFile) {
-      toast.error(isAr ? 'يرجى اختيار ملف Excel أو CSV أولاً' : 'Please select a file first');
-      return;
-    }
-
+    if (!uploadFile || !canImport || sheetApplied) return;
+    const formData = new FormData();
+    formData.append('file', uploadFile);
+    const apply = sheetValidated;
+    setIsUploading(true);
     try {
-      setIsUploading(true);
-      setUploadResult(null);
-      const startTime = Date.now();
-
-      setProgressState({
-        isUploading: true,
-        phase: 'uploading',
-        percentage: 5,
-        currentBatch: 0,
-        totalBatches: 1,
-        processedRows: 0,
-        totalRows: 0,
-        elapsedSeconds: 0,
-        estimatedSecondsLeft: null,
-        rowsPerSecond: 0,
-        isNetworkInterrupted: false,
-        retrySecondsLeft: 0,
-      });
-
-      // 1. Try client-side parsing into row batches for real batch progress
-      let parsedHeaders: string[] = [];
-      let parsedRawRows: (string | number | boolean | null)[][] = [];
-      try {
-        const sheetResult = await extractRawSheetRows(uploadFile);
-        parsedHeaders = sheetResult.headers;
-        parsedRawRows = sheetResult.rawRows;
-      } catch {
-        // Fallback to server-side multipart processing if client parsing encounters unsupported format
-      }
-
-      if (parsedHeaders.length > 0 && parsedRawRows.length > 0) {
-        // Map raw cells into row objects keyed by header names
-        const objectRows: Record<string, unknown>[] = parsedRawRows
-          .map((row) => {
-            const obj: Record<string, unknown> = {};
-            parsedHeaders.forEach((h, idx) => {
-              if (h) obj[h] = row[idx];
-            });
-            return obj;
-          })
-          .filter((obj) =>
-            Object.values(obj).some(
-              (v) => v !== null && v !== undefined && String(v).trim() !== '',
-            ),
-          );
-
-        if (objectRows.length > 0) {
-          const BATCH_SIZE = 150;
-          const chunks: Record<string, unknown>[][] = [];
-          for (let i = 0; i < objectRows.length; i += BATCH_SIZE) {
-            chunks.push(objectRows.slice(i, i + BATCH_SIZE));
-          }
-
-          let accumulatedUpdated = 0;
-          let accumulatedErrors = 0;
-          const collectedErrors: string[] = [];
-
-          for (let b = 0; b < chunks.length; b++) {
-            const currentChunk = chunks[b];
-            const batchNum = b + 1;
-
-            const res = await api.post<{
-              totalRows: number;
-              updatedCount: number;
-              errorCount: number;
-              errors: string[];
-            }>('/admin/students/tuition/batch', {
-              rows: currentChunk,
-              batchIndex: b,
-              totalBatches: chunks.length,
-            });
-
-            const data = res.data ?? (res as unknown as {
-              totalRows: number;
-              updatedCount: number;
-              errorCount: number;
-              errors: string[];
-            });
-
-            accumulatedUpdated += data.updatedCount ?? 0;
-            accumulatedErrors += data.errorCount ?? 0;
-            if (data.errors && Array.isArray(data.errors)) {
-              collectedErrors.push(...data.errors);
-            }
-
-            const processedCount = Math.min(objectRows.length, batchNum * BATCH_SIZE);
-            const elapsed = Math.max(1, Math.floor((Date.now() - startTime) / 1000));
-            const pct = Math.round((batchNum / chunks.length) * 100);
-            const speed = Math.round((processedCount / elapsed) * 10) / 10;
-            const remainingBatches = chunks.length - batchNum;
-            const estSeconds =
-              remainingBatches > 0
-                ? Math.max(0, Math.round((remainingBatches * elapsed) / batchNum))
-                : 0;
-
-            setProgressState({
-              isUploading: true,
-              phase: 'processing',
-              percentage: pct,
-              currentBatch: batchNum,
-              totalBatches: chunks.length,
-              processedRows: processedCount,
-              totalRows: objectRows.length,
-              elapsedSeconds: elapsed,
-              estimatedSecondsLeft: estSeconds,
-              rowsPerSecond: speed,
-              isNetworkInterrupted: false,
-              retrySecondsLeft: 0,
-            });
-          }
-
-          const finalElapsed = Math.max(1, Math.floor((Date.now() - startTime) / 1000));
-          setProgressState({
-            isUploading: false,
-            phase: 'completed',
-            percentage: 100,
-            currentBatch: chunks.length,
-            totalBatches: chunks.length,
-            processedRows: objectRows.length,
-            totalRows: objectRows.length,
-            elapsedSeconds: finalElapsed,
-            estimatedSecondsLeft: 0,
-            rowsPerSecond: Math.round((objectRows.length / finalElapsed) * 10) / 10,
-            isNetworkInterrupted: false,
-            retrySecondsLeft: 0,
-          });
-
-          setUploadResult({
-            totalRows: objectRows.length,
-            updatedCount: accumulatedUpdated,
-            errorCount: accumulatedErrors,
-            errors: collectedErrors,
-          });
-
-          if (accumulatedUpdated > 0) {
-            toast.success(
-              isAr
-                ? `تم تحديث حالة المصروفات والحجب لـ ${accumulatedUpdated} طالب بنجاح!`
-                : `Updated tuition & block status for ${accumulatedUpdated} students successfully!`,
-            );
-            void queryClient.invalidateQueries({ queryKey: ['admin-tuition-list'] });
-            void queryClient.invalidateQueries({ queryKey: ['admin-tuition-stats'] });
-            void queryClient.invalidateQueries({ queryKey: ['students'] });
-          } else if (accumulatedErrors > 0) {
-            toast.error(isAr ? 'حدثت أخطاء أثناء التحديث' : 'Errors occurred during import');
-          }
-          return;
-        }
-      }
-
-      // 2. Fallback to single multipart upload if client parsing not viable
-      const formData = new FormData();
-      formData.append('file', uploadFile);
-
-      const res = await api.post<{
-        totalRows: number;
-        updatedCount: number;
-        errorCount: number;
-        errors: string[];
-      }>('/admin/students/tuition/upload-excel', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
-
-      const data = res.data ?? (res as unknown as {
-        totalRows: number;
-        updatedCount: number;
-        errorCount: number;
-        errors: string[];
-      });
-
-      const total = data.totalRows || data.updatedCount;
-      const elapsed = Math.max(1, Math.floor((Date.now() - startTime) / 1000));
-      const speed = Math.round((total / elapsed) * 10) / 10;
-
-      setProgressState({
-        isUploading: false,
-        phase: 'completed',
-        percentage: 100,
-        currentBatch: 1,
-        totalBatches: 1,
-        processedRows: total,
-        totalRows: total,
-        elapsedSeconds: elapsed,
-        estimatedSecondsLeft: 0,
-        rowsPerSecond: speed,
-        isNetworkInterrupted: false,
-        retrySecondsLeft: 0,
-      });
-
+      const endpoint = apply ? '/admin/students/tuition/status-import' : '/admin/students/tuition/status-import/preview';
+      const { data } = await api.post<NonNullable<typeof uploadResult>>(endpoint, formData);
       setUploadResult(data);
-      if (data.updatedCount > 0) {
-        toast.success(
-          isAr
-            ? `تم تحديث حالة المصروفات والحجب لـ ${data.updatedCount} طالب بنجاح!`
-            : `Updated tuition & block status for ${data.updatedCount} students successfully!`,
-        );
+      setSheetValidated(data.errorCount === 0);
+      if (apply && !data.errorCount) {
+        setSheetApplied(true);
+        toast.success(isAr ? 'تم تطبيق تحديثات الشيت' : 'Spreadsheet updates applied');
         void queryClient.invalidateQueries({ queryKey: ['admin-tuition-list'] });
         void queryClient.invalidateQueries({ queryKey: ['admin-tuition-stats'] });
         void queryClient.invalidateQueries({ queryKey: ['students'] });
-      } else if (data.errorCount > 0) {
-        toast.error(isAr ? 'حدثت أخطاء في بعض السطور' : 'Errors occurred during import');
       }
     } catch (err) {
-      setProgressState((prev) => ({
-        ...prev,
-        isUploading: false,
-        phase: 'error',
-      }));
       toast.error(getApiErrorMessage(err, isAr ? 'فشل استيراد الملف' : 'Failed to import file'));
     } finally {
       setIsUploading(false);
@@ -620,6 +409,9 @@ export function StudentTuitionManagement({
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Export Filtered Tuition */}
+          <Link href={`/${locale}/admin/${settlementsPath}`} className="text-sm text-primary hover:underline">
+            {isAr ? 'التسويات المالية' : 'Financial settlements'}
+          </Link>
           <Button
             type="button"
             variant="outline"
@@ -636,12 +428,11 @@ export function StudentTuitionManagement({
             <span>{isAr ? 'تصدير الكشف (.xlsx)' : 'Export List (.xlsx)'}</span>
           </Button>
 
-          {/* Download Template */}
-          <Button
+          {canImport && <Button
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => handleDownloadTemplate('xlsx')}
+            onClick={handleDownloadTemplate}
             disabled={isDownloadingTemplate}
             className="h-9 rounded-squircle border-border text-xs font-semibold gap-1.5 cursor-pointer bg-card/60 hover:bg-secondary/70"
           >
@@ -651,22 +442,18 @@ export function StudentTuitionManagement({
               <Download className="h-3.5 w-3.5 text-teal-500" />
             )}
             <span>{isAr ? 'تحميل شيت النموذج (.xlsx)' : 'Download Template'}</span>
-          </Button>
+          </Button>}
 
           {/* Upload Excel Button */}
-          {canWrite && (
+          {canImport && (
             <Button
               type="button"
               size="sm"
               onClick={() => {
                 setUploadFile(null);
                 setUploadResult(null);
-                setProgressState((prev) => ({
-                  ...prev,
-                  phase: 'idle',
-                  percentage: 0,
-                  processedRows: 0,
-                }));
+                setSheetValidated(false);
+                setSheetApplied(false);
                 setIsUploadOpen(true);
               }}
               className="h-9 rounded-squircle bg-primary text-xs font-semibold text-white hover:bg-primary-hover gap-1.5 shadow-sm cursor-pointer"
@@ -1106,15 +893,15 @@ export function StudentTuitionManagement({
                 <FileSpreadsheet className="h-4 w-4 text-teal-600 dark:text-teal-400" />
                 <span className="text-muted-foreground">
                   {isAr
-                    ? 'الأعمدة: كود الطالب | المستوى | حالة المصروفات | الحجب'
-                    : 'Columns: Student Code | Level | Tuition Status | Block'}
+                    ? 'الأعمدة: كود الطالب | حالة المصروفات | سبب الحجب (اختياري)'
+                    : 'Columns: Student Code | Payment Status | Block Reason (optional)'}
                 </span>
               </div>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={() => handleDownloadTemplate('xlsx')}
+                onClick={() => handleDownloadTemplate()}
                 disabled={isDownloadingTemplate}
                 className="h-7 text-[11px] font-semibold text-teal-700 hover:bg-teal-500/10 dark:text-teal-300 gap-1 rounded-squircle"
               >
@@ -1127,18 +914,14 @@ export function StudentTuitionManagement({
             <div className="relative flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-border/80 bg-surface/40 p-5 text-center transition-all hover:border-primary/50 hover:bg-primary/5">
               <input
                 type="file"
-                accept=".xlsx,.xls,.csv"
+                accept=".xlsx"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) {
                     setUploadFile(f);
                     setUploadResult(null);
-                    setProgressState((prev) => ({
-                      ...prev,
-                      phase: 'idle',
-                      percentage: 0,
-                      processedRows: 0,
-                    }));
+                    setSheetValidated(false);
+                setSheetApplied(false);
                   }
                 }}
                 disabled={isUploading}
@@ -1158,18 +941,11 @@ export function StudentTuitionManagement({
                     {isAr ? 'اضغط لاختيار ملف Excel أو اسحبه هنا' : 'Click or drag Excel file here'}
                   </p>
                   <p className="text-[11px] text-muted-foreground mt-0.5">
-                    {isAr ? 'يدعم ملفات (.xlsx, .csv) حتى 10 ميجابايت' : 'Supports .xlsx, .csv up to 10MB'}
+                    {isAr ? 'يدعم ملفات (.xlsx) حتى 10 ميجابايت' : 'Supports .xlsx up to 10MB'}
                   </p>
                 </div>
               )}
             </div>
-
-            {/* Unified Batch/Upload Progress Bar */}
-            {(isUploading || progressState.phase === 'completed') && (
-              <div className="mt-2">
-                <DataUploadProgress state={progressState} locale={locale} />
-              </div>
-            )}
 
             {/* Results Feedback */}
             {uploadResult && (
@@ -1181,15 +957,17 @@ export function StudentTuitionManagement({
                 }`}
               >
                 <div className="flex items-center gap-2 font-bold">
-                  {uploadResult.updatedCount > 0 ? (
+                  {uploadResult.errorCount === 0 ? (
                     <CheckCircle2 className="h-4 w-4 text-emerald-400" />
                   ) : (
                     <AlertTriangle className="h-4 w-4 text-rose-400" />
                   )}
                   <span>
-                    {isAr
-                      ? `تمت معالجة ${uploadResult.totalRows} صف: تم تحديث ${uploadResult.updatedCount} طالب بنجاح`
-                      : `Processed ${uploadResult.totalRows} rows: ${uploadResult.updatedCount} students updated`}
+                    {sheetApplied
+                      ? (isAr ? `تم تحديث ${uploadResult.updatedCount} طالب` : `${uploadResult.updatedCount} students updated`)
+                      : sheetValidated
+                        ? (isAr ? `${uploadResult.totalRows} صف جاهز للتطبيق` : `${uploadResult.totalRows} rows ready to apply`)
+                        : (isAr ? 'صحّح الصفوف التالية ثم ارفع الملف من جديد' : 'Correct these rows and upload the file again')}
                   </span>
                 </div>
 
@@ -1212,7 +990,7 @@ export function StudentTuitionManagement({
           <DialogFooter className="mt-4 gap-2 border-t border-border/80 pt-4 rtl:sm:justify-start">
             <Button
               type="button"
-              disabled={!uploadFile || isUploading}
+              disabled={!uploadFile || isUploading || sheetApplied || Boolean(uploadResult && uploadResult.errorCount > 0)}
               onClick={handleUploadExcel}
               className="rounded-squircle bg-primary text-xs font-semibold text-white hover:bg-primary-hover gap-1.5 cursor-pointer"
             >
@@ -1221,7 +999,7 @@ export function StudentTuitionManagement({
               ) : (
                 <Upload className="h-3.5 w-3.5" />
               )}
-              <span>{isAr ? 'بدء التحديث والاستيراد' : 'Start Update'}</span>
+              <span>{sheetValidated ? (isAr ? 'تأكيد التحديث' : 'Apply updates') : (isAr ? 'مراجعة الشيت' : 'Validate workbook')}</span>
             </Button>
             <Button
               type="button"

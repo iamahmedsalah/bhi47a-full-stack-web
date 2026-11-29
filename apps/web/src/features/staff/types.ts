@@ -1,5 +1,6 @@
 import type {
   CourseCurriculum,
+  ControlCourseScope,
   Permission,
   StaffType,
   DoctorPrefix,
@@ -17,6 +18,7 @@ export interface StaffMember {
   staffType?: StaffType;
   titlePrefix?: DoctorPrefix | string;
   permissions: Permission[];
+  controlCourseScopes?: ControlCourseScope[];
   isActive: boolean;
   deactivatedAt?: string;
   deactivationReason?: string;
@@ -45,6 +47,7 @@ export interface StaffListParams {
 export interface StaffProfileInput {
   courseIds?: string[];
   gradeEntryCourseIds?: string[];
+  controlCourseScopes?: ControlCourseScope[];
   permissions?: Permission[];
   name: string;
   nameAr?: string;
@@ -80,6 +83,7 @@ export interface StaffAssignedCourse {
     titlePrefix?: string;
   }>;
   curricula?: CourseCurriculum[];
+  isActive?: boolean;
   _id: string;
   name: string;
   nameAr?: string;

@@ -282,13 +282,20 @@ export class CoursesController {
     @Param('id', ParseObjectIdPipe) id: string,
     @Query('academicYear') academicYear?: string,
     @Query('semester') semester?: string,
+    @Query('approvedOnly') approvedOnly?: string,
+    @CurrentUser() caller?: AuthenticatedUser,
     @Query('search') search?: string,
   ) {
-    return this.coursesService.getCourseEnrolledStudents(id, {
-      academicYear,
-      semester,
-      search,
-    });
+    return this.coursesService.getCourseEnrolledStudents(
+      id,
+      {
+        academicYear,
+        semester,
+        approvedOnly: approvedOnly === 'true',
+        search,
+      },
+      caller,
+    );
   }
 
   @Get('admin/courses/:id/enrolled-students/export')
@@ -303,12 +310,19 @@ export class CoursesController {
     @Res() res: Response,
     @Query('academicYear') academicYear?: string,
     @Query('semester') semester?: string,
+    @Query('approvedOnly') approvedOnly?: string,
+    @CurrentUser() caller?: AuthenticatedUser,
   ) {
     const { buffer, filename, contentType } =
-      await this.coursesService.exportCourseEnrolledStudents(id, {
-        academicYear,
-        semester,
-      });
+      await this.coursesService.exportCourseEnrolledStudents(
+        id,
+        {
+          academicYear,
+          semester,
+          approvedOnly: approvedOnly === 'true',
+        },
+        caller,
+      );
 
     res.setHeader('Content-Type', contentType);
     res.setHeader(

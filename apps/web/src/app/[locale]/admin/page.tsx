@@ -58,6 +58,7 @@ import {
 } from "recharts";
 import api, { getApiErrorMessage, PaginatedResponse } from "@/lib/api";
 import { PageTitleBanner } from "@/components/ui/page-title-banner";
+import { CourseEnrolledStudentsDialog } from "@/features/courses/components/course-enrolled-students-dialog";
 import { QuickAction, StudentLoginShortcut } from "@/components/dashboard/quick-actions";
 import {
   GpaDistributionChart,
@@ -296,6 +297,7 @@ export default function AdminDashboard() {
       user?.staffType === "control" ||
       !user?.staffType);
 
+  const [rosterCourse, setRosterCourse] = useState<AssignedCourse | null>(null);
   const assignedCoursesQuery = useQuery({
     queryKey: ["staff-assigned-courses", user?._id],
     queryFn: async () => {
@@ -675,6 +677,9 @@ export default function AdminDashboard() {
       className="animate-fade-in space-y-6 p-2 md:p-6"
       dir={isAr ? "rtl" : "ltr"}
     >
+      {rosterCourse && (
+        <CourseEnrolledStudentsDialog course={rosterCourse} isOpen approvedOnly onClose={() => setRosterCourse(null)} />
+      )}
       <PageTitleBanner
         title={t("title")}
         eyebrow={tNav("dashboard")}
@@ -911,7 +916,7 @@ export default function AdminDashboard() {
             </DeferredDashboardSection>
           </div>
         )}
-        {!isAdmin && canViewControlAnalytics && (
+        {!isAdmin && !isTeachingMember && canViewControlAnalytics && (
           <ControlDashboardAnalytics />
         )}
         {/* STAFF / DOCTOR ASSIGNED COURSES WORKSPACE */}
@@ -1017,7 +1022,8 @@ export default function AdminDashboard() {
                         </div>
 
                         {/* Prominent Enrolled Students Count */}
-                        <div className="flex items-center justify-between rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs font-semibold text-primary">
+                        <button type="button" onClick={() => setRosterCourse(c)}
+                          className="flex w-full items-center justify-between rounded-xl hover:bg-primary/10 border border-primary/20 bg-primary/5 px-3 py-2 text-xs font-semibold text-primary">
                           <span className="flex items-center gap-1.5">
                             <Users className="h-4 w-4 shrink-0 text-primary" />
                             <span>
@@ -1027,7 +1033,7 @@ export default function AdminDashboard() {
                           <span className="font-mono text-sm font-bold text-primary">
                             {c.enrolledStudentsCount ?? 0}
                           </span>
-                        </div>
+                        </button>
                       </div>
 
                       <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/50 pt-3">
@@ -1819,6 +1825,12 @@ export default function AdminDashboard() {
               </div>
             </div>
           </div>
+        )}
+
+        {isTeachingMember && canViewControlAnalytics && (
+          <DeferredDashboardSection>
+            <ControlDashboardAnalytics />
+          </DeferredDashboardSection>
         )}
 
         {/* ──────────────────────────────────────────────────────────── */}

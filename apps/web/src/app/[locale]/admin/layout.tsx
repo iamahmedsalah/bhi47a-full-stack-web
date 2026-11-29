@@ -30,9 +30,15 @@ const ADMIN_ROUTE_RULES: AdminRouteRule[] = [
   },
   {
     pattern: /^\/[^/]+\/admin\/admissions/,
-    permissions: [PERMISSIONS.ADMISSIONS_PERIODS_READ, PERMISSIONS.ADMISSIONS_PERIODS_MANAGE, PERMISSIONS.STUDENT_CODES_READ, PERMISSIONS.ADMISSIONS_REQUESTS_READ, PERMISSIONS.ADMISSIONS_ACCESS_MANAGE, PERMISSIONS.ADMISSIONS_GROUPS_MANAGE, PERMISSIONS.ADMISSIONS_POLICY_MANAGE, PERMISSIONS.ADMISSIONS_MINISTRY_MANAGE, PERMISSIONS.TUITION_READ],
+    permission: PERMISSIONS.ADMISSIONS_ACCESS,
     nameAr: 'فترات القبول',
     nameEn: 'Admission periods',
+  },
+  {
+    pattern: /^\/[^/]+\/admin\/tuition\/settlements/,
+    permission: PERMISSIONS.TUITION_READ,
+    nameAr: 'التسويات المالية',
+    nameEn: 'Financial settlements',
   },
   {
     pattern: /^\/[^/]+\/admin\/academic-advising/,

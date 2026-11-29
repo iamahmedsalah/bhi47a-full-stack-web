@@ -6,6 +6,7 @@ import {
   DOCTOR_PREFIX_VALUES,
   type Role,
   type StaffType,
+  type ControlCourseScope,
   type DoctorPrefix,
 } from '@student-portal/shared';
 
@@ -116,6 +117,17 @@ export class User {
 
   @Prop({ type: Boolean, select: false })
   controlEntryDefaultsInitialized?: boolean;
+
+  @Prop({ type: Boolean, default: true })
+  portalPermissionDefaultsInitialized?: boolean;
+
+  @Prop({
+    type: [
+      { _id: false, courseId: String, academicYear: String, semester: String },
+    ],
+    default: [],
+  })
+  controlCourseScopes?: ControlCourseScope[];
 
   @Prop({ type: Number, select: false })
   controlGradeGrantRevision?: number;

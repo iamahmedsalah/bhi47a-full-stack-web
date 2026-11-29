@@ -186,6 +186,68 @@ describe('ControlAccessService', () => {
     );
   }
 
+  it('scopes a Control officer by the exact course, year, and semester', async () => {
+    const storedScope = {
+      courseId: String(courseId),
+      academicYear: '2026-2027',
+      semester: 'first',
+    };
+    const users = {
+      findById: jest.fn(() => chain({ controlCourseScopes: [storedScope] })),
+    };
+    const service = new ControlAccessService(
+      {} as never,
+      {} as never,
+      users as never,
+    );
+    const user = {
+      _id: staffId,
+      role: 'staff' as const,
+      name: 'Control officer',
+      staffType: 'control',
+      mustChangePassword: false,
+      tokenVersion: 1,
+      permissions: [
+        PERMISSIONS.CONTROL_ACCESS,
+        PERMISSIONS.CONTROL_SCOPE_ALL,
+        PERMISSIONS.CONTROL_STAFF_ENTRY_MANAGE,
+      ],
+    };
+    const course = { _id: courseId, code: 'CS101' };
+    expect(service.getCapabilities(user)).toMatchObject({
+      canAccess: true,
+      scopeAll: false,
+      canManageStaffEntry: false,
+    });
+    await expect(
+      service.hasCourseScope(user, course, '2026-2027', 'first'),
+    ).resolves.toBe(true);
+    await expect(
+      service.hasCourseScope(user, course, '2026-2027', 'second'),
+    ).resolves.toBe(false);
+    await expect(
+      service.hasCourseScope(user, course, '2025-2026', 'first'),
+    ).resolves.toBe(false);
+    await expect(
+      service.hasCourseScope(
+        user,
+        { ...course, _id: new Types.ObjectId() },
+        '2026-2027',
+        'first',
+      ),
+    ).resolves.toBe(false);
+    await expect(
+      service.listScopedCourseIds(user, '2026-2027', 'first'),
+    ).resolves.toEqual([courseId]);
+    await expect(service.petitionScope(user, {})).resolves.toEqual({
+      $or: [{ courseId, academicYear: '2026-2027', semester: 'first' }],
+    });
+    users.findById.mockReturnValue(chain({ controlCourseScopes: [] }));
+    await expect(
+      service.listScopedCourseIds(user, '2026-2027', 'first'),
+    ).resolves.toEqual([]);
+  });
+
   it('gives staff no Control capabilities by default', () => {
     const svc = buildAccess();
     const caps = svc.getCapabilities({

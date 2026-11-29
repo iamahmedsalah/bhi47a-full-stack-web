@@ -1679,7 +1679,9 @@ function CoursesPageContent() {
 
                 {(isAdmin ||
                   Boolean(
-                    user?.permissions?.includes(PERMISSIONS.CONTROL_ACCESS) &&
+                    user?.staffType !== "control" &&
+                      user?.permissions?.includes(PERMISSIONS.CONTROL_SCOPE_ALL) &&
+                      user?.permissions?.includes(PERMISSIONS.CONTROL_ACCESS) &&
                       user?.permissions?.includes(
                         PERMISSIONS.CONTROL_STAFF_ENTRY_MANAGE,
                       ),

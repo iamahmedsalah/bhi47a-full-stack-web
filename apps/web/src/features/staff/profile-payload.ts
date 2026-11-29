@@ -18,6 +18,7 @@ export function staffProfilePayload(
     ...(input.gradeEntryCourseIds !== undefined
       ? { gradeEntryCourseIds: input.gradeEntryCourseIds }
       : {}),
+    ...(input.controlCourseScopes !== undefined ? { controlCourseScopes: input.controlCourseScopes } : {}),
     ...(input.permissions !== undefined
       ? { permissions: input.permissions }
       : {}),

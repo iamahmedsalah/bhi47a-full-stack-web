@@ -18,6 +18,7 @@ import { Roles } from '../../auth/decorators/roles.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../../auth/decorators/permissions.decorator';
 import { PERMISSIONS } from '@student-portal/shared';
+import type { AuthenticatedUser } from '../../auth/types/authenticated-request';
 import { StudentsService } from '../students.service';
 import {
   UpdateTuitionStatusDto,
@@ -83,7 +84,7 @@ export class StudentsTuitionController {
 
   @Patch(':id/status')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.TUITION_WRITE)
+  @RequirePermissions(PERMISSIONS.TUITION_STATUS_MANAGE)
   @ApiOperation({
     summary:
       'Update single student tuition payment and portal block status (Admin/Staff)',
@@ -102,7 +103,7 @@ export class StudentsTuitionController {
 
   @Post('bulk-toggle')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.TUITION_WRITE)
+  @RequirePermissions(PERMISSIONS.TUITION_STATUS_MANAGE)
   @ApiOperation({
     summary:
       'Bulk toggle block status and tuition fees for selected students (Admin/Staff)',
@@ -116,7 +117,10 @@ export class StudentsTuitionController {
 
   @Post('upload-excel')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.TUITION_WRITE)
+  @RequirePermissions(
+    PERMISSIONS.TUITION_STATUS_IMPORT,
+    PERMISSIONS.TUITION_WRITE,
+  )
   @UseInterceptors(
     FileInterceptor('file', {
       limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
@@ -149,6 +153,39 @@ export class StudentsTuitionController {
     );
   }
 
+  @Get('status-import/template')
+  @Roles('admin', 'staff')
+  @RequirePermissions(PERMISSIONS.TUITION_STATUS_IMPORT)
+  async downloadStatusTemplate(@Res() res: Response) {
+    const buffer = await this.studentsService.generateTuitionStatusTemplate();
+    res.attachment('tuition-status-template.xlsx').send(buffer);
+  }
+
+  @Post('status-import/preview')
+  @Roles('admin', 'staff')
+  @RequirePermissions(PERMISSIONS.TUITION_STATUS_IMPORT)
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }),
+  )
+  previewStatusImport(
+    @UploadedFile() file?: { buffer: Buffer; originalname: string },
+  ) {
+    return this.studentsService.importTuitionStatusWorkbook(file, false);
+  }
+
+  @Post('status-import')
+  @Roles('admin', 'staff')
+  @RequirePermissions(PERMISSIONS.TUITION_STATUS_IMPORT)
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }),
+  )
+  applyStatusImport(
+    @CurrentUser() actor: AuthenticatedUser,
+    @UploadedFile() file?: { buffer: Buffer; originalname: string },
+  ) {
+    return this.studentsService.importTuitionStatusWorkbook(file, true, actor);
+  }
+
   @Get('export')
   @Roles('admin', 'staff')
   @RequirePermissions(PERMISSIONS.TUITION_READ)
@@ -175,7 +212,10 @@ export class StudentsTuitionController {
 
   @Post('batch')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.TUITION_WRITE)
+  @RequirePermissions(
+    PERMISSIONS.TUITION_STATUS_IMPORT,
+    PERMISSIONS.TUITION_WRITE,
+  )
   @ApiOperation({
     summary:
       'Process a batch of parsed tuition/block rows with real-time feedback',

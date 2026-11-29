@@ -54,7 +54,7 @@ describe('staff course assignments', () => {
         target ? courseStaffFilter(target) : {},
       );
       expect(query.select).toHaveBeenCalledWith(
-        '_id code name nameAr nameEn level',
+        '_id code name nameAr nameEn level academicLevel semester curricula isActive',
       );
       expect(query.skip).toHaveBeenCalledWith(100);
       expect(query.limit).toHaveBeenCalledWith(100);

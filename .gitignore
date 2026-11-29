@@ -37,6 +37,11 @@ pnpm-debug.log*
 coverage/
 **/var/materials/
 
+# Local Graphify development files
+/graphify-out/
+/.codex/skills/graphify/
+/.codex/hooks.json
+
 # Misc
 *.tsbuildinfo
 .turbo/

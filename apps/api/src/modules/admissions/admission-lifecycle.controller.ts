@@ -18,6 +18,7 @@ import type { Response } from 'express';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import {
+  RequireSectionAccess,
   RequireAnyPermissions,
   RequirePermissions,
 } from '../auth/decorators/permissions.decorator';
@@ -45,6 +46,7 @@ export class AdmissionPolicyController {
   constructor(private readonly lifecycle: AdmissionLifecycleService) {}
 
   @Get('provisional-policy')
+  @RequireSectionAccess(PERMISSIONS.ADMISSIONS_ACCESS)
   @RequirePermissions(PERMISSIONS.ADMISSIONS_POLICY_MANAGE)
   @Header('Cache-Control', 'no-store')
   policy(@Query() query: ProvisionalPolicyScopeDto) {
@@ -52,6 +54,7 @@ export class AdmissionPolicyController {
   }
 
   @Patch('provisional-policy')
+  @RequireSectionAccess(PERMISSIONS.ADMISSIONS_ACCESS)
   @RequirePermissions(PERMISSIONS.ADMISSIONS_POLICY_MANAGE)
   updatePolicy(
     @Body() dto: UpdateProvisionalPolicyDto,
@@ -61,6 +64,7 @@ export class AdmissionPolicyController {
   }
 
   @Get('enrollment-summary')
+  @RequireSectionAccess(PERMISSIONS.ADMISSIONS_ACCESS)
   @RequirePermissions(PERMISSIONS.ADMISSIONS_REQUESTS_READ)
   @Header('Cache-Control', 'no-store')
   summary() {
@@ -68,6 +72,7 @@ export class AdmissionPolicyController {
   }
 
   @Post('legacy-enrollment')
+  @RequireSectionAccess(PERMISSIONS.ADMISSIONS_ACCESS)
   @RequirePermissions(
     PERMISSIONS.ADMISSIONS_ENROLLMENT_CONFIRM,
     PERMISSIONS.STUDENTS_READ,
@@ -90,6 +95,8 @@ export class AdmissionPolicyController {
     @Query() query: AdmissionListDto,
     @CurrentUser() actor: AuthenticatedUser,
   ) {
+    if (kind === 'contact')
+      assertAdmissionPermission(actor, PERMISSIONS.ADMISSIONS_ACCESS);
     assertAdmissionPermission(
       actor,
       kind === 'settlement'
@@ -110,6 +117,8 @@ export class AdmissionPolicyController {
     @Body() dto: AdmissionFollowupCompleteDto,
     @CurrentUser() actor: AuthenticatedUser,
   ) {
+    if (kind === 'contact')
+      assertAdmissionPermission(actor, PERMISSIONS.ADMISSIONS_ACCESS);
     assertAdmissionPermission(
       actor,
       kind === 'settlement'
@@ -120,6 +129,7 @@ export class AdmissionPolicyController {
   }
 }
 
+@RequireSectionAccess(PERMISSIONS.ADMISSIONS_ACCESS)
 @Controller('admin/admissions/requests/:id')
 @Roles('admin', 'staff')
 export class AdmissionLifecycleController {

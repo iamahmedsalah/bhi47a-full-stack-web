@@ -58,6 +58,12 @@ try {
       exact: true,
     }).waitFor();
     assert.equal(await page.getByRole('checkbox').count(), 23);
+    await page.getByRole('button',{name:messages.section,exact:true}).click();
+    await page.getByRole('option',{name:messages.groups.tuition,exact:true}).click();
+    await page.getByRole('checkbox',{name:messages.labels.tuition_status_manage,exact:true}).waitFor();
+    assert.equal(await page.getByRole('checkbox').count(), 4);
+    await page.getByRole('button',{name:messages.section,exact:true}).click();
+    await page.getByRole('option',{name:messages.groups.control,exact:true}).click();
     await search.fill('control.grades.grace');
     await page.screenshot({path:path.join(output,locale+'-desktop.png'),fullPage:true});
     await page.setViewportSize({width:390,height:844});

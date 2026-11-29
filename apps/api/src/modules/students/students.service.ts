@@ -6,13 +6,15 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { type ClientSession, Model, Types } from 'mongoose';
 import {
   StudentProfile,
   StudentProfileDocument,
 } from './schemas/student-profile.schema';
+import type { AuthenticatedUser } from '../auth/types/authenticated-request';
 import { UsersService } from '../users/users.service';
 import { EmailsService } from '../emails/emails.service';
 import { renderPasswordResetEmailTemplate } from '../emails/templates/email-template.builder';
@@ -1742,6 +1744,190 @@ export class StudentsService {
         ? `تم حجب ${result.modifiedCount} طالب بنجاح`
         : `تم إلغاء حجب ${result.modifiedCount} طالب بنجاح`,
     };
+  }
+
+  async generateTuitionStatusTemplate() {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Tuition status', {
+      views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }],
+    });
+    sheet.columns = [
+      { header: 'كود الطالب', width: 20, style: { numFmt: '@' } },
+      { header: 'حالة المصروفات', width: 24 },
+      { header: 'سبب الحجب', width: 36 },
+    ];
+    sheet.getRow(1).font = { bold: true };
+    return Buffer.from(await workbook.xlsx.writeBuffer());
+  }
+
+  async importTuitionStatusWorkbook(
+    file: { buffer: Buffer; originalname: string } | undefined,
+    apply: boolean,
+    actor?: AuthenticatedUser,
+  ) {
+    if (!file?.originalname.toLowerCase().endsWith('.xlsx')) {
+      throw new BadRequestException('Please upload an .xlsx workbook');
+    }
+    const workbook = new ExcelJS.Workbook();
+    try {
+      await workbook.xlsx.load(Uint8Array.from(file.buffer).buffer);
+    } catch {
+      throw new BadRequestException('Invalid Excel workbook');
+    }
+    const sheet = workbook.worksheets[0];
+    const headers = ['كود الطالب', 'حالة المصروفات', 'سبب الحجب'];
+    if (
+      !sheet ||
+      headers
+        .slice(0, 2)
+        .some(
+          (header, index) => sheet.getCell(1, index + 1).text.trim() !== header,
+        ) ||
+      (sheet.getCell(1, 3).text.trim() &&
+        sheet.getCell(1, 3).text.trim() !== headers[2])
+    ) {
+      throw new BadRequestException('Use the tuition status template');
+    }
+
+    type Status = StudentProfile['tuitionFeesStatus'];
+    const statuses = new Map<string, Status>([
+      ['paid', 'paid'],
+      ['مسدد', 'paid'],
+      ['unpaid', 'unpaid'],
+      ['غير مسدد', 'unpaid'],
+      ['exempt', 'exempt'],
+      ['معفى', 'exempt'],
+      ['معفي', 'exempt'],
+    ]);
+    const codes = new Set<string>();
+    const rows: {
+      row: number;
+      code: string;
+      status: Status;
+      reason: string;
+    }[] = [];
+    const errors: string[] = [];
+    let totalRows = 0;
+
+    if (sheet.actualRowCount > 10_001) {
+      throw new BadRequestException(
+        'The workbook can contain up to 10000 rows',
+      );
+    }
+    sheet.eachRow((row, number) => {
+      if (number === 1) return;
+      const [rawCode, rawStatus, reason] = [1, 2, 3].map((column) =>
+        row.getCell(column).text.trim(),
+      );
+      if (!rawCode && !rawStatus && !reason) return;
+      totalRows++;
+      const code = rawCode
+        .replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) & 0xf))
+        .replace(/\.0+$/, '');
+      const status = statuses.get(rawStatus.toLowerCase());
+      if (!code || codes.has(code) || !status || reason.length > 300) {
+        errors.push(
+          `Row ${number}: ${!code ? 'Missing student code' : codes.has(code) ? 'Duplicate student code' : !status ? 'Invalid payment status' : 'Reason is too long'}`,
+        );
+      } else {
+        rows.push({ row: number, code, status, reason });
+      }
+      if (code) codes.add(code);
+    });
+    if (!totalRows)
+      throw new BadRequestException('The workbook has no student rows');
+
+    const run = async (session?: ClientSession) => {
+      const query = this.studentProfileModel
+        .find({ studentCode: { $in: rows.map(({ code }) => code) } })
+        .select(
+          '_id studentCode fullName fullNameAr level department isBlocked tuitionFeesStatus blockReason',
+        )
+        .lean();
+      const profiles = new Map(
+        (await (session ? query.session(session) : query)).map((profile) => [
+          profile.studentCode,
+          profile,
+        ]),
+      );
+      const validationErrors = [...errors];
+      for (const row of rows) {
+        if (!profiles.has(row.code))
+          validationErrors.push(`Row ${row.row}: Unknown student code`);
+      }
+      const result = {
+        totalRows,
+        updatedCount: 0,
+        errorCount: validationErrors.length,
+        errors: validationErrors.slice(0, 50),
+      };
+      if (validationErrors.length || !session || !actor) return result;
+
+      const now = new Date();
+      const changes = rows.flatMap(({ code, status, reason }) => {
+        const profile = profiles.get(code)!;
+        const isBlocked = status === 'unpaid';
+        const blockReason = isBlocked
+          ? reason || 'عدم سداد المصروفات الدراسية'
+          : undefined;
+        if (
+          profile.tuitionFeesStatus === status &&
+          Boolean(profile.isBlocked) === isBlocked &&
+          profile.blockReason === blockReason
+        )
+          return [];
+        return [{ profile, status, isBlocked, blockReason }];
+      });
+      if (changes.length) {
+        const updated = await this.studentProfileModel.bulkWrite(
+          changes.map(({ profile, status, isBlocked, blockReason }) => ({
+            updateOne: {
+              filter: { _id: profile._id },
+              update: {
+                $set: {
+                  tuitionFeesStatus: status,
+                  isBlocked,
+                  ...(isBlocked
+                    ? { blockReason, blockedAt: now }
+                    : { unblockedAt: now }),
+                },
+                ...(!isBlocked ? { $unset: { blockReason: 1 } } : {}),
+              },
+            },
+          })),
+          { session },
+        );
+        await this.tuitionAuditLogModel.insertMany(
+          changes.map(({ profile, status, isBlocked, blockReason }) => ({
+            studentProfileId: profile._id,
+            studentCode: profile.studentCode,
+            studentName:
+              profile.fullNameAr || profile.fullName || profile.studentCode,
+            level: profile.level,
+            department: profile.department,
+            previousTuitionStatus: profile.tuitionFeesStatus || 'unpaid',
+            newTuitionStatus: status,
+            previousBlockStatus: Boolean(profile.isBlocked),
+            newBlockStatus: isBlocked,
+            blockReason,
+            actionType: 'excel_upload',
+            performedBy: new Types.ObjectId(actor._id),
+            performedByName: actor.name || actor._id,
+            performedByRole: actor.role,
+          })),
+          { session },
+        );
+        result.updatedCount = updated.modifiedCount;
+      }
+      return result;
+    };
+    if (!apply) return run();
+    if (!actor) throw new ForbiddenException('Authentication required');
+    const result = await this.studentProfileModel.db.transaction((session) =>
+      run(session),
+    );
+    if (result.updatedCount) this.invalidateStatsCache();
+    return result;
   }
 
   async generateTuitionTemplate(format: 'xlsx' | 'csv' = 'xlsx') {

@@ -19,6 +19,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { Public } from '../auth/decorators/public.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import {
+  RequireSectionAccess,
   RequireAnyPermissions,
   RequirePermissions,
 } from '../auth/decorators/permissions.decorator';
@@ -70,6 +71,7 @@ export class PublicAdmissionsController {
 
 @Controller('admin/admissions')
 @Roles('admin', 'staff')
+@RequireSectionAccess(PERMISSIONS.ADMISSIONS_ACCESS)
 export class AdmissionWorkflowController {
   constructor(
     private readonly admissions: AdmissionWorkflowService,
@@ -77,6 +79,10 @@ export class AdmissionWorkflowController {
     private readonly registrationTerms: RegistrationTermService,
   ) {}
   @Get('academic-years')
+  @RequireSectionAccess(
+    PERMISSIONS.ADMISSIONS_ACCESS,
+    PERMISSIONS.STUDENT_CODES_READ,
+  )
   @RequireAnyPermissions(
     PERMISSIONS.ADMISSIONS_GROUPS_MANAGE,
     PERMISSIONS.ADMISSIONS_REQUESTS_READ,

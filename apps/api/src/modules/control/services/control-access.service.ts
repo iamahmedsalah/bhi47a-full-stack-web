@@ -1,7 +1,8 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { PERMISSIONS } from '@student-portal/shared';
+import { PERMISSIONS, type ControlCourseScope } from '@student-portal/shared';
+import { User, type UserDocument } from '../../users/schemas/user.schema';
 import type { AuthenticatedUser } from '../../auth/types/authenticated-request';
 import { Course, CourseDocument } from '../../courses/schemas/course.schema';
 import {
@@ -51,7 +52,23 @@ export class ControlAccessService {
     private readonly courseModel: Model<CourseDocument>,
     @InjectModel(CourseStaffAssignment.name)
     private readonly assignmentModel: Model<CourseStaffAssignmentDocument>,
+    @InjectModel(User.name)
+    private readonly users?: Model<UserDocument>,
   ) {}
+
+  private isScopedControlOfficer(user: AuthenticatedUser) {
+    return user.role === 'staff' && user.staffType === 'control';
+  }
+
+  private async controlOfficerScopes(
+    user: AuthenticatedUser,
+  ): Promise<ControlCourseScope[]> {
+    const record = await this.users
+      ?.findById(user._id)
+      .select('controlCourseScopes')
+      .lean();
+    return record?.controlCourseScopes ?? [];
+  }
 
   private has(user: AuthenticatedUser, permission: string): boolean {
     return (
@@ -89,9 +106,14 @@ export class ControlAccessService {
       canUnlock: gated(PERMISSIONS.CONTROL_SHEETS_UNLOCK),
       canManageSchemes: gated(PERMISSIONS.CONTROL_SCHEMES_MANAGE),
       canManageStaffEntry:
-        user.role === 'admin' || gated(PERMISSIONS.CONTROL_STAFF_ENTRY_MANAGE),
+        user.role === 'admin' ||
+        (gated(PERMISSIONS.CONTROL_STAFF_ENTRY_MANAGE) &&
+          gated(PERMISSIONS.CONTROL_SCOPE_ALL) &&
+          !this.isScopedControlOfficer(user)),
       canViewAudit: gated(PERMISSIONS.CONTROL_AUDIT_VIEW),
-      scopeAll: gated(PERMISSIONS.CONTROL_SCOPE_ALL),
+      scopeAll:
+        gated(PERMISSIONS.CONTROL_SCOPE_ALL) &&
+        !this.isScopedControlOfficer(user),
     };
   }
 
@@ -119,6 +141,14 @@ export class ControlAccessService {
     semester: string,
   ): Promise<boolean> {
     if (this.getCapabilities(user).scopeAll) return true;
+    if (this.isScopedControlOfficer(user)) {
+      return (await this.controlOfficerScopes(user)).some(
+        (scope) =>
+          scope.courseId === String(course._id) &&
+          scope.academicYear === academicYear &&
+          scope.semester === semester,
+      );
+    }
     const staffId = new Types.ObjectId(user._id);
     const [assignment, owned] = await Promise.all([
       this.assignmentModel
@@ -277,6 +307,22 @@ export class ControlAccessService {
     term: { academicYear?: string; semester?: string },
   ): Promise<Record<string, unknown>> {
     if (this.getCapabilities(user).scopeAll) return {};
+    if (this.isScopedControlOfficer(user)) {
+      const scopes = (await this.controlOfficerScopes(user)).filter(
+        (scope) =>
+          (!term.academicYear || scope.academicYear === term.academicYear) &&
+          (!term.semester || scope.semester === term.semester),
+      );
+      return scopes.length
+        ? {
+            $or: scopes.map(({ courseId, academicYear, semester }) => ({
+              courseId: new Types.ObjectId(courseId),
+              academicYear,
+              semester,
+            })),
+          }
+        : { courseId: { $in: [] } };
+    }
     const staffId = new Types.ObjectId(user._id);
     const assignmentFilter = {
       staffId,
@@ -346,6 +392,14 @@ export class ControlAccessService {
     semester: string,
   ): Promise<Types.ObjectId[] | null> {
     if (this.getCapabilities(user).scopeAll) return null;
+    if (this.isScopedControlOfficer(user)) {
+      return (await this.controlOfficerScopes(user))
+        .filter(
+          (scope) =>
+            scope.academicYear === academicYear && scope.semester === semester,
+        )
+        .map((scope) => new Types.ObjectId(scope.courseId));
+    }
     const staffId = new Types.ObjectId(user._id);
     const [assignments, owned] = await Promise.all([
       this.assignmentModel

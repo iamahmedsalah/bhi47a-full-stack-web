@@ -845,6 +845,7 @@ describe('Complete admission workflow on the isolated replica set', () => {
       {
         $set: {
           permissions: [
+            PERMISSIONS.ADMISSIONS_ACCESS,
             PERMISSIONS.ADMISSIONS_REQUESTS_READ,
             PERMISSIONS.ADMISSIONS_REQUESTS_UPDATE,
           ],

@@ -8,6 +8,7 @@ import { Reflector } from '@nestjs/core';
 import {
   PERMISSIONS_KEY,
   ANY_PERMISSIONS_KEY,
+  SECTION_ACCESS_KEY,
 } from '../decorators/permissions.decorator';
 import type { AuthenticatedRequest } from '../types/authenticated-request';
 import { measureSynchronousStage } from '../../../core/metrics/request-query-context';
@@ -33,11 +34,16 @@ export class PermissionsGuard implements CanActivate {
       [context.getHandler(), context.getClass()],
     );
 
+    const sectionAccess = this.reflector.getAllAndOverride<string[]>(
+      SECTION_ACCESS_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+
     const hasRequired = requiredPermissions && requiredPermissions.length > 0;
     const hasAnyRequired =
       requiredAnyPermissions && requiredAnyPermissions.length > 0;
 
-    if (!hasRequired && !hasAnyRequired) {
+    if (!hasRequired && !hasAnyRequired && !sectionAccess?.length) {
       return true;
     }
 
@@ -50,6 +56,15 @@ export class PermissionsGuard implements CanActivate {
 
     // Admin has all permissions
     if (user.role === 'admin') return true;
+
+    if (
+      sectionAccess?.length &&
+      !sectionAccess.some((permission) =>
+        user.permissions?.includes(permission),
+      )
+    ) {
+      throw new ForbiddenException('Insufficient permissions');
+    }
 
     if (hasRequired) {
       const hasAll = requiredPermissions.every((permission: string) =>

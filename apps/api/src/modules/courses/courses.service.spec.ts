@@ -1,5 +1,9 @@
 import { Types } from 'mongoose';
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { courseStaffFilter } from './utils/course-staff.util';
 import { CoursesService } from './courses.service';
 
@@ -521,13 +525,22 @@ describe('CoursesService Unit Tests', () => {
           tokenVersion: 1,
         };
 
+        await expect(
+          service.getCourseStaffAccess(courseId, controlOfficer),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        const globalManager = {
+          ...controlOfficer,
+          staffType: 'dean',
+          permissions: [...controlOfficer.permissions, 'control.scope.all'],
+        };
+
         const granted = await service.updateCourseStaffAccess(
           courseId,
           {
             gradeEntryStaffIds: [String(taId)],
             revision: rev.toISOString(),
           },
-          controlOfficer,
+          globalManager,
         );
 
         expect(granted.canEditSupervisor).toBe(false);
@@ -559,7 +572,7 @@ describe('CoursesService Unit Tests', () => {
             gradeEntryStaffIds: [],
             revision: rev.toISOString(),
           },
-          controlOfficer,
+          globalManager,
         );
         expect(mockUserModel.updateOne).toHaveBeenLastCalledWith(
           { _id: taId },

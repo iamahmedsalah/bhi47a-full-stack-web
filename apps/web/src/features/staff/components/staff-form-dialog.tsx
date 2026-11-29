@@ -1,5 +1,6 @@
 "use client";
 
+import { AcademicYearSelect } from "@/components/ui/academic-year-select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -23,6 +24,9 @@ import {
   KeyRound,
   AtSign,
   GraduationCap,
+  ListChecks,
+  ListX,
+  Trash2,
 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -96,6 +100,8 @@ function StaffFormDialogState({
   const isAdmin = user?.role === "admin";
   const [courseSearch, setCourseSearch] = useState("");
   const [courseLevel, setCourseLevel] = useState("all");
+  const [courseSemester, setCourseSemester] = useState("all");
+  const [controlYear, setControlYear] = useState("");
   const canManageStaff =
     isAdmin ||
     (user?.role === "staff" &&
@@ -133,6 +139,8 @@ function StaffFormDialogState({
   const selectedRole = (watchedForm.role ?? '');
   const selectedType = (watchedForm.staffType ?? '');
   const selectedCourses = watchedForm.courseIds ?? [];
+  const managingControlScope = isAdmin && selectedRole === "staff" && selectedType === "control";
+  const selectedScopes = useWatch({ control: form.control, name: "controlCourseScopes" }) ?? [];
   const selectedGradeEntryCourses = watchedForm.gradeEntryCourseIds ?? [];
   const teaching =
     selectedRole === "staff" &&
@@ -167,11 +175,25 @@ function StaffFormDialogState({
     staleTime: 0,
   });
   const visibleCourses = (courseChoices.data ?? []).filter((course) =>
-    (courseLevel === "all" || course.level === courseLevel) &&
+    (!managingControlScope || course.isActive !== false) &&
+    (course.curricula?.length ? course.curricula : [{
+      academicLevel: course.academicLevel ?? course.level,
+      semester: course.semester,
+    }]).some((placement) =>
+      (courseLevel === "all" || placement.academicLevel === courseLevel) &&
+      (courseSemester === "all" || placement.semester === courseSemester),
+    ) &&
     [course.code, course.name, course.nameAr, course.nameEn].some((value) =>
       value?.toLocaleLowerCase().includes(courseSearch.trim().toLocaleLowerCase()),
     ),
   );
+
+  const assignedInSelectedTerm = new Set(
+    selectedScopes
+      .filter((scope) => scope.academicYear === controlYear && scope.semester === courseSemester)
+      .map((scope) => scope.courseId),
+  );
+  const allMatchingAssigned = visibleCourses.every((course) => assignedInSelectedTerm.has(course._id));
 
   useEffect(() => {
     if (!open) return;
@@ -197,6 +219,7 @@ function StaffFormDialogState({
       isCreate: !staff,
       courseIds: staff ? undefined : [],
       gradeEntryCourseIds: staff ? undefined : [],
+      controlCourseScopes: staff?.controlCourseScopes ?? [],
       permissions: staff?.permissions ?? [
         ...STAFF_TYPE_DEFAULT_PERMISSIONS[allowedStaffTypes[0] ?? "doctor"],
       ],
@@ -245,6 +268,9 @@ function StaffFormDialogState({
               gradeEntryCourseIds: values.gradeEntryCourseIds ?? [],
             }
           : { gradeEntryCourseIds: undefined }),
+        controlCourseScopes: isAdmin && values.role === "staff" && values.staffType === "control"
+          && (!staff || form.getFieldState("controlCourseScopes").isDirty || staff.staffType !== "control")
+          ? values.controlCourseScopes ?? [] : undefined,
       });
     } catch (error) {
       const failure = staffFormError(getApiErrorDetails(error));
@@ -457,6 +483,7 @@ function StaffFormDialogState({
                           }
                           if (!isSupportingAcademicStaff(value)) {
                             form.setValue("gradeEntryCourseIds", []);
+                            form.setValue("controlCourseScopes", []);
                           }
                           if (!staff)
                             form.setValue("permissions", [
@@ -661,13 +688,15 @@ function StaffFormDialogState({
 
             {canManageStaff && selectedRole === "staff" && (
               <>
-                {teaching && (
+                {(teaching || managingControlScope) && (
                   <fieldset className="space-y-3 rounded-xl border border-border/80 bg-card/60 p-4">
                     <legend className="flex items-center gap-1.5 px-1.5 text-sm font-bold text-foreground">
                       <GraduationCap className="h-4 w-4 text-primary" />
-                      <span>{t("details.assignedCoursesTitle")}</span>
+                      <span>{managingControlScope ? (isAr ? "مقررات الكنترول" : "Control courses") : t("details.assignedCoursesTitle")}</span>
                     </legend>
-                    <p className="text-xs text-muted-foreground">
+                    {managingControlScope ? (
+                      <AcademicYearSelect value={controlYear} onChange={setControlYear} defaultToCurrent />
+                    ) : <>                    <p className="text-xs text-muted-foreground">
                       {t("details.assignedCoursesDescription")}
                       {' '}{isAr ? 'اختيار المقررات اختياري، ويمكن تعيين حتى 3 دكاترة لكل مقرر.' : 'Course selection is optional. Each course can have up to 3 doctors.'}
                     </p>
@@ -682,17 +711,116 @@ function StaffFormDialogState({
                             : "By default, supporting staff do not enter grades. Click (Enable Entry) only on the specific courses they should grade."}
                       </div>
                     )}
-                    <div className="flex flex-wrap gap-2">
-                      <Input aria-label={isAr ? "البحث عن مقرر" : "Search courses"} placeholder={isAr ? "ابحث بالاسم أو الكود" : "Search by name or code"} value={courseSearch} onChange={(event) => setCourseSearch(event.target.value)} className="flex-1 rounded-squircle" />
+</>}
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)]">
+                      <Input aria-label={isAr ? "البحث عن مقرر" : "Search courses"} placeholder={isAr ? "ابحث بالاسم أو الكود" : "Search by name or code"} value={courseSearch} onChange={(event) => setCourseSearch(event.target.value)} className="col-span-2 min-w-0 rounded-squircle sm:col-span-1" />
                       <Select value={courseLevel} onValueChange={setCourseLevel}>
-                        <SelectTrigger aria-label={isAr ? "المستوى" : "Level"} className="w-40 rounded-squircle"><SelectValue /></SelectTrigger>
+                        <SelectTrigger aria-label={isAr ? "المستوى" : "Level"} className="w-full min-w-0 rounded-squircle"><SelectValue /></SelectTrigger>
                         <SelectContent dir={isAr ? "rtl" : "ltr"}>
                           <SelectItem value="all">{isAr ? "كل المستويات" : "All levels"}</SelectItem>
-                          {Array.from(new Set((courseChoices.data ?? []).map((course) => course.level).filter((level): level is string => Boolean(level)))).sort().map((level) => <SelectItem key={level} value={level}>{isAr ? `المستوى ${level}` : `Level ${level}`}</SelectItem>)}
+                          {Array.from(new Set((courseChoices.data ?? []).flatMap((course) => course.curricula?.length ? course.curricula.map(({ academicLevel }) => academicLevel) : [course.academicLevel ?? course.level]).filter((level): level is string => Boolean(level)))).sort().map((level) => <SelectItem key={level} value={level}>{isAr ? `المستوى ${level}` : `Level ${level}`}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                      <Select value={courseSemester} onValueChange={setCourseSemester}>
+                        <SelectTrigger aria-label={isAr ? "الترم" : "Semester"} className="w-full min-w-0 rounded-squircle"><SelectValue /></SelectTrigger>
+                        <SelectContent dir={isAr ? "rtl" : "ltr"}>
+                          <SelectItem value="all">{isAr ? "كل الترمات" : "All semesters"}</SelectItem>
+                          <SelectItem value="first">{isAr ? "الترم الأول" : "First semester"}</SelectItem>
+                          <SelectItem value="second">{isAr ? "الترم الثاني" : "Second semester"}</SelectItem>
+                          {managingControlScope && <SelectItem value="summer">{isAr ? "الترم الصيفي" : "Summer semester"}</SelectItem>}
                         </SelectContent>
                       </Select>
                     </div>
-                    {courseChoices.isLoading ||
+                    {managingControlScope && !courseChoices.isLoading && !courseChoices.isError ? (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span>{isAr ? `المقررات المسندة (${selectedScopes.length})` : `Assigned courses (${selectedScopes.length})`}</span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={!controlYear || courseSemester === "all" || allMatchingAssigned}
+                              onClick={() => {
+                                if (!controlYear || courseSemester === "all") return;
+                                const semester = courseSemester as "first" | "second" | "summer";
+                                const newScopes = visibleCourses
+                                  .filter(({ _id }) => !assignedInSelectedTerm.has(_id))
+                                  .map(({ _id }) => ({ courseId: _id, academicYear: controlYear, semester }));
+                                form.setValue("controlCourseScopes", [...selectedScopes, ...newScopes], {
+                                  shouldDirty: true,
+                                  shouldValidate: true,
+                                });
+                              }}
+                            >
+                              <ListChecks aria-hidden="true" />
+                              {isAr ? "تحديد الكل" : "Select all"}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                              disabled={selectedScopes.length === 0}
+                              onClick={() => form.setValue("controlCourseScopes", [], {
+                                shouldDirty: true,
+                                shouldValidate: true,
+                              })}
+                            >
+                              <ListX aria-hidden="true" />
+                              {isAr ? "إلغاء الكل" : "Clear all"}
+                            </Button>
+                          </div>
+                        </div>
+                        {(!controlYear || courseSemester === "all") && <p className="text-xs text-muted-foreground">
+                          {isAr ? "اختَر السنة الدراسية والترم لإسناد المقررات." : "Choose the academic year and semester to assign courses."}
+                        </p>}
+                        <div className="max-h-48 space-y-2 overflow-y-auto">
+                          {visibleCourses.map((course) => {
+                            const assigned = selectedScopes.some((scope) => scope.courseId === course._id &&
+                              scope.academicYear === controlYear && scope.semester === courseSemester);
+                            return <label key={course._id} className="flex items-center gap-2 rounded-lg border p-2 text-sm">
+                              <input type="checkbox" checked={assigned} disabled={!controlYear || courseSemester === "all"}
+                                onChange={() => {
+                                  if (!controlYear || courseSemester === "all") return;
+                                  const semester = courseSemester as "first" | "second" | "summer";
+                                  const next = assigned ? selectedScopes.filter((scope) => !(scope.courseId === course._id &&
+                                    scope.academicYear === controlYear && scope.semester === semester))
+                                    : [...selectedScopes, { courseId: course._id, academicYear: controlYear, semester }];
+                                  form.setValue("controlCourseScopes", next, { shouldDirty: true, shouldValidate: true });
+                                }} />
+                              <bdi>{course.code}</bdi>
+                              <span>{(isAr ? course.nameAr : course.nameEn) || course.name}</span>
+                            </label>;
+                          })}
+                        </div>
+                        {selectedScopes.length > 0 && <ul className="max-h-32 space-y-1 overflow-y-auto text-xs">
+                          {selectedScopes.map((scope, index) => {
+                            const course = courseChoices.data?.find(({ _id }) => _id === scope.courseId);
+                            return <li key={[scope.courseId, scope.academicYear, scope.semester].join(":")} className="flex items-center justify-between gap-2">
+                              <span><bdi>{course?.code || scope.courseId}</bdi> · <bdi>{scope.academicYear}</bdi> · {scope.semester === "first" ? (isAr ? "الترم الأول" : "First semester") : scope.semester === "second" ? (isAr ? "الترم الثاني" : "Second semester") : (isAr ? "الترم الصيفي" : "Summer semester")}</span>
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                className="size-8 shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                aria-label={isAr ? "حذف إسناد المقرر" : "Delete course assignment"}
+                                title={isAr ? "حذف إسناد المقرر" : "Delete course assignment"}
+                                onClick={() =>
+                                  form.setValue("controlCourseScopes", selectedScopes.filter((_, position) => position !== index),
+                                    { shouldDirty: true, shouldValidate: true })
+                                }
+                              >
+                                <Trash2 className="size-4" aria-hidden="true" />
+                              </Button>
+                            </li>;
+                          })}
+                        </ul>}
+                        {form.formState.errors.controlCourseScopes && <p role="alert" className="text-xs text-danger">
+                          {isAr ? "راجع الإسناد. الحد الأقصى 500 مقرر وفترة." : "Review assignments. Up to 500 course and term combinations are allowed."}
+                        </p>}
+                      </>
+                    ) : courseChoices.isLoading ||
                     (staff && assignments.isLoading) ? (
                       <Loader2 className="h-4 w-4 animate-spin text-primary" />
                     ) : courseChoices.isError ||

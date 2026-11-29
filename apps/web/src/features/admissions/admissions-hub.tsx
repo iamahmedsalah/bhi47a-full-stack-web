@@ -105,7 +105,12 @@ export function AdmissionsHub({ initialTab }: { initialTab?: string }) {
     { id: 'policy', icon: <GraduationCap className="size-4" />, allowed: can(PERMISSIONS.ADMISSIONS_POLICY_MANAGE), content: <ProvisionalPolicyPanel /> },
     { id: 'legacy', icon: <BadgeCheck className="size-4" />, allowed: can(PERMISSIONS.ADMISSIONS_ENROLLMENT_CONFIRM) && can(PERMISSIONS.STUDENTS_READ), content: <LegacyEnrollmentPanel /> },
     { id: 'contact', icon: <Inbox className="size-4" />, allowed: can(PERMISSIONS.ADMISSIONS_MINISTRY_MANAGE), content: <AdmissionFollowupsPanel kind="contact" /> },
-    { id: 'settlement', icon: <FileSpreadsheet className="size-4" />, allowed: can(PERMISSIONS.TUITION_READ), content: <AdmissionFollowupsPanel kind="settlement" /> },
+    {
+      id: "settlement",
+      icon: <FileSpreadsheet className="size-4" />,
+      allowed: can(PERMISSIONS.TUITION_READ),
+      content: <AdmissionFollowupsPanel kind="settlement" />,
+    },
   ].filter((tab) => tab.allowed);
   const requested = params.get("tab") ?? initialTab;
   const active = tabs.find((tab) => tab.id === requested) ?? tabs[0];

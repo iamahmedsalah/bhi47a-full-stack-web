@@ -2,6 +2,7 @@
 import React from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
+  CONTROL_OFFICER_UNSCOPED_PERMISSIONS,
   STAFF_ASSIGNABLE_PERMISSIONS,
   STAFF_TYPE_VALUES,
   STAFF_TYPE_DEFAULT_PERMISSIONS,
@@ -92,6 +93,9 @@ export function StaffPermissionFields({
   const [section, setSection] = React.useState("all");
   const [selection, setSelection] = React.useState("all");
   const query = search.trim().toLocaleLowerCase(locale).normalize("NFKC");
+  const isAssignable = (permission: Permission) => currentStaffType !== "control"
+    || !CONTROL_OFFICER_UNSCOPED_PERMISSIONS.includes(permission);
+  const update = (permissions: Permission[]) => onChange(permissions.filter(isAssignable));
   const visibleGroups = STAFF_PERMISSION_GROUPS.filter(
     (group) => section === "all" || group.key === section,
   )
@@ -105,7 +109,7 @@ export function StaffPermissionFields({
             : !value.includes(permission));
         const text = `${t(`permissions.groups.${group.key}`)} ${t(`permissions.labels.${permission.replaceAll(".", "_")}`)} ${permission}`;
         return (
-          matchesSelection &&
+          isAssignable(permission) && matchesSelection &&
           text.toLocaleLowerCase(locale).normalize("NFKC").includes(query)
         );
       }),
@@ -140,7 +144,7 @@ export function StaffPermissionFields({
               variant="outline"
               disabled={disabled}
               className="h-6 rounded-squircle px-2 text-[11px]"
-              onClick={() => onChange([...STAFF_ASSIGNABLE_PERMISSIONS])}
+              onClick={() => update([...STAFF_ASSIGNABLE_PERMISSIONS])}
             >
               {t("permissions.selectAll")}
             </Button>
@@ -150,7 +154,7 @@ export function StaffPermissionFields({
               variant="ghost"
               disabled={disabled}
               className="h-6 rounded-squircle px-2 text-[11px] text-muted-foreground hover:text-foreground"
-              onClick={() => onChange([])}
+              onClick={() => update([])}
             >
               {t("permissions.clearAll")}
             </Button>
@@ -173,7 +177,7 @@ export function StaffPermissionFields({
                     : "hover:border-primary/40"
                 }`}
                 onClick={() =>
-                  onChange([...STAFF_TYPE_DEFAULT_PERMISSIONS[type]])
+                  update([...STAFF_TYPE_DEFAULT_PERMISSIONS[type]])
                 }
               >
                 {t(`types.${type}`)}
@@ -266,7 +270,7 @@ export function StaffPermissionFields({
                   disabled={disabled}
                   onClick={() => {
                     if (allChecked) {
-                      onChange(
+                      update(
                         value.filter(
                           (p) =>
                             !group.permissions.some(
@@ -276,7 +280,7 @@ export function StaffPermissionFields({
                       );
                     } else {
                       const next = new Set([...value, ...group.permissions]);
-                      onChange(Array.from(next));
+                      update(Array.from(next));
                     }
                   }}
                   className="text-[10px] text-primary hover:underline font-medium cursor-pointer"
@@ -325,7 +329,7 @@ export function StaffPermissionFields({
                               const nonControl = value.filter(
                                 (p) => !allControlPerms.includes(p),
                               );
-                              onChange([...nonControl, ...preset.permissions]);
+                              update([...nonControl, ...preset.permissions]);
                             }}
                             className={`flex flex-col items-start gap-0.5 rounded-squircle border p-2 text-start transition-all cursor-pointer ${
                               isExactMatch
@@ -381,7 +385,7 @@ export function StaffPermissionFields({
                                   checked={checked}
                                   disabled={disabled}
                                   onCheckedChange={(c) =>
-                                    onChange(
+                                    update(
                                       c === true
                                         ? [...value, permission]
                                         : value.filter(
@@ -421,7 +425,7 @@ export function StaffPermissionFields({
                           checked={checked}
                           disabled={disabled}
                           onCheckedChange={(c) =>
-                            onChange(
+                            update(
                               c === true
                                 ? [...value, permission]
                                 : value.filter((item) => item !== permission),

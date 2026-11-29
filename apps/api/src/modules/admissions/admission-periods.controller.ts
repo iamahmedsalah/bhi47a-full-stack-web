@@ -12,6 +12,7 @@ import { PERMISSIONS } from '@student-portal/shared';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import {
+  RequireSectionAccess,
   RequireAnyPermissions,
   RequirePermissions,
 } from '../auth/decorators/permissions.decorator';
@@ -26,6 +27,7 @@ import {
 
 @Controller('admin/admissions/periods')
 @Roles('admin', 'staff')
+@RequireSectionAccess(PERMISSIONS.ADMISSIONS_ACCESS)
 export class AdmissionPeriodsController {
   constructor(private readonly periods: AdmissionPeriodsService) {}
 
