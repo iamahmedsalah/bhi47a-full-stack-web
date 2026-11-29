@@ -21,11 +21,11 @@ export class SystemSettings {
   @Prop({ type: [String], default: [] })
   blacklistedStudentCodes!: string[];
 
-  @Prop()
-  complaintOpenAt?: Date;
+  @Prop({ type: Date })
+  complaintOpenAt?: Date | null;
 
-  @Prop()
-  complaintCloseAt?: Date;
+  @Prop({ type: Date })
+  complaintCloseAt?: Date | null;
 
   @Prop({ type: Number, default: 3 })
   complaintDailyLimit?: number;

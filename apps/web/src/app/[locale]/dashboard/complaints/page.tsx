@@ -8,6 +8,8 @@ import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import api, { getApiErrorMessage, type PaginatedResponse } from '@/lib/api';
 import { useTableState } from '@/hooks/use-table-state';
+import { usePublicComplaintIntake } from '@/features/complaints/intake';
+import { ComplaintIntakeNotice } from '@/features/complaints/components/complaint-intake-notice';
 import { ComplaintPagination } from '@/features/complaints/components/complaint-pagination';
 import { ComplaintSearchInput } from '@/features/complaints/components/complaint-search-input';
 import { StudentFaqSection } from '@/features/faqs/components/student-faq-section';
@@ -101,8 +103,11 @@ export default function StudentComplaintsPage() {
   const [formLoading, setFormLoading] = useState(false);
   const [formError, setFormError] = useState('');
   const isEnglish = tCommon('search') === 'Search...';
+  const { settings: intakeSettings, status: intakeStatus } = usePublicComplaintIntake();
+  const canOpenComplaint = intakeStatus === undefined || intakeStatus === 'open';
 
   const canSubmitComplaint =
+    canOpenComplaint &&
     title.trim().length >= TITLE_MIN_LENGTH &&
     description.trim().length >= DESCRIPTION_MIN_LENGTH &&
     !formLoading;
@@ -125,6 +130,7 @@ export default function StudentComplaintsPage() {
   }, [ticketsQuery.data, page, setPage]);
 
   const openAddModal = () => {
+    if (!canOpenComplaint) return;
     setType('complaint');
     setDepartment('student_affairs');
     setTitle('');
@@ -209,12 +215,17 @@ export default function StudentComplaintsPage() {
         </div>
         <button
           onClick={openAddModal}
-          className="flex items-center justify-center gap-2 px-5 py-3 rounded-squircle bg-primary hover:bg-primary/85 text-primary-foreground font-semibold transition-all duration-300 shadow-md cursor-pointer shrink-0 text-sm"
+          disabled={!canOpenComplaint}
+          className="flex items-center justify-center gap-2 px-5 py-3 rounded-squircle bg-primary hover:bg-primary/85 text-primary-foreground font-semibold transition-all duration-300 shadow-md cursor-pointer shrink-0 text-sm disabled:cursor-not-allowed disabled:opacity-60"
         >
           <Plus className="w-5 h-5" />
           {isEnglish ? 'New Complaint' : 'تقديم شكوى جديدة'}
         </button>
       </div>
+
+      {intakeSettings && intakeStatus && (
+        <ComplaintIntakeNotice settings={intakeSettings} status={intakeStatus} locale={isEnglish ? 'en' : 'ar'} />
+      )}
 
       {/* Unified Help Center & Tickets Tabs */}
       <Tabs
@@ -401,6 +412,10 @@ export default function StudentComplaintsPage() {
                   <X className="w-5 h-5" />
                 </button>
               </div>
+
+              {!canOpenComplaint && intakeSettings && intakeStatus && (
+                <ComplaintIntakeNotice settings={intakeSettings} status={intakeStatus} locale={isEnglish ? 'en' : 'ar'} />
+              )}
 
               {formError && (
                 <div className="bg-red-500/10 border border-red-500/20 text-red-500 rounded-squircle p-3 flex gap-2 text-xs items-start">

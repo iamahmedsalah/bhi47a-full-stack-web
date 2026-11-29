@@ -2,7 +2,7 @@
 
 import React, { Suspense, useMemo, useState } from 'react';
 import Image from 'next/image';
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 
@@ -51,6 +51,7 @@ import {
   bulkDeleteComplaints,
   clearAllComplaints,
   type ComplaintListItem,
+  type ComplaintSettingsUpdate,
 } from '@/features/complaints/api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -130,16 +131,6 @@ interface Complaint {
   createdAt: string;
   updatedAt: string;
   screenshotUrl?: string;
-}
-
-interface SystemSettings {
-  complaintsSystemOpen: boolean;
-  blacklistedStudentCodes: string[];
-  complaintOpenAt?: string;
-  complaintCloseAt?: string;
-  complaintDailyLimit?: number;
-  departmentStaffAssignments?: Record<string, { staffId: string; staffName: string }>;
-  updatedAt?: string;
 }
 
 const statusLabels: Record<string, string> = {
@@ -276,18 +267,6 @@ function formatDate(value?: string, locale?: string) {
   });
 }
 
-function toDateTimeLocal(value?: string) {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  const offsetMs = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offsetMs).toISOString().slice(0, 16);
-}
-
-function dateTimeLocalToIso(value: string) {
-  return value ? new Date(value).toISOString() : undefined;
-}
-
 function getStatusTone(status: ComplaintStatus) {
   if (status === 'open') return 'border-amber-400/30 bg-amber-400/10 text-amber-200';
   if (status === 'in_review') return 'border-sky-400/30 bg-sky-400/10 text-sky-200';
@@ -355,8 +334,6 @@ function AdminComplaintsContent() {
   };
 
   const [targetStudentCode, setTargetStudentCode] = useState('');
-  const [windowOpenAt, setWindowOpenAt] = useState('');
-  const [windowCloseAt, setWindowCloseAt] = useState('');
 
   const searchParams = useSearchParams();
   const ticketParam = searchParams ? searchParams.get('ticket') : null;
@@ -400,12 +377,7 @@ function AdminComplaintsContent() {
 
   const settingsQuery = useQuery({
     queryKey: complaintKeys.settings(),
-    queryFn: async ({ signal }) => {
-      const settings = await getComplaintSettings(signal);
-      setWindowOpenAt(toDateTimeLocal(settings.complaintOpenAt));
-      setWindowCloseAt(toDateTimeLocal(settings.complaintCloseAt));
-      return settings;
-    },
+    queryFn: ({ signal }) => getComplaintSettings(signal),
     enabled: canManageSettings,
   });
 
@@ -471,29 +443,25 @@ function AdminComplaintsContent() {
     void queryClient.invalidateQueries({ queryKey: complaintKeys.stats() });
   };
 
-  const handleUpdateSettings = async (updates: Partial<SystemSettings>) => {
-    if (!settings || !canManageSettings) return;
+  const settingsMutation = useMutation({
+    mutationFn: updateComplaintSettings,
+    onMutate: () => queryClient.cancelQueries({ queryKey: complaintKeys.settings() }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(complaintKeys.settings(), updated);
+      void queryClient.invalidateQueries({ queryKey: complaintKeys.publicSettings() });
+    },
+  });
 
+  const handleUpdateSettings = async (updates: ComplaintSettingsUpdate) => {
+    if (!settings || !canManageSettings || settingsMutation.isPending) return false;
     try {
-      const payload = {
-        complaintsSystemOpen: updates.complaintsSystemOpen ?? settings.complaintsSystemOpen,
-        blacklistedStudentCodes: updates.blacklistedStudentCodes ?? settings.blacklistedStudentCodes,
-        complaintDailyLimit: updates.complaintDailyLimit ?? settings.complaintDailyLimit,
-        departmentStaffAssignments: updates.departmentStaffAssignments ?? settings.departmentStaffAssignments,
-        complaintOpenAt:
-          'complaintOpenAt' in updates
-            ? updates.complaintOpenAt
-            : (dateTimeLocalToIso(windowOpenAt) ?? settings.complaintOpenAt),
-        complaintCloseAt:
-          'complaintCloseAt' in updates
-            ? updates.complaintCloseAt
-            : (dateTimeLocalToIso(windowCloseAt) ?? settings.complaintCloseAt),
-      };
-      const updatedSettings = await updateComplaintSettings(payload);
-      queryClient.setQueryData(complaintKeys.settings(), updatedSettings);
-      toast.success('تم حفظ إعدادات استقبال الشكاوى');
+      await settingsMutation.mutateAsync(updates);
+      toast.success(isAr ? 'تم حفظ إعدادات استقبال الشكاوى' : 'Complaint intake settings saved');
+      return true;
     } catch (error) {
-      toast.error(getApiErrorMessage(error, 'تعذر تحديث إعدادات الشكاوى'));
+      void queryClient.invalidateQueries({ queryKey: complaintKeys.settings() });
+      toast.error(getApiErrorMessage(error, isAr ? 'تعذر تحديث إعدادات استقبال الشكاوى' : 'Could not update complaint intake settings'));
+      return false;
     }
   };
 
@@ -505,13 +473,7 @@ function AdminComplaintsContent() {
       ? Array.from(new Set([...currentCodes, targetCode]))
       : currentCodes.filter((code) => code !== targetCode);
 
-    await handleUpdateSettings({ blacklistedStudentCodes: nextCodes });
-    setTargetStudentCode('');
-    toast.success(
-      deactivate
-        ? (isAr ? `تم إيقاف كود الطالب ${targetCode}` : `Student code ${targetCode} blocked`)
-        : (isAr ? `تم تفعيل كود الطالب ${targetCode}` : `Student code ${targetCode} unblocked`),
-    );
+    if (await handleUpdateSettings({ blacklistedStudentCodes: nextCodes })) setTargetStudentCode('');
   };
 
   const patchTicket = async (ticketId: string, payload: Record<string, string | undefined>) => {
@@ -741,17 +703,13 @@ function AdminComplaintsContent() {
       {canManageSettings && (
         <ComplaintSettingsPanel
           settings={settings}
-          windowOpenAt={windowOpenAt}
-          setWindowOpenAt={setWindowOpenAt}
-          windowCloseAt={windowCloseAt}
-          setWindowCloseAt={setWindowCloseAt}
+          isUpdating={settingsMutation.isPending}
           handleUpdateSettings={handleUpdateSettings}
           targetStudentCode={targetStudentCode}
           setTargetStudentCode={setTargetStudentCode}
           handleStudentCodeStatus={handleStudentCodeStatus}
           isAr={isAr}
           locale={locale}
-          formatDate={formatDate}
         />
       )}
 

@@ -16,6 +16,7 @@ import {
   Min,
   Max,
   IsObject,
+  ValidateIf,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -212,9 +213,10 @@ export class UpdateComplaintStatusDto {
 }
 
 export class UpdateSystemSettingsDto {
-  @ApiProperty({ example: true })
+  @ApiPropertyOptional({ example: true })
+  @ValidateIf((_, value: unknown) => value !== undefined)
   @IsBoolean()
-  complaintsSystemOpen!: boolean;
+  complaintsSystemOpen?: boolean;
 
   @ApiPropertyOptional({ example: ['20231002', '20231005'] })
   @IsArray()
@@ -222,15 +224,25 @@ export class UpdateSystemSettingsDto {
   @IsOptional()
   blacklistedStudentCodes?: string[];
 
-  @ApiPropertyOptional({ example: '2026-07-07T09:00:00.000Z' })
-  @IsDateString()
+  @ApiPropertyOptional({
+    example: '2026-07-07T09:00:00.000Z',
+    type: String,
+    nullable: true,
+  })
+  @IsDateString({ strict: true })
+  @Matches(/T.*(?:Z|[+-]\d{2}:\d{2})$/i)
   @IsOptional()
-  complaintOpenAt?: string;
+  complaintOpenAt?: string | null;
 
-  @ApiPropertyOptional({ example: '2026-07-14T17:00:00.000Z' })
-  @IsDateString()
+  @ApiPropertyOptional({
+    example: '2026-07-14T17:00:00.000Z',
+    type: String,
+    nullable: true,
+  })
+  @IsDateString({ strict: true })
+  @Matches(/T.*(?:Z|[+-]\d{2}:\d{2})$/i)
   @IsOptional()
-  complaintCloseAt?: string;
+  complaintCloseAt?: string | null;
 
   @ApiPropertyOptional({
     example: 3,

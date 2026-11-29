@@ -7,6 +7,7 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  ConflictException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { FilterQuery, Model, Types } from 'mongoose';
@@ -35,6 +36,7 @@ import {
 import { normalizeSearchTerm } from '../../common/utils/search.util';
 import { AppLoggerService } from '../../core/logger/logger.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { getComplaintIntakeStatus } from '@student-portal/shared';
 import { defaultPasswordHasher } from '../../security/password-hasher';
 import { randomUUID } from 'node:crypto';
 import { isEmail } from 'class-validator';
@@ -69,39 +71,47 @@ export class ComplaintsService {
     dto: UpdateSystemSettingsDto,
     adminId: string,
   ): Promise<SystemSettingsDocument> {
-    let settings = await this.settingsModel.findOne();
-    if (!settings) {
-      settings = new this.settingsModel();
-    }
+    const settings = await this.getSettings();
+    const { complaintOpenAt, complaintCloseAt, ...changes } = dto;
+    const update: Partial<SystemSettings> = {
+      ...changes,
+      updatedBy: new Types.ObjectId(adminId),
+    };
+    const filter: FilterQuery<SystemSettingsDocument> = { _id: settings._id };
+    if (complaintOpenAt !== undefined || complaintCloseAt !== undefined) {
+      const changesOpening = complaintOpenAt !== undefined;
+      const changesClosing = complaintCloseAt !== undefined;
+      const opening = changesOpening
+        ? complaintOpenAt === null
+          ? null
+          : new Date(complaintOpenAt)
+        : settings.complaintOpenAt;
+      const closing = changesClosing
+        ? complaintCloseAt === null
+          ? null
+          : new Date(complaintCloseAt)
+        : settings.complaintCloseAt;
+      if (opening && closing && closing <= opening) {
+        throw new BadRequestException(
+          'وقت إغلاق استقبال الشكاوى يجب أن يكون بعد وقت الفتح',
+        );
+      }
 
-    settings.complaintsSystemOpen = dto.complaintsSystemOpen;
-    if (dto.blacklistedStudentCodes !== undefined) {
-      settings.blacklistedStudentCodes = dto.blacklistedStudentCodes;
+      if (changesOpening) update.complaintOpenAt = opening;
+      if (changesClosing) update.complaintCloseAt = closing;
+      filter.complaintOpenAt = settings.complaintOpenAt ?? null;
+      filter.complaintCloseAt = settings.complaintCloseAt ?? null;
     }
-    if (dto.complaintOpenAt !== undefined) {
-      settings.complaintOpenAt = new Date(dto.complaintOpenAt);
-    }
-    if (dto.complaintCloseAt !== undefined) {
-      settings.complaintCloseAt = new Date(dto.complaintCloseAt);
-    }
-    if (dto.complaintDailyLimit !== undefined) {
-      settings.complaintDailyLimit = dto.complaintDailyLimit;
-    }
-    if (dto.departmentStaffAssignments !== undefined) {
-      settings.departmentStaffAssignments = dto.departmentStaffAssignments;
-    }
-    if (
-      settings.complaintOpenAt &&
-      settings.complaintCloseAt &&
-      settings.complaintCloseAt < settings.complaintOpenAt
-    ) {
-      throw new BadRequestException(
-        'وقت إغلاق استقبال الشكاوى يجب أن يكون بعد وقت الفتح',
+    const savedSettings = await this.settingsModel.findOneAndUpdate(
+      filter,
+      { $set: update },
+      { new: true, runValidators: true },
+    );
+    if (!savedSettings) {
+      throw new ConflictException(
+        'تغيّرت مواعيد الاستقبال. حدّث الصفحة وحاول مرة أخرى.',
       );
     }
-    settings.updatedBy = new Types.ObjectId(adminId);
-
-    const savedSettings = await settings.save();
     this.logger.log('Complaint settings updated', {
       context: ComplaintsService.name,
       adminId,
@@ -198,7 +208,8 @@ export class ComplaintsService {
     const isEn = acceptLanguage?.toLowerCase().startsWith('en');
     // 1. Validate system settings status
     const settings = await this.getSettings();
-    if (!settings.complaintsSystemOpen) {
+    const intakeStatus = getComplaintIntakeStatus(settings);
+    if (intakeStatus === 'closed') {
       throw new BadRequestException(
         isEn
           ? 'Complaints system is currently closed by the administration'
@@ -206,19 +217,18 @@ export class ComplaintsService {
       );
     }
 
-    const now = new Date();
-    if (settings.complaintOpenAt && now < settings.complaintOpenAt) {
+    if (intakeStatus === 'scheduled') {
       throw new BadRequestException(
         isEn
           ? 'Complaints submission period has not started yet'
           : 'لم يبدأ وقت استقبال الشكاوى بعد',
       );
     }
-    if (settings.complaintCloseAt && now > settings.complaintCloseAt) {
+    if (intakeStatus === 'expired') {
       throw new BadRequestException(
         isEn
-          ? 'Complaints submission period has ended for today'
-          : 'انتهى وقت استقبال الشكاوى لهذا اليوم',
+          ? 'The complaints submission window has ended'
+          : 'انتهت فترة استقبال الشكاوى',
       );
     }
 

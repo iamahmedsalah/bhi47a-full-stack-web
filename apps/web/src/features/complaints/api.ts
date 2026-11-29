@@ -1,5 +1,6 @@
 import type { PaginatedResponse } from '@/lib/api';
 import { apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api-client';
+import type { ComplaintIntakeWindow } from '@student-portal/shared';
 import { complaintReadOptions } from './read-policy';
 
 export type ComplaintType =
@@ -73,15 +74,19 @@ export interface DepartmentStaffAssignment {
   staffName: string;
 }
 
-export interface ComplaintSettings {
-  complaintsSystemOpen: boolean;
-  blacklistedStudentCodes: string[];
-  complaintOpenAt?: string;
-  complaintCloseAt?: string;
+export interface PublicComplaintSettings extends ComplaintIntakeWindow {
+  complaintOpenAt?: string | null;
+  complaintCloseAt?: string | null;
   complaintDailyLimit?: number;
+}
+
+export interface ComplaintSettings extends PublicComplaintSettings {
+  blacklistedStudentCodes: string[];
   departmentStaffAssignments?: Record<string, DepartmentStaffAssignment>;
   updatedAt?: string;
 }
+
+export type ComplaintSettingsUpdate = Partial<Omit<ComplaintSettings, 'updatedAt'>>;
 
 export interface AssignableStaff {
   _id: string;
@@ -120,6 +125,7 @@ export const complaintKeys = {
     [...complaintKeys.adminLists(), params] as const,
   stats: () => [...complaintKeys.all, 'stats'] as const,
   settings: () => [...complaintKeys.all, 'settings'] as const,
+  publicSettings: () => [...complaintKeys.all, 'public-settings'] as const,
   assignees: () => [...complaintKeys.all, 'assignees'] as const,
   detail: (id: string) => [...complaintKeys.all, 'detail', id] as const,
 };
@@ -147,8 +153,12 @@ export function getComplaintSettings(signal?: AbortSignal) {
   return apiGet<ComplaintSettings>('/admin/complaints/settings', complaintReadOptions(signal));
 }
 
-export function updateComplaintSettings(payload: ComplaintSettings) {
-  return apiPost<ComplaintSettings, ComplaintSettings>(
+export function getPublicComplaintSettings(signal?: AbortSignal) {
+  return apiGet<PublicComplaintSettings>('/public/complaints/settings', complaintReadOptions(signal));
+}
+
+export function updateComplaintSettings(payload: ComplaintSettingsUpdate) {
+  return apiPost<ComplaintSettings, ComplaintSettingsUpdate>(
     '/admin/complaints/settings',
     payload,
   );

@@ -2,7 +2,114 @@ import { Types } from 'mongoose';
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import { ComplaintsService } from './complaints.service';
-import { QueryComplaintDto } from './dto/complaint.dto';
+import {
+  QueryComplaintDto,
+  UpdateSystemSettingsDto,
+} from './dto/complaint.dto';
+import { getComplaintIntakeStatus } from '@student-portal/shared';
+
+describe('complaint intake schedule', () => {
+  const adminId = new Types.ObjectId();
+  const opening = new Date('2026-12-01T08:00:00Z');
+  const closing = new Date('2026-12-01T12:00:00Z');
+
+  function fixture() {
+    const saved = {
+      _id: new Types.ObjectId(),
+      complaintsSystemOpen: true,
+      complaintOpenAt: opening,
+      complaintCloseAt: closing,
+      blacklistedStudentCodes: [],
+    };
+    const findOneAndUpdate = jest.fn().mockResolvedValue(saved);
+    const service = new ComplaintsService(
+      {} as never,
+      {
+        findOne: jest.fn().mockResolvedValue(saved),
+        findOneAndUpdate,
+      } as never,
+      {} as never,
+      { log: jest.fn() } as never,
+      {} as never,
+    );
+    return { service, saved, findOneAndUpdate };
+  }
+
+  it('accepts explicit clearing and rejects timestamps without an offset', async () => {
+    await expect(
+      validate(
+        plainToInstance(UpdateSystemSettingsDto, { complaintCloseAt: null }),
+      ),
+    ).resolves.toEqual([]);
+    expect(
+      await validate(
+        plainToInstance(UpdateSystemSettingsDto, {
+          complaintCloseAt: '2026-12-01T10:00',
+        }),
+      ),
+    ).not.toHaveLength(0);
+  });
+
+  it('writes null for an explicitly cleared boundary and leaves omitted fields alone', async () => {
+    const { service, saved, findOneAndUpdate } = fixture();
+    await service.updateSettings(
+      { complaintCloseAt: null },
+      adminId.toHexString(),
+    );
+    expect(findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: saved._id, complaintOpenAt: opening, complaintCloseAt: closing },
+      { $set: { updatedBy: adminId, complaintCloseAt: null } },
+      { new: true, runValidators: true },
+    );
+    await service.updateSettings(
+      { complaintsSystemOpen: false },
+      adminId.toHexString(),
+    );
+    expect(findOneAndUpdate).toHaveBeenLastCalledWith(
+      { _id: saved._id },
+      { $set: { updatedBy: adminId, complaintsSystemOpen: false } },
+      { new: true, runValidators: true },
+    );
+  });
+
+  it('rejects equal or reversed boundaries and detects a concurrent schedule change', async () => {
+    const { service, findOneAndUpdate } = fixture();
+    for (const complaintCloseAt of [
+      opening.toISOString(),
+      '2026-12-01T07:59:00Z',
+    ]) {
+      await expect(
+        service.updateSettings({ complaintCloseAt }, adminId.toHexString()),
+      ).rejects.toMatchObject({ status: 400 });
+    }
+    expect(findOneAndUpdate).not.toHaveBeenCalled();
+    findOneAndUpdate.mockResolvedValueOnce(null);
+    await expect(
+      service.updateSettings({ complaintOpenAt: null }, adminId.toHexString()),
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('switches intake status at the exact boundary and honors an immediate close', () => {
+    const settings = {
+      complaintsSystemOpen: true,
+      complaintOpenAt: opening,
+      complaintCloseAt: closing,
+    };
+    expect(getComplaintIntakeStatus(settings, opening.getTime() - 1)).toBe(
+      'scheduled',
+    );
+    expect(getComplaintIntakeStatus(settings, opening.getTime())).toBe('open');
+    expect(getComplaintIntakeStatus(settings, closing.getTime())).toBe(
+      'expired',
+    );
+    expect(
+      getComplaintIntakeStatus(
+        { ...settings, complaintsSystemOpen: false },
+        opening.getTime(),
+      ),
+    ).toBe('closed');
+  });
+});
 
 describe('complaint list', () => {
   it('requests only the selected page and preserves the full matching total', async () => {

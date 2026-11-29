@@ -1,9 +1,10 @@
 'use client';
 
-import React from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import {
   CalendarClock,
+  Eye,
   CheckCircle2,
   Play,
   ShieldAlert,
@@ -17,53 +18,71 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { DateTimePicker } from '@/components/ui/date-time-picker';
 import { cn } from '@/lib/cn';
-import type { DepartmentStaffAssignment } from '../api';
-
-export interface ComplaintSettingsData {
-  complaintsSystemOpen: boolean;
-  complaintOpenAt?: string;
-  complaintCloseAt?: string;
-  complaintDailyLimit?: number;
-  blacklistedStudentCodes: string[];
-  departmentStaffAssignments?: Record<string, DepartmentStaffAssignment>;
-  updatedAt?: string;
-}
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { cairoDateTimeToIso, toCairoDateTimeLocal } from '@/lib/cairo-time';
+import type { ComplaintSettings, ComplaintSettingsUpdate } from '../api';
+import { formatComplaintIntakeDate, useComplaintIntakeStatus } from '../intake';
+import { ComplaintIntakeNotice, complaintIntakeLabel } from './complaint-intake-notice';
 
 export interface ComplaintSettingsPanelProps {
-  settings: ComplaintSettingsData | null | undefined;
-  windowOpenAt: string;
-  setWindowOpenAt: (val: string) => void;
-  windowCloseAt: string;
-  setWindowCloseAt: (val: string) => void;
-  handleUpdateSettings: (patch: {
-    complaintsSystemOpen?: boolean;
-    complaintOpenAt?: string;
-    complaintCloseAt?: string;
-    complaintDailyLimit?: number;
-    departmentStaffAssignments?: Record<string, DepartmentStaffAssignment>;
-  }) => void;
+  settings: ComplaintSettings | null;
+  isUpdating: boolean;
+  handleUpdateSettings: (patch: ComplaintSettingsUpdate) => Promise<boolean>;
   targetStudentCode: string;
   setTargetStudentCode: (code: string) => void;
   handleStudentCodeStatus: (disable: boolean) => void;
   isAr: boolean;
   locale: string;
-  formatDate: (value?: string, locale?: string) => string;
 }
 
 export function ComplaintSettingsPanel({
   settings,
-  windowOpenAt,
-  setWindowOpenAt,
-  windowCloseAt,
-  setWindowCloseAt,
+  isUpdating,
   handleUpdateSettings,
   targetStudentCode,
   setTargetStudentCode,
   handleStudentCodeStatus,
   isAr,
   locale,
-  formatDate,
 }: ComplaintSettingsPanelProps) {
+  const [draft, setDraft] = useState<{ opening?: string; closing?: string }>({});
+  const savedOpening = toCairoDateTimeLocal(settings?.complaintOpenAt ?? undefined);
+  const savedClosing = toCairoDateTimeLocal(settings?.complaintCloseAt ?? undefined);
+  const windowOpenAt = draft.opening ?? savedOpening;
+  const windowCloseAt = draft.closing ?? savedClosing;
+  const opening = !windowOpenAt ? null : windowOpenAt === savedOpening
+    ? settings?.complaintOpenAt : cairoDateTimeToIso(windowOpenAt);
+  const closing = !windowCloseAt ? null : windowCloseAt === savedClosing
+    ? settings?.complaintCloseAt : cairoDateTimeToIso(windowCloseAt);
+  const invalidOpening = Boolean(windowOpenAt && !opening);
+  const invalidClosing = Boolean(windowCloseAt && !closing);
+  const invalidOrder = Boolean(opening && closing && Date.parse(closing) <= Date.parse(opening));
+  const validationError = invalidOpening || invalidClosing
+    ? (isAr ? 'اختَر تاريخًا ووقتًا صالحين بتوقيت القاهرة.' : 'Choose a valid date and time in Cairo.')
+    : invalidOrder
+      ? (isAr ? 'وقت الإغلاق لازم يكون بعد وقت الفتح.' : 'Closing time must be after opening time.')
+      : null;
+  const savedStatus = useComplaintIntakeStatus(settings);
+  const draftSettings = settings && !validationError ? {
+    complaintsSystemOpen: opening || closing ? true : settings.complaintsSystemOpen,
+    complaintOpenAt: opening,
+    complaintCloseAt: closing,
+  } : null;
+  const hasDateEdits = windowOpenAt !== savedOpening || windowCloseAt !== savedClosing;
+  const previewSettings = hasDateEdits ? draftSettings : settings;
+  const previewStatus = useComplaintIntakeStatus(previewSettings);
+  const actionDisabled = !settings || isUpdating;
+  const handleSave = async () => {
+    if (draftSettings && await handleUpdateSettings(draftSettings)) setDraft({});
+  };
+  const handleOpenNow = async () => {
+    if (await handleUpdateSettings({
+      complaintsSystemOpen: true,
+      complaintOpenAt: null,
+      complaintCloseAt: null,
+    })) setDraft({});
+  };
+
   return (
     <div className="grid gap-4 xl:grid-cols-[1.3fr_0.7fr]">
       <Card className="border-border/70 bg-card/90 p-5 shadow-[var(--shadow-glow)]">
@@ -81,55 +100,56 @@ export function ComplaintSettingsPanel({
                 : 'Control opening/closing windows for students and force override system status.'}
             </p>
           </div>
-          <Badge
-            className={cn(
-              'w-fit border px-3 py-1 flex items-center gap-2 rounded-squircle',
-              settings?.complaintsSystemOpen
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
-                : 'border-red-500/30 bg-red-500/10 text-red-200',
-            )}
-          >
-            <span
+          {savedStatus && (
+            <Badge
+              role="status"
               className={cn(
-                'relative flex h-2 w-2 rounded-full',
-                settings?.complaintsSystemOpen ? 'bg-emerald-400' : 'bg-red-400',
+                'w-fit gap-2 rounded-squircle border px-3 py-1',
+                savedStatus === 'open'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                  : savedStatus === 'scheduled'
+                    ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                    : 'border-red-500/30 bg-red-500/10 text-red-200',
               )}
             >
-              <span
-                className={cn(
-                  'animate-ping absolute inline-flex h-full w-full rounded-full opacity-75',
-                  settings?.complaintsSystemOpen ? 'bg-emerald-400' : 'bg-red-400',
-                )}
-              ></span>
-            </span>
-            {settings?.complaintsSystemOpen
-              ? isAr
-                ? 'الاستقبال مفتوح'
-                : 'System Open'
-              : isAr
-                ? 'الاستقبال مغلق'
-                : 'System Closed'}
-          </Badge>
+              {complaintIntakeLabel(savedStatus, isAr)}
+            </Badge>
+          )}
         </div>
 
         <div className="mt-5 grid gap-4 md:grid-cols-2 text-start">
           <div className="space-y-2">
-            <Label>{isAr ? 'وقت فتح استقبال الشكاوى' : 'Opening Date'}</Label>
+            <Label htmlFor="complaint-opening-time">{isAr ? 'وقت فتح استقبال الشكاوى' : 'Opening Date'}</Label>
             <DateTimePicker
+              id="complaint-opening-time"
               value={windowOpenAt}
-              onChange={setWindowOpenAt}
+              onChange={(opening) => setDraft((current) => ({ ...current, opening }))}
+              timeZone="Africa/Cairo"
+              disabled={actionDisabled}
+              isError={invalidOpening || invalidOrder}
               placeholder={locale === 'ar' ? 'حدد وقت الفتح' : 'Select opening time'}
               locale={locale}
             />
           </div>
           <div className="space-y-2">
-            <Label>{isAr ? 'وقت إغلاق استقبال الشكاوى' : 'Closing Date'}</Label>
+            <Label htmlFor="complaint-closing-time">{isAr ? 'وقت إغلاق استقبال الشكاوى' : 'Closing Date'}</Label>
             <DateTimePicker
+              id="complaint-closing-time"
               value={windowCloseAt}
-              onChange={setWindowCloseAt}
+              onChange={(closing) => setDraft((current) => ({ ...current, closing }))}
+              timeZone="Africa/Cairo"
+              disabled={actionDisabled}
+              isError={invalidClosing || invalidOrder}
               placeholder={locale === 'ar' ? 'حدد وقت الإغلاق' : 'Select closing time'}
               locale={locale}
             />
+          </div>
+
+          <div className="text-xs text-muted-foreground md:col-span-2">
+            {isAr ? 'المواعيد بتوقيت القاهرة' : 'Times are shown in Cairo time'}
+            {validationError && (
+              <p role="alert" className="mt-1 text-destructive">{validationError}</p>
+            )}
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 md:col-span-2 pt-3 border-t border-border/40">
@@ -152,52 +172,44 @@ export function ComplaintSettingsPanel({
           </div>
         </div>
 
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-          <Button
-            onClick={() => handleUpdateSettings({})}
-            variant="secondary"
-            className="gap-2 cursor-pointer"
-          >
-            {isAr ? 'حفظ مواعيد الاستقبال' : 'Save Opening Dates'}
-            <CheckCircle2 className="h-4 w-4" />
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button type="button" onClick={handleSave} disabled={actionDisabled || !!validationError} variant="secondary">
+            <CheckCircle2 aria-hidden="true" />
+            {isAr ? 'حفظ مواعيد الاستقبال' : 'Save intake schedule'}
           </Button>
-          <Button
-            onClick={() =>
-              handleUpdateSettings({
-                complaintsSystemOpen: true,
-                complaintOpenAt: new Date().toISOString(),
-                complaintCloseAt: undefined,
-              })
-            }
-            className="gap-2 cursor-pointer"
-          >
-            {isAr ? 'فتح الآن' : 'Force Open'}
-            {settings?.complaintsSystemOpen ? (
-              <Play className="h-4 w-4 text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.6)] animate-pulse shrink-0" />
-            ) : (
-              <Play className="h-4 w-4 shrink-0" />
-            )}
+          <Button type="button" onClick={handleOpenNow} disabled={actionDisabled}>
+            <Play aria-hidden="true" />
+            {isAr ? 'فتح الآن' : 'Open now'}
           </Button>
-          <Button
-            onClick={() => handleUpdateSettings({ complaintsSystemOpen: false })}
-            variant="destructive"
-            className="gap-2.5 bg-red-400/30 text-foreground cursor-pointer items-center"
-          >
-            {isAr ? 'إغلاق الآن' : 'Force Close'}
-            {!settings?.complaintsSystemOpen ? (
-              <span className="relative flex h-2 w-2 rounded-full bg-red-400 shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-              </span>
-            ) : (
-              <span className="h-2 w-2 rounded-full bg-red-500/50 shrink-0" />
-            )}
+          <Button type="button" onClick={() => void handleUpdateSettings({ complaintsSystemOpen: false })} disabled={actionDisabled} variant="destructive">
+            {isAr ? 'إغلاق الآن' : 'Close now'}
           </Button>
+          <Dialog>
+            <DialogTrigger asChild>
+              <Button type="button" variant="outline" disabled={!draftSettings}>
+                <Eye aria-hidden="true" />
+                {isAr ? 'معاينة للطالب' : 'Preview as student'}
+              </Button>
+            </DialogTrigger>
+            <DialogContent flush dir={isAr ? 'rtl' : 'ltr'} className="sm:max-w-lg">
+              <DialogHeader>
+                <DialogTitle>{isAr ? 'معاينة استقبال الشكاوى' : 'Complaint intake preview'}</DialogTitle>
+                <DialogDescription>{hasDateEdits
+                  ? (isAr ? 'الحالة والمواعيد كما تظهر للطالب لو حفظت التعديلات.' : 'The status and dates students would see after saving.')
+                  : (isAr ? 'الحالة والمواعيد المعروضة للطالب حاليًا.' : 'The status and dates students currently see.')}</DialogDescription>
+              </DialogHeader>
+              <DialogBody>
+                {previewSettings && previewStatus && <ComplaintIntakeNotice settings={previewSettings} status={previewStatus} locale={locale} />}
+              </DialogBody>
+            </DialogContent>
+          </Dialog>
         </div>
 
-        <p className="mt-3 text-xs text-muted-foreground">
-          {isAr ? 'آخر تحديث' : 'Last Update'}:{' '}
-          {formatDate(settings?.updatedAt, locale)}
-        </p>
+        {settings?.updatedAt && (
+          <p className="mt-3 text-xs text-muted-foreground">
+            {isAr ? 'آخر تحديث' : 'Last update'} <bdi>{formatComplaintIntakeDate(settings.updatedAt, locale)}</bdi>
+          </p>
+        )}
       </Card>
 
       <Card className="border-border/70 bg-card/90 p-5 shadow-[var(--shadow-glow)]">
@@ -228,14 +240,14 @@ export function ComplaintSettingsPanel({
           <div className="grid grid-cols-2 gap-2">
             <Button
               variant="destructive"
-              disabled={!targetStudentCode}
+              disabled={actionDisabled || !targetStudentCode}
               onClick={() => handleStudentCodeStatus(true)}
               className="cursor-pointer bg-red-400/30 text-foreground disabled:cursor-not-allowed"
             >
               {isAr ? 'تعطيل الكود' : 'Disable Code'}
             </Button>
             <Button
-              disabled={!targetStudentCode}
+              disabled={actionDisabled || !targetStudentCode}
               onClick={() => handleStudentCodeStatus(false)}
               className="cursor-pointer disabled:cursor-not-allowed"
             >

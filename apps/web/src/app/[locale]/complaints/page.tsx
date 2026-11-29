@@ -4,7 +4,6 @@ import { getUserDisplayName } from "@/lib/user-name";
 import React, {
   useMemo,
   useState,
-  useEffect,
   Suspense,
   useSyncExternalStore,
 } from 'react';
@@ -37,6 +36,8 @@ import { getPublicComplaintSchema } from '@/lib/validations';
 import { cn } from '@/lib/cn';
 import { useComplaintStore } from '@/store/complaint-store';
 import { useAuth } from '@/providers/auth-provider';
+import { usePublicComplaintIntake } from '@/features/complaints/intake';
+import { ComplaintIntakeNotice, complaintIntakeLabel } from '@/features/complaints/components/complaint-intake-notice';
 import { PublicTicketInquiry } from '@/features/complaints/components/public-ticket-inquiry';
 
 type ComplaintType = 'complaint' | 'technical_issue' | 'academic' | 'financial' | 'facility' | 'other';
@@ -101,71 +102,7 @@ function PublicComplaintsContent() {
 
   const form = isHydrated ? storeForm : initialForm;
 
-  const [settings, setSettings] = useState<{
-    complaintsSystemOpen: boolean;
-    complaintOpenAt?: string;
-    complaintCloseAt?: string;
-    complaintDailyLimit?: number;
-  } | null>(null);
-
-  useEffect(() => {
-    api.get('/public/complaints/settings')
-      .then((res) => setSettings(res.data))
-      .catch(() => {});
-  }, []);
-
-  const formatDateString = React.useCallback((dateStr: string) => {
-    return new Date(dateStr).toLocaleString(isAr ? 'ar-EG' : 'en-US', {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    });
-  }, [isAr]);
-
-  const systemStatusMessage = useMemo(() => {
-    if (!settings) return null;
-    const now = new Date();
-    const isSystemOpen = settings.complaintsSystemOpen;
-    const openAt = settings.complaintOpenAt ? new Date(settings.complaintOpenAt) : null;
-    const closeAt = settings.complaintCloseAt ? new Date(settings.complaintCloseAt) : null;
-
-    if (!isSystemOpen) {
-      return {
-        type: 'closed',
-        text: isAr
-          ? 'نظام استقبال الشكاوى مغلق حالياً بقرار من إدارة المعهد.'
-          : 'Complaints system is currently closed by the institute administration.',
-      };
-    }
-
-    if (openAt && now < openAt) {
-      return {
-        type: 'pending',
-        text: isAr
-          ? `سيبدأ استقبال الشكاوى في: ${formatDateString(settings.complaintOpenAt!)}`
-          : `Complaints system will open on: ${formatDateString(settings.complaintOpenAt!)}`,
-      };
-    }
-
-    if (closeAt && now > closeAt) {
-      return {
-        type: 'closed',
-        text: isAr
-          ? `انتهت فترة استقبال الشكاوى في: ${formatDateString(settings.complaintCloseAt!)}`
-          : `Complaints system closed on: ${formatDateString(settings.complaintCloseAt!)}`,
-      };
-    }
-
-    if (openAt || closeAt) {
-      return {
-        type: 'open',
-        text: isAr
-          ? `استقبال الشكاوى متاح حالياً ${openAt ? `من: ${formatDateString(settings.complaintOpenAt!)}` : ''} ${closeAt ? `حتى: ${formatDateString(settings.complaintCloseAt!)}` : 'إلى إشعار آخر'}`
-          : `Complaints portal is open ${openAt ? `from: ${formatDateString(settings.complaintOpenAt!)}` : ''} ${closeAt ? `until: ${formatDateString(settings.complaintCloseAt!)}` : 'until further notice'}`,
-      };
-    }
-
-    return null;
-  }, [settings, isAr, formatDateString]);
+  const { settings, status: intakeStatus } = usePublicComplaintIntake();
 
   const typeOptions = useMemo(
     () => [
@@ -205,8 +142,7 @@ function PublicComplaintsContent() {
     return activeSchema.safeParse(form);
   }, [form, isAuthenticatedStudent]);
 
-  const isWindowClosed =
-    systemStatusMessage?.type === 'closed' || systemStatusMessage?.type === 'pending';
+  const isWindowClosed = intakeStatus !== undefined && intakeStatus !== 'open';
 
   const updateField = <Key extends keyof typeof form>(
     key: Key,
@@ -217,13 +153,8 @@ function PublicComplaintsContent() {
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (isWindowClosed) {
-      toast.error(
-        systemStatusMessage?.text ||
-          (isAr
-            ? 'نظام استقبال الشكاوى مغلق حالياً'
-            : 'Complaints system is currently closed'),
-      );
+    if (intakeStatus && intakeStatus !== 'open') {
+      toast.error(complaintIntakeLabel(intakeStatus, isAr));
       return;
     }
 
@@ -426,21 +357,8 @@ function PublicComplaintsContent() {
               />
             ) : (
               <>
-                {systemStatusMessage ? (
-                  <div className={cn(
-                    'rounded-squircle border p-3.5 text-sm font-semibold transition-all animate-in fade-in',
-                    systemStatusMessage.type === 'closed' || systemStatusMessage.type === 'pending'
-                      ? 'border-red-500/30 bg-red-500/10 text-red-200'
-                      : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
-                  )}>
-                    <div className="flex gap-2">
-                      <AlertCircle className={cn(
-                        'mt-0.5 h-4 w-4 shrink-0',
-                        systemStatusMessage.type === 'closed' || systemStatusMessage.type === 'pending' ? 'text-red-400' : 'text-emerald-400'
-                      )} />
-                      <p>{systemStatusMessage.text}</p>
-                    </div>
-                  </div>
+                {settings && intakeStatus ? (
+                  <ComplaintIntakeNotice settings={settings} status={intakeStatus} locale={locale} />
                 ) : (
                   <div className="rounded-squircle border border-primary/30 bg-primary/10 p-3 text-sm text-muted-foreground animate-in fade-in">
                     <div className="flex gap-2">

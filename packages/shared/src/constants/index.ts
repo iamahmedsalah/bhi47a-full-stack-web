@@ -1,6 +1,7 @@
 export * from "./roles";
 export * from "./exam-types";
 export * from "./ticket-statuses";
+export * from "./complaint-intake";
 export * from "./course-levels";
 export * from "./course-curricula";
 export * from "./course-staff";

@@ -123,9 +123,8 @@ export function ComplaintRoutingPanel({ locale }: { locale: string }) {
     mutationFn: async () => {
       if (!settingsQuery.data) throw new Error('Settings not loaded');
       const payload = {
-        ...settingsQuery.data,
-        complaintDailyLimit: currentDailyLimit,
-        departmentStaffAssignments: currentAssignments,
+        ...(hasDailyLimitChanges ? { complaintDailyLimit: currentDailyLimit } : {}),
+        ...(hasAssignmentChanges ? { departmentStaffAssignments: currentAssignments } : {}),
       };
       return updateComplaintSettings(payload);
     },

@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/select';
 
 interface DateTimePickerProps {
+  id?: string;
   value?: string; // Format: YYYY-MM-DDTHH:mm
   onChange: (value: string) => void;
   placeholder?: string;
@@ -28,6 +29,7 @@ interface DateTimePickerProps {
 }
 
 export function DateTimePicker({
+  id,
   value,
   onChange,
   placeholder = 'Select date & time',
@@ -115,6 +117,7 @@ export function DateTimePicker({
       <div className="relative flex items-center w-full min-w-0">
         <PopoverPrimitive.Trigger asChild disabled={disabled}>
           <Button
+            id={id}
             type="button"
             variant="outline"
             className={cn(
@@ -172,6 +175,7 @@ export function DateTimePicker({
               <Calendar
                 mode="single"
                 selected={date}
+                defaultMonth={date}
                 disabled={
                   minDate
                     ? (d) =>

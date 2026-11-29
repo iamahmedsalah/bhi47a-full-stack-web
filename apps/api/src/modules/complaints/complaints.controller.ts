@@ -8,6 +8,7 @@ import {
   Param,
   Query,
   Headers,
+  Header,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { ComplaintsService } from './complaints.service';
@@ -51,6 +52,7 @@ export class ComplaintsController {
 
   @Public()
   @Get('public/complaints/settings')
+  @Header('Cache-Control', 'no-store')
   @ApiOperation({
     summary: 'Get public system status and opening/closing times',
   })
@@ -58,8 +60,8 @@ export class ComplaintsController {
     const settings = await this.complaintsService.getSettings();
     return {
       complaintsSystemOpen: settings.complaintsSystemOpen,
-      complaintOpenAt: settings.complaintOpenAt,
-      complaintCloseAt: settings.complaintCloseAt,
+      complaintOpenAt: settings.complaintOpenAt ?? null,
+      complaintCloseAt: settings.complaintCloseAt ?? null,
       complaintDailyLimit: settings.complaintDailyLimit ?? 3,
     };
   }
