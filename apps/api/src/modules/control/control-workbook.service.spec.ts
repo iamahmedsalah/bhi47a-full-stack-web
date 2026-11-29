@@ -1210,6 +1210,76 @@ describe('Control workbook import and review', () => {
       }),
     ).rejects.toBeInstanceOf(ConflictException);
   });
+  it('authorizes returning a sheet and sending it for approval independently of review', async () => {
+    const ctx = build();
+    const access = new ControlAccessService({} as never, {} as never);
+    ctx.access.assertPermission.mockImplementation((user, permission) =>
+      access.assertPermission(user, permission),
+    );
+    await ctx.service.review(ctx.user, ctx.sheetId, {
+      action: 'SUBMIT',
+      expectedRevision: 0,
+    });
+    const reviewer = {
+      ...ctx.user,
+      role: 'staff' as const,
+      permissions: [
+        PERMISSIONS.CONTROL_ACCESS,
+        PERMISSIONS.CONTROL_SHEETS_REVIEW,
+      ],
+    };
+    await expect(
+      ctx.service.review(reviewer, ctx.sheetId, {
+        action: 'RETURN',
+        expectedRevision: 1,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      ctx.service.review(reviewer, ctx.sheetId, {
+        action: 'SUBMIT_APPROVAL',
+        expectedRevision: 1,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    const approvalSubmitter = {
+      ...reviewer,
+      permissions: [
+        PERMISSIONS.CONTROL_ACCESS,
+        PERMISSIONS.CONTROL_SHEETS_SUBMIT_APPROVAL,
+      ],
+    };
+    await ctx.service.review(approvalSubmitter, ctx.sheetId, {
+      action: 'SUBMIT_APPROVAL',
+      expectedRevision: 1,
+    });
+    expect(ctx.sheet.workflowState).toBe('PENDING_APPROVAL');
+    await expect(
+      ctx.service.review(approvalSubmitter, ctx.sheetId, {
+        action: 'RETURN',
+        expectedRevision: 2,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    const returner = {
+      ...reviewer,
+      permissions: [
+        PERMISSIONS.CONTROL_ACCESS,
+        PERMISSIONS.CONTROL_SHEETS_RETURN,
+      ],
+    };
+    await ctx.service.review(returner, ctx.sheetId, {
+      action: 'RETURN',
+      expectedRevision: 2,
+    });
+    expect(ctx.sheet.workflowState).toBe('IN_REVIEW');
+    expect(ctx.sheet.reviewSubmission).toBeNull();
+    await ctx.service.review(returner, ctx.sheetId, {
+      action: 'RETURN',
+      expectedRevision: 3,
+    });
+    expect(ctx.sheet.workflowState).toBe('RETURNED');
+  });
+
   it('exports filtered missing/exception reports and scopes failed-row reports to the preview owner', async () => {
     const ctx = build();
     const missing = new ExcelJS.Workbook();

@@ -125,6 +125,7 @@ export class StaffManagementService implements OnModuleInit {
   async onModuleInit(): Promise<void> {
     await this.ensureExistingDoctorsControlPermissions();
     await this.initializePortalPermissionDefaults();
+    await this.initializeWorkflowPermissions();
     if (!this.courseAssignments) return;
     try {
       const count = await this.courseAssignments.restoreStoredCourseGrants(
@@ -233,6 +234,54 @@ export class StaffManagementService implements OnModuleInit {
                     [],
                   ],
                 },
+              ],
+            },
+          },
+        },
+      ],
+    );
+  }
+
+  private async initializeWorkflowPermissions() {
+    if (typeof this.users.updateMany !== 'function') return;
+    const permissions = { $ifNull: ['$permissions', []] };
+    // Preserve previously granted workflow actions once, then allow independent revocation.
+    const splitGrant = (previous: string[], next: string[]) => ({
+      $cond: [
+        { $gt: [{ $size: { $setIntersection: [permissions, previous] } }, 0] },
+        next,
+        [],
+      ],
+    });
+    await this.users.updateMany(
+      { role: 'staff', workflowPermissionsInitialized: { $ne: true } },
+      [
+        {
+          $set: {
+            workflowPermissionsInitialized: true,
+            permissions: {
+              $setUnion: [
+                permissions,
+                splitGrant(
+                  [PERMISSIONS.CONTROL_SHEETS_REVIEW],
+                  [
+                    PERMISSIONS.CONTROL_SHEETS_RETURN,
+                    PERMISSIONS.CONTROL_SHEETS_SUBMIT_APPROVAL,
+                  ],
+                ),
+                splitGrant(
+                  [
+                    PERMISSIONS.CONTROL_GRADES_GRACE,
+                    PERMISSIONS.CONTROL_SCHEMES_MANAGE,
+                    PERMISSIONS.CONTROL_SHEETS_APPROVE,
+                    PERMISSIONS.CONTROL_FINAL_APPROVE,
+                  ],
+                  [PERMISSIONS.CONTROL_SHEETS_PASS_THRESHOLD],
+                ),
+                splitGrant(
+                  [PERMISSIONS.TUITION_WRITE],
+                  [PERMISSIONS.TUITION_SETTLEMENTS_READ],
+                ),
               ],
             },
           },

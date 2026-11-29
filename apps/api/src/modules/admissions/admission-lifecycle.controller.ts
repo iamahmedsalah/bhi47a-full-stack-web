@@ -86,7 +86,7 @@ export class AdmissionPolicyController {
 
   @Get('followups/:kind')
   @RequireAnyPermissions(
-    PERMISSIONS.TUITION_READ,
+    PERMISSIONS.TUITION_SETTLEMENTS_READ,
     PERMISSIONS.ADMISSIONS_MINISTRY_MANAGE,
   )
   @Header('Cache-Control', 'no-store')
@@ -100,7 +100,7 @@ export class AdmissionPolicyController {
     assertAdmissionPermission(
       actor,
       kind === 'settlement'
-        ? PERMISSIONS.TUITION_READ
+        ? PERMISSIONS.TUITION_SETTLEMENTS_READ
         : PERMISSIONS.ADMISSIONS_MINISTRY_MANAGE,
     );
     return this.lifecycle.followups(kind, query.page, query.limit);
@@ -119,6 +119,7 @@ export class AdmissionPolicyController {
   ) {
     if (kind === 'contact')
       assertAdmissionPermission(actor, PERMISSIONS.ADMISSIONS_ACCESS);
+    else assertAdmissionPermission(actor, PERMISSIONS.TUITION_SETTLEMENTS_READ);
     assertAdmissionPermission(
       actor,
       kind === 'settlement'

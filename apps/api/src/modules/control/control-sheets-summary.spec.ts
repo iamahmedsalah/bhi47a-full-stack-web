@@ -8,6 +8,150 @@ import { ControlReleaseStore } from '../grades/control-release.store';
 import { ControlSheetsService } from './services/control-sheets.service';
 
 describe('control course summary projection', () => {
+  it('lists catalog offerings and real activity only for the requested term and scope', async () => {
+    const makeCourse = (
+      code: string,
+      semester: string,
+      offeredTerms?: string[],
+    ) => ({
+      _id: new Types.ObjectId(),
+      code,
+      semester,
+      offeredTerms,
+    });
+    const first = makeCourse('TEST-FIRST', 'first');
+    const second = makeCourse('TEST-SECOND', 'second');
+    const summer = makeCourse('TEST-SUMMER', 'summer');
+    const shared = makeCourse('TEST-MULTI', 'first', ['first', 'second']);
+    const registered = makeCourse('TEST-REGISTERED', 'first');
+    const recorded = makeCourse('TEST-RECORDED', 'first');
+    const locked = makeCourse('TEST-LOCKED', 'first');
+    const catalog = [
+      first,
+      second,
+      summer,
+      shared,
+      registered,
+      recorded,
+      locked,
+    ];
+    const chain = <T>(value: T) => ({
+      select: jest.fn().mockReturnThis(),
+      sort: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockResolvedValue(value),
+    });
+    const scope = jest.fn().mockResolvedValue(null);
+    const sheets = jest.fn(({ semester }: { semester: string }) =>
+      chain(
+        semester === 'second'
+          ? [
+              {
+                courseId: first._id,
+                component: 'midterm',
+                workflowState: 'DRAFT',
+              },
+              { courseId: locked._id, component: 'midterm', locked: true },
+            ]
+          : [],
+      ),
+    );
+    const grades = jest.fn(
+      ([{ $match }]: [
+        { $match: { semester: string; academicYear: string } },
+      ]) =>
+        Promise.resolve(
+          $match.semester === 'second' && $match.academicYear === '2026-2027'
+            ? [
+                {
+                  _id: { courseId: recorded._id, examType: 'midterm' },
+                  entered: 1,
+                },
+              ]
+            : [],
+        ),
+    );
+    const registrations = jest.fn(
+      ([{ $match }]: [
+        { $match: { semester: string; academicYear: string } },
+      ]) =>
+        Promise.resolve(
+          $match.semester === 'summer' && $match.academicYear === '2026-2027'
+            ? [{ _id: registered.code, n: 4 }]
+            : [],
+        ),
+    );
+    const service = new ControlSheetsService(
+      {
+        find: sheets,
+        db: { collection: () => ({ find: () => ({ toArray: () => [] }) }) },
+      } as never,
+      {
+        find: ({ _id }: { _id?: { $in: Types.ObjectId[] } }) =>
+          chain(
+            _id
+              ? catalog.filter(({ _id: id }) => _id.$in.includes(id))
+              : catalog,
+          ),
+      } as never,
+      { aggregate: grades } as never,
+      {} as never,
+      { aggregate: registrations } as never,
+      {} as never,
+      { assertPermission: jest.fn(), listScopedCourseIds: scope } as never,
+      {} as never,
+    );
+    const admin = { role: 'admin' } as AuthenticatedUser;
+    const term = { academicYear: '2026-2027', semester: 'first' as const };
+    const firstResults = await service.listCourses(admin, term);
+    expect(firstResults.items.map(({ code }) => code)).toEqual([
+      first.code,
+      shared.code,
+      registered.code,
+      recorded.code,
+      locked.code,
+    ]);
+    const secondResults = await service.listCourses(admin, {
+      ...term,
+      semester: 'second',
+    });
+    expect(secondResults.items.map(({ code }) => code)).toEqual([
+      second.code,
+      shared.code,
+      recorded.code,
+      locked.code,
+    ]);
+    expect(
+      secondResults.items.find(({ code }) => code === recorded.code)
+        ?.components,
+    ).toContainEqual(expect.objectContaining({ key: 'midterm', entered: 1 }));
+    const summerResults = await service.listCourses(admin, {
+      ...term,
+      semester: 'summer',
+    });
+    expect(
+      summerResults.items.map(({ code, rosterCount }) => [code, rosterCount]),
+    ).toEqual([
+      [summer.code, 0],
+      [registered.code, 4],
+    ]);
+    expect(
+      (
+        await service.listCourses(admin, {
+          academicYear: '2027-2028',
+          semester: 'summer',
+        })
+      ).items.map(({ code }) => code),
+    ).toEqual([summer.code]);
+    scope.mockResolvedValueOnce([first._id, second._id]);
+    const staff = { role: 'staff' } as AuthenticatedUser;
+    expect(
+      (
+        await service.listCourses(staff, { ...term, semester: 'second' })
+      ).items.map(({ code }) => code),
+    ).toEqual([second.code]);
+  });
+
   it('preserves scoped summaries, IDs, legacy slugs, release flags and counts with projected sheets', async () => {
     const courseId = new Types.ObjectId();
     const finalId = new Types.ObjectId();

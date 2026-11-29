@@ -18,7 +18,7 @@ const write = (name, source) => fs.writeFile(path.join(output, name), source);
 await write('loader.cjs', `const ts=require(${JSON.stringify(requireWeb.resolve('typescript'))});module.exports=source=>ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,esModuleInterop:true}}).outputText;`);
 await write('navigation.ts', `import {useSyncExternalStore} from 'react';const subscribe=fn=>{window.addEventListener('popstate',fn);return()=>window.removeEventListener('popstate',fn);};const nativeReplace=history.replaceState.bind(history);history.replaceState=(...args)=>{nativeReplace(...args);window.dispatchEvent(new PopStateEvent('popstate'));};const router={push:url=>{location.href=url;},replace:url=>{window.__serverNavigations=(window.__serverNavigations||0)+1;history.replaceState(null,'',url);window.dispatchEvent(new PopStateEvent('popstate'));}};export const useRouter=()=>router;export const usePathname=()=>location.pathname;export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(subscribe,()=>location.search));`);
 await write('api.ts', `const call=async(method,url,body,config)=>{const target=new URL(url,location.origin);for(const [k,v] of Object.entries(config?.params??{}))target.searchParams.set(k,String(v));const r=await fetch(target,{method,...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});if(!r.ok){const error=await r.json();throw Object.assign(new Error(error.message),error);}return config?.responseType==='blob'?r.blob():{success:true,data:await r.json(),timestamp:new Date().toISOString()};};export const getApiErrorDetails=e=>({code:e.code,message:e.message});export const getApiErrorMessage=e=>e.message;export default {get:(u,c)=>call('GET',u,null,c),post:(u,b)=>call('POST',u,b),patch:(u,b)=>call('PATCH',u,b),put:(u,b)=>call('PUT',u,b)};`);
-await write('entry.tsx', `import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {NextIntlClientProvider} from 'next-intl';import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';import {Toaster} from 'sonner';import {ControlWorkbookGrid} from '${path.join(web, 'src/features/control/components/control-workbook-grid.tsx').replaceAll('\\','/')}';import ar from '${path.join(web,'src/messages/ar.json').replaceAll('\\','/')}';import en from '${path.join(web,'src/messages/en.json').replaceAll('\\','/')}';const locale=location.pathname.split('/')[1];const id=location.pathname.split('/').at(-1);const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});function App(){const [search,setSearch]=useState('');const [show,setShow]=useState(true);const {data}=useQuery({queryKey:['control','sheet',id],queryFn:()=>fetch('/admin/control/sheets/'+id).then(r=>r.json())});return data?<main className="p-6"><h1 className="text-2xl mb-5">{locale==='ar'?'دفتر درجات الكنترول':'Control grade workbook'}</h1><button onClick={()=>setShow(!show)}>Toggle fixture editor</button>{show&&<ControlWorkbookGrid principalId="fixture-user" sheetDetails={data} locale={locale} search={search} onSearchChange={setSearch} onOpenScheme={()=>{}} onOpenSheetAudit={()=>{}} onOpenRowAudit={()=>{}} onLockToggleRequest={()=>{}}/>}</main>:null}document.documentElement.dir=locale==='ar'?'rtl':'ltr';createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}><App/><Toaster/></QueryClientProvider></NextIntlClientProvider>);`);
+await write('entry.tsx', `import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {NextIntlClientProvider} from 'next-intl';import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';import {Toaster} from 'sonner';import {ControlWorkbookGrid} from '${path.join(web, 'src/features/control/components/control-workbook-grid.tsx').replaceAll('\\','/')}';import {controlKeys,controlSheetOptions,lockControlSheet,unlockControlSheet} from '${path.join(web,'src/features/control/api.ts').replaceAll('\\','/')}';import ar from '${path.join(web,'src/messages/ar.json').replaceAll('\\','/')}';import en from '${path.join(web,'src/messages/en.json').replaceAll('\\','/')}';const locale=location.pathname.split('/')[1];const id=location.pathname.split('/').at(-1);const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});function App(){const [search,setSearch]=useState('');const [show,setShow]=useState(true);const {data,refetch}=useQuery(controlSheetOptions(id,'fixture-user',client));const isUnlocker=new URLSearchParams(location.search).has('unlocker');async function toggleLock(){if(data.sheet.locked){await unlockControlSheet(id);await refetch();}else{client.setQueryData(controlKeys.sheet(id),await lockControlSheet(id));}}return data?<main className="p-6"><h1 className="text-2xl mb-5">{locale==='ar'?'دفتر درجات الكنترول':'Control grade workbook'}</h1><button onClick={()=>setShow(!show)}>Toggle fixture editor</button>{show&&<ControlWorkbookGrid principalId="fixture-user" sheetDetails={{...data,capabilities:{...data.capabilities,canUnlock:isUnlocker&&data.sheet.locked}}} locale={locale} search={search} onSearchChange={setSearch} onOpenScheme={()=>{}} onOpenSheetAudit={()=>{}} onOpenRowAudit={()=>{}} onLockToggleRequest={toggleLock}/>}</main>:null}document.documentElement.dir=locale==='ar'?'rtl':'ltr';createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}><App/><Toaster/></QueryClientProvider></NextIntlClientProvider>);`);
 await new Promise((resolve, reject) => webpack({ mode: 'development', devtool: false, context: web,
   entry: path.join(output, 'entry.tsx'), output: { path: output, filename: 'app.js', publicPath: '/' },
   module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: path.join(output, 'loader.cjs') }] },
@@ -32,7 +32,7 @@ const downloadRequests=[];
 let denySave = false, writes = 0, schemeVersion = 1, reviewEditor = false, graceAllowed = false, graceReceipt = null;
 const states = Object.fromEntries(Object.keys(ids).map(k=>[k,{revision:0,workflowState:'DRAFT'}]));
 const rows = Array.from({length:3001},(_,i)=>({studentId:(i+1).toString(16).padStart(24,'0'), studentCode:String(260001+i), name:`Synthetic Student ${i+1}`,nameAr:`طالب تجريبي ${i+1}`,notRegistered:false,components:{},result:{total:null,totalMax:100,complete:false}}));
-const detail = key => ({sheet:{id:ids[key],academicYear:'2026-2027',semester:'first',component:key,locked:false,grace:key==='midterm'?graceReceipt:null,...states[key]},course:{id:'300000000000000000000001',code:'CS101',name:'Synthetic course'},rules:components.find(c=>c.key===key),capabilities:{canGrace:graceAllowed,canEdit:states[key].workflowState==='DRAFT'||(states[key].workflowState==='IN_REVIEW'&&reviewEditor),canEditReview:reviewEditor,canApprove:true,canSubmit:true,canReview:true,canImport:true,canExport:true,canManageSchemes:true,canViewAudit:true,canManageStates:true,canLock:true,canUnlock:true}});
+const detail = key => ({sheet:{id:ids[key],academicYear:'2026-2027',semester:'first',component:key,locked:false,grace:key==='midterm'?graceReceipt:null,...states[key]},course:{id:'300000000000000000000001',code:'CS101',name:'Synthetic course'},rules:components.find(c=>c.key===key),capabilities:{canGrace:graceAllowed,canManagePassThreshold:true,canSubmitApproval:true,canReturn:true,canEdit:!states[key].locked&&(states[key].workflowState==='DRAFT'||(states[key].workflowState==='IN_REVIEW'&&reviewEditor)),canEditReview:reviewEditor,canApprove:true,canSubmit:true,canReview:true,canImport:true,canExport:true,canManageSchemes:true,canViewAudit:true,canManageStates:true,canLock:true,canUnlock:true}});
 rows[0].tuition={isBlocked:true,status:'unpaid'};
 rows[1].tuition={isBlocked:false,status:'paid'};
 for(const [index,midterm,final] of [[200,19,31],[201,18,30]]) {
@@ -71,7 +71,13 @@ const server = http.createServer(async (req,res)=>{
         if(body.mode==='reset'){assert.equal(body.digest,'b'.repeat(64));graceReceipt=null;[0,1,18].forEach((score,i)=>rows[i].components.midterm={...rows[i].components.midterm,score,grace:null,rev:rows[i].components.midterm.rev+1});states[key].revision++;return res.end(JSON.stringify({reset:true,amount:0}));}
         assert.equal(body.digest,'a'.repeat(64));graceReceipt={operationId:body.operationId,amount:5,actorId:'fixture-user',changed:3,capped:1,appliedAt:new Date().toISOString()};[5,6,20].forEach((score,i)=>{const orig=[0,1,18][i];rows[i].components.midterm={...rows[i].components.midterm,score,grace:{originalGrade:orig,appliedAmount:5,actualAdded:score-orig,appliedRev:rows[i].components.midterm.rev+1},rev:rows[i].components.midterm.rev+1};});states[key].revision++;return res.end(JSON.stringify(graceReceipt));
       }
+      if(url.pathname.endsWith('/lock') || url.pathname.endsWith('/unlock')) {
+        states[key].locked = url.pathname.endsWith('/lock');
+        states[key].revision++;
+        return res.end(JSON.stringify(detail(key)));
+      }
       if(url.pathname.endsWith('/entries')) {
+        if(states[key].locked){res.statusCode=409;return res.end(JSON.stringify({code:'SHEET_LOCKED',message:'Sheet is locked and cannot be edited'}));}
         if(body.expectedSchemeVersion!==schemeVersion){res.statusCode=409;return res.end(JSON.stringify({code:'SCHEME_CHANGED',message:'Synthetic scheme changed'}));}
         if(denySave){res.statusCode=503;return res.end(JSON.stringify({message:'Synthetic save failure'}));}
         writes++;
@@ -97,9 +103,72 @@ async function assertPassRateLayout(page, rate) {
   assert.ok(Math.abs(card.x - toolbar.x) <= 1, `Pass rate must start at the physical left of the toolbar (card x=${card.x}, toolbar x=${toolbar.x})`);
   assert.ok(card.width < 350, `Pass rate card must stay compact (width=${card.width})`);
 }
+async function assertAdministrativeLock(browser) {
+  const reviewer = await browser.newPage({viewport:{width:1200,height:850}});
+  const registrar = await browser.newPage({viewport:{width:1200,height:850}});
+  const url = `${base}/en/admin/control/${ids.midterm}`;
+  const initialState = { ...states.midterm };
+  const initialMark = rows[2].components.midterm;
+  try {
+    await reviewer.goto(url + '?unlocker=1');
+    await registrar.goto(url);
+    const mark = registrar.getByRole('textbox', {name:'260003 Midterm',exact:true});
+    await mark.waitFor();
+    await reviewer.getByRole('button', {name:'Lock sheet',exact:true}).click();
+    const title = 'Sheet locked by administration';
+    await reviewer.getByRole('status').getByText(title,{exact:true}).waitFor();
+    const writesBefore = writes;
+    await mark.fill('12');
+    await registrar.getByRole('status').getByText(title,{exact:true}).waitFor();
+    assert.equal(writes,writesBefore,'Locked grade entry must not persist');
+    assert.equal(await registrar.getByRole('button',{name:'Unlock grade sheet',exact:true}).count(),0);
+    const blurred = registrar.locator('div[inert]', {has:registrar.locator('tbody')});
+    assert.ok((await blurred.evaluate(el=>getComputedStyle(el).filter)).includes('blur'));
+    assert.equal(await blurred.getAttribute('aria-hidden'),'true');
+    const toolbar = registrar.getByTestId('control-workbook-toolbar');
+    assert.equal(await toolbar.evaluate(element => {
+      for (let parent = element; parent; parent = parent.parentElement) {
+        if (getComputedStyle(parent).filter !== 'none') return true;
+      }
+      return false;
+    }), false, 'The toolbar stays sharp while the grade table is blurred');
+    const lockStatus = registrar.getByRole('status').filter({hasText:title});
+    assert.match(await lockStatus.getByText('Locked',{exact:true}).getAttribute('class'), /rounded-squircle/);
+    await registrar.setViewportSize({width:390,height:844});
+    const header = lockStatus.getByRole('heading', {name:title});
+    const [tableBounds, headerBounds] = await Promise.all([blurred.boundingBox(), header.boundingBox()]);
+    assert.ok(tableBounds && headerBounds);
+    assert.ok(headerBounds.x >= tableBounds.x && headerBounds.x + headerBounds.width <= tableBounds.x + tableBounds.width);
+    assert.ok(headerBounds.y >= tableBounds.y && headerBounds.y + headerBounds.height <= tableBounds.y + tableBounds.height);
+
+    const beforeUnlock = workbookReads;
+    await reviewer.getByRole('button',{name:'Unlock grade sheet',exact:true}).click();
+    await reviewer.getByText(title,{exact:true}).waitFor({state:'hidden'});
+    await registrar.bringToFront();
+    await registrar.getByText(title,{exact:true}).waitFor({state:'hidden',timeout:20_000});
+    await mark.waitFor();
+    assert.equal(await mark.inputValue(),'12','The rejected draft survives the lock');
+    assert.ok(workbookReads>=beforeUnlock+2,'Both sessions refresh workbook data before resuming');
+    await registrar.waitForFunction(async () => {
+      const res = await fetch(location.pathname.slice(3).replace('/control/','/control/sheets/') + '/workbook');
+      const workbook = await res.json();
+      return workbook.rows?.[2].components.midterm?.score === 12;
+    });
+  } finally {
+    await reviewer.close();
+    await registrar.close();
+    states.midterm = initialState;
+    if (initialMark) rows[2].components.midterm = initialMark;
+    else delete rows[2].components.midterm;
+  }
+}
 let browser,page;
 try {
-  browser=await chromium.launch({headless:true});page=await browser.newPage({viewport:{width:1500,height:950}});
+  browser=await chromium.launch({headless:true});
+  await assertAdministrativeLock(browser);
+  console.log('Control lock passed: separate sessions, inert blurred grades, scoped unlock, rejected draft restored.');
+  if (!process.argv.includes('--lock-only')) {
+  page=await browser.newPage({viewport:{width:1500,height:950}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   let finishWorkbookLoad;
   const workbookGate = new Promise(resolve => { finishWorkbookLoad = resolve; });
@@ -406,5 +475,6 @@ try {
   await thresholdDialog.waitFor({state:'hidden'});
   await activeMidtermRate.waitFor({state:'visible'});
   console.log('Control browser acceptance passed: 3001-student paginated/searchable bilingual real grid, all grade columns, autosave/retry, keyboard navigation, coursework 5/15, desktop/mobile screenshots. API persistence is covered separately.');
+  }
 } catch(error) { if(page) await page.screenshot({path:path.join(output,'failure.png'),fullPage:true});throw error; }
 finally {await browser?.close();await new Promise(resolve=>server.close(resolve));}

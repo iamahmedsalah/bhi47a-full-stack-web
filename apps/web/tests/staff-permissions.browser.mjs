@@ -57,11 +57,12 @@ try {
       name: messages.labels.control_staff_entry_manage,
       exact: true,
     }).waitFor();
-    assert.equal(await page.getByRole('checkbox').count(), 23);
+    assert.equal(await page.getByRole('checkbox').count(), 26);
     await page.getByRole('button',{name:messages.section,exact:true}).click();
     await page.getByRole('option',{name:messages.groups.tuition,exact:true}).click();
     await page.getByRole('checkbox',{name:messages.labels.tuition_status_manage,exact:true}).waitFor();
-    assert.equal(await page.getByRole('checkbox').count(), 4);
+    await page.getByRole('checkbox',{name:messages.labels.tuition_settlements_read,exact:true}).waitFor();
+    assert.equal(await page.getByRole('checkbox').count(), 5);
     await page.getByRole('button',{name:messages.section,exact:true}).click();
     await page.getByRole('option',{name:messages.groups.control,exact:true}).click();
     await search.fill('control.grades.grace');

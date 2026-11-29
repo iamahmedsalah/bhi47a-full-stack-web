@@ -8,6 +8,8 @@ import type {
 export interface ControlCapabilities {
   canSubmit: boolean;
   canReview: boolean;
+  canReturn?: boolean;
+  canSubmitApproval?: boolean;
   canApprove?: boolean;
   canApproveFinal?: boolean;
   canReopen?: boolean;
@@ -21,6 +23,7 @@ export interface ControlCapabilities {
   canEnter: boolean;
   canEditReview: boolean;
   canGrace?: boolean;
+  canManagePassThreshold?: boolean;
   canEditPublished: boolean;
   canManageStates: boolean;
   canLock: boolean;
@@ -149,6 +152,8 @@ export interface ControlSheetDetails {
     canManagePassThreshold?: boolean;
     canSubmit: boolean;
     canReview: boolean;
+    canReturn?: boolean;
+    canSubmitApproval?: boolean;
     canReopen?: boolean;
     canOpenPartial?: boolean;
     canSubmitPartial?: boolean;

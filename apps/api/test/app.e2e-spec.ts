@@ -712,8 +712,17 @@ describe('API authentication and session boundaries (isolated MongoDB)', () => {
         { _id: staffId },
         { $set: { permissions: [PERMISSIONS.TUITION_READ] } },
       );
+      const settlementPath = '/api/admin/admissions/followups/settlement';
       await request(app!.getHttpServer())
-        .get('/api/admin/admissions/followups/settlement')
+        .get(settlementPath)
+        .set('Cookie', staff.cookie)
+        .expect(403);
+      await users.updateOne(
+        { _id: staffId },
+        { $addToSet: { permissions: PERMISSIONS.TUITION_SETTLEMENTS_READ } },
+      );
+      await request(app!.getHttpServer())
+        .get(settlementPath)
         .set('Cookie', staff.cookie)
         .expect(200);
       await request(app!.getHttpServer())

@@ -88,6 +88,9 @@ export function StudentTuitionManagement({
   const isAr = locale === 'ar';
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  const canViewSettlements =
+    user?.role === 'admin' ||
+    user?.permissions?.includes(PERMISSIONS.TUITION_SETTLEMENTS_READ);
   const settlementsPath = user?.role === 'admin' || user?.permissions?.includes(PERMISSIONS.ADMISSIONS_ACCESS)
     ? 'admissions?tab=settlement'
     : 'tuition/settlements';
@@ -408,10 +411,11 @@ export function StudentTuitionManagement({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Export Filtered Tuition */}
-          <Link href={`/${locale}/admin/${settlementsPath}`} className="text-sm text-primary hover:underline">
-            {isAr ? 'التسويات المالية' : 'Financial settlements'}
-          </Link>
+          {canViewSettlements && (
+            <Link href={`/${locale}/admin/${settlementsPath}`} className="text-sm text-primary hover:underline">
+              {isAr ? 'التسويات المالية' : 'Financial settlements'}
+            </Link>
+          )}
           <Button
             type="button"
             variant="outline"

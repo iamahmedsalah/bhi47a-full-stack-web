@@ -240,7 +240,7 @@ function ControlHomeContent() {
       }
       const mid = course.components.find((c) => c.key === component);
       if (filters.status === "locked" && !mid?.locked) return false;
-      if (filters.status === "open" && mid?.locked) return false;
+      if (filters.status === "open" && (!mid?.sheetId || mid.locked)) return false;
       return true;
     });
   }, [coursesData?.items, search, filters.status, component, level]);
@@ -564,7 +564,11 @@ function ControlHomeContent() {
 
           return (
             <TableCell className="w-28 text-center">
-              {canToggle ? (
+              {!mid?.sheetId ? (
+                <span className="text-xs text-muted-foreground">
+                  {controlText("sheetNotCreated")}
+                </span>
+              ) : canToggle ? (
                 <button
                   type="button"
                   onClick={() => {

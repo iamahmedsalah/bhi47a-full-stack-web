@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { PERMISSIONS } from "@student-portal/shared";
-import { getApiErrorMessage } from "@/lib/api";
+import { getApiErrorDetails, getApiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/providers/auth-provider";
 import { useTableState } from "@/hooks/use-table-state";
 import { Button } from "@/components/ui/button";
@@ -33,7 +33,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   controlKeys,
   controlWorkbookOptions,
-  getControlSheet,
+  controlSheetOptions,
   lockControlSheet,
   unlockControlSheet,
 } from "@/features/control/api";
@@ -74,14 +74,11 @@ function ControlSheetEditorContent() {
   const {
     data: sheetDetails,
     isLoading: sheetLoading,
-    isError: sheetError,
     error: sheetErrObj,
     refetch: refetchSheet,
   } = useQuery({
-    queryKey: controlKeys.sheet(sheetId),
-    queryFn: () => getControlSheet(sheetId),
-    enabled: Boolean(sheetId),
-    staleTime: 10_000,
+    ...controlSheetOptions(sheetId, user?._id, queryClient),
+    enabled: Boolean(sheetId && canViewSheet),
   });
 
   const [hasPending, setHasPending] = useState(false);
@@ -92,6 +89,16 @@ function ControlSheetEditorContent() {
   );
   const [lockDialogOpen, setLockDialogOpen] = useState(false);
   const [lockReason, setLockReason] = useState("");
+  const locked = Boolean(sheetDetails?.sheet.locked);
+  const [wasLocked, setWasLocked] = useState(locked);
+  if (locked !== wasLocked) {
+    setWasLocked(locked);
+    setLockDialogOpen(false);
+    if (locked) {
+      setSchemeOpen(false);
+      setAuditOpen(false);
+    }
+  }
 
   useEffect(() => {
     const targetSlug = sheetDetails?.sheet.slug;
@@ -107,7 +114,7 @@ function ControlSheetEditorContent() {
         ? unlockControlSheet(sheetId, lockReason.trim())
         : lockControlSheet(sheetId, lockReason.trim() || undefined);
     },
-    onSuccess: (updated) => {
+    onSuccess: async (updated) => {
       toast.success(
         updated.sheet.locked
           ? isAr
@@ -119,19 +126,39 @@ function ControlSheetEditorContent() {
       );
       setLockDialogOpen(false);
       setLockReason("");
-      queryClient.invalidateQueries({ queryKey: controlKeys.sheet(sheetId) });
-      queryClient.invalidateQueries({ queryKey: controlKeys.all });
+      await queryClient.cancelQueries({
+        queryKey: controlKeys.sheet(sheetId),
+        exact: true,
+      });
+      if (updated.sheet.locked) {
+        queryClient.setQueryData(controlKeys.sheet(sheetId), updated);
+      } else {
+        await refetchSheet();
+      }
+      void queryClient.invalidateQueries({
+        queryKey: [...controlKeys.all, "courses"],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: [...controlKeys.all, "dashboard"],
+      });
     },
     onError: (err) => {
       toast.error(getApiErrorMessage(err));
     },
   });
 
-  if (sheetLoading) {
+  if (sheetLoading || !user) {
     return <ControlWorkbookLoading />;
   }
 
-  if (sheetError || !sheetDetails) {
+  const errorStatus = getApiErrorDetails(sheetErrObj).statusCode;
+  if (
+    !canViewSheet ||
+    !sheetDetails ||
+    errorStatus === 401 ||
+    errorStatus === 403 ||
+    errorStatus === 404
+  ) {
     return (
       <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-6 text-center space-y-3">
         <div className="text-sm font-bold text-rose-300">
@@ -221,7 +248,7 @@ function ControlSheetEditorContent() {
         />
 
         <GradingSchemeDialog
-          open={schemeOpen}
+          open={schemeOpen && !sheetDetails.sheet.locked}
           onOpenChange={setSchemeOpen}
           courseId={sheetDetails.course.id}
           courseCode={sheetDetails.course.code}
@@ -235,7 +262,7 @@ function ControlSheetEditorContent() {
         />
 
         <ControlAuditDrawer
-          open={auditOpen}
+          open={auditOpen && !sheetDetails.sheet.locked}
           onOpenChange={setAuditOpen}
           sheetId={sheetId}
           studentId={auditStudent?.studentId}
@@ -320,7 +347,12 @@ function ControlSheetEditorContent() {
               <Button
                 type="button"
                 className="rounded-squircle"
-                disabled={lockMutation.isPending}
+                disabled={
+                  lockMutation.isPending ||
+                  !(sheetDetails.sheet.locked
+                    ? sheetDetails.capabilities.canUnlock
+                    : sheetDetails.capabilities.canLock)
+                }
                 onClick={() => lockMutation.mutate()}
               >
                 {lockMutation.isPending && (

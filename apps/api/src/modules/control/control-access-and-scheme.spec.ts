@@ -603,7 +603,7 @@ describe('GradingSchemeService', () => {
   });
 });
 
-describe('ControlSheetsService lock & unlock', () => {
+describe('ControlSheetsService', () => {
   const sheetId = new Types.ObjectId();
   const courseId = new Types.ObjectId();
   const user = {
@@ -614,6 +614,71 @@ describe('ControlSheetsService lock & unlock', () => {
     mustChangePassword: false,
     tokenVersion: 1,
   };
+
+  it('requires the pass-threshold permission independently of grace and approval', async () => {
+    const access = new ControlAccessService({} as never, {} as never);
+    const sheetModel = {
+      updateOne: jest.fn().mockResolvedValue({ matchedCount: 1 }),
+    };
+    const schemes = {
+      requireEnabledComponent: jest.fn().mockResolvedValue({ max: 20 }),
+    };
+    const service = new ControlSheetsService(
+      sheetModel as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      access,
+      schemes as never,
+    );
+    const staff = {
+      ...user,
+      role: 'staff' as const,
+      permissions: [
+        PERMISSIONS.CONTROL_ACCESS,
+        PERMISSIONS.CONTROL_GRADES_GRACE,
+        PERMISSIONS.CONTROL_SCHEMES_MANAGE,
+        PERMISSIONS.CONTROL_SHEETS_APPROVE,
+        PERMISSIONS.CONTROL_FINAL_APPROVE,
+      ],
+    };
+    expect(access.getCapabilities(staff)).toMatchObject({
+      canGrace: true,
+      canManagePassThreshold: false,
+    });
+    await expect(
+      service.updatePassThreshold(staff, String(sheetId), 11),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(sheetModel.updateOne).not.toHaveBeenCalled();
+
+    const thresholdEditor = {
+      ...staff,
+      permissions: [
+        PERMISSIONS.CONTROL_ACCESS,
+        PERMISSIONS.CONTROL_SHEETS_PASS_THRESHOLD,
+      ],
+    };
+    expect(access.getCapabilities(thresholdEditor)).toMatchObject({
+      canGrace: false,
+      canManagePassThreshold: true,
+    });
+    jest.spyOn(service, 'requireSheetInScope').mockResolvedValue({
+      sheet: { _id: sheetId, courseId } as never,
+      course: {} as never,
+    });
+    jest.spyOn(service, 'getSheet').mockResolvedValue({} as never);
+    await service.updatePassThreshold(thresholdEditor, String(sheetId), 11);
+    expect(sheetModel.updateOne).toHaveBeenCalledWith(
+      { _id: sheetId, locked: { $ne: true } },
+      { $set: { passThreshold: 11 } },
+    );
+    sheetModel.updateOne.mockResolvedValueOnce({ matchedCount: 0 });
+    await expect(
+      service.updatePassThreshold(thresholdEditor, String(sheetId), 12),
+    ).rejects.toMatchObject({ response: { code: 'SHEET_LOCKED' } });
+  });
 
   it('locks and unlocks a sheet with audit entries', async () => {
     let locked = false;

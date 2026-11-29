@@ -30,6 +30,7 @@ test('tuition and student groups omit retired permissions from delegation', () =
   const { PERMISSIONS } = shared;
   assert.deepEqual(groups.find(({ key }) => key === 'tuition').permissions, [
     PERMISSIONS.TUITION_READ,
+    PERMISSIONS.TUITION_SETTLEMENTS_READ,
     PERMISSIONS.TUITION_WRITE,
     PERMISSIONS.TUITION_STATUS_MANAGE,
     PERMISSIONS.TUITION_STATUS_IMPORT,

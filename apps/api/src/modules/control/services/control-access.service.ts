@@ -22,6 +22,8 @@ import {
 export interface ControlCapabilities {
   canSubmit: boolean;
   canReview: boolean;
+  canReturn: boolean;
+  canSubmitApproval: boolean;
   canApprove: boolean;
   canApproveFinal: boolean;
   canReopen: boolean;
@@ -35,6 +37,7 @@ export interface ControlCapabilities {
   canEnter: boolean;
   canEditReview: boolean;
   canGrace: boolean;
+  canManagePassThreshold: boolean;
   canEditPublished: boolean;
   canManageStates: boolean;
   canLock: boolean;
@@ -87,6 +90,8 @@ export class ControlAccessService {
     return {
       canSubmit: gated(PERMISSIONS.CONTROL_SHEETS_SUBMIT),
       canReview: gated(PERMISSIONS.CONTROL_SHEETS_REVIEW),
+      canReturn: gated(PERMISSIONS.CONTROL_SHEETS_RETURN),
+      canSubmitApproval: gated(PERMISSIONS.CONTROL_SHEETS_SUBMIT_APPROVAL),
       canApprove: gated(PERMISSIONS.CONTROL_SHEETS_APPROVE),
       canApproveFinal: gated(PERMISSIONS.CONTROL_FINAL_APPROVE),
       canReopen: gated(PERMISSIONS.CONTROL_SHEETS_REOPEN),
@@ -100,6 +105,7 @@ export class ControlAccessService {
       canEnter: gated(PERMISSIONS.CONTROL_GRADES_ENTER),
       canEditReview: gated(PERMISSIONS.CONTROL_GRADES_REVIEW_EDIT),
       canGrace: gated(PERMISSIONS.CONTROL_GRADES_GRACE),
+      canManagePassThreshold: gated(PERMISSIONS.CONTROL_SHEETS_PASS_THRESHOLD),
       canEditPublished: gated(PERMISSIONS.CONTROL_GRADES_EDIT_PUBLISHED),
       canManageStates: gated(PERMISSIONS.CONTROL_STATES_MANAGE),
       canLock: gated(PERMISSIONS.CONTROL_SHEETS_LOCK),

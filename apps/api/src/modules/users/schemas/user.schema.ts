@@ -121,6 +121,9 @@ export class User {
   @Prop({ type: Boolean, default: true })
   portalPermissionDefaultsInitialized?: boolean;
 
+  @Prop({ type: Boolean, default: true, select: false })
+  workflowPermissionsInitialized?: boolean;
+
   @Prop({
     type: [
       { _id: false, courseId: String, academicYear: String, semester: String },

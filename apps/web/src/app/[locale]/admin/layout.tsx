@@ -36,7 +36,7 @@ const ADMIN_ROUTE_RULES: AdminRouteRule[] = [
   },
   {
     pattern: /^\/[^/]+\/admin\/tuition\/settlements/,
-    permission: PERMISSIONS.TUITION_READ,
+    permission: PERMISSIONS.TUITION_SETTLEMENTS_READ,
     nameAr: 'التسويات المالية',
     nameEn: 'Financial settlements',
   },

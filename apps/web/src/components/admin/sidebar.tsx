@@ -139,7 +139,7 @@ export default function AdminSidebar() {
       key: "financialSettlements",
       href: `/${locale}/admin/tuition/settlements`,
       icon: <CalendarDays className="h-5 w-5" />,
-      permission: PERMISSIONS.TUITION_READ,
+      permission: PERMISSIONS.TUITION_SETTLEMENTS_READ,
     },
     {
       key: "academicEmails",

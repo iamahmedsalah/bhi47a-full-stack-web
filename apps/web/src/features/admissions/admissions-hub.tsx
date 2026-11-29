@@ -108,7 +108,7 @@ export function AdmissionsHub({ initialTab }: { initialTab?: string }) {
     {
       id: "settlement",
       icon: <FileSpreadsheet className="size-4" />,
-      allowed: can(PERMISSIONS.TUITION_READ),
+      allowed: can(PERMISSIONS.TUITION_SETTLEMENTS_READ),
       content: <AdmissionFollowupsPanel kind="settlement" />,
     },
   ].filter((tab) => tab.allowed);

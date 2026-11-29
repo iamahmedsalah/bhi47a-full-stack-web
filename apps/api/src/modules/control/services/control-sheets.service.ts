@@ -12,6 +12,7 @@ import {
   CONTROL_ENABLED_COMPONENT_KEYS,
   DEFAULT_CONTROL_COMPONENTS,
   PERMISSIONS,
+  approvedCourseCurricula,
   type ControlComponentKey,
   type Semester,
 } from '@student-portal/shared';
@@ -95,7 +96,9 @@ export class ControlSheetsService {
         ...(scoped ? { _id: { $in: scoped } } : {}),
         ...(query.level ? { level: query.level } : {}),
       })
-      .select('code name nameAr nameEn level')
+      .select(
+        'code name nameAr nameEn level academicLevel semester offeredTerms curricula',
+      )
       .sort({ code: 1 })
       .limit(501)
       .lean();
@@ -267,9 +270,44 @@ export class ControlSheetsService {
       counts.map((c) => [`${String(c._id.courseId)}:${c._id.examType}`, c]),
     );
     const rosterByCode = new Map(rosterCounts.map((r) => [r._id, r.n]));
+    const releaseKeys = new Set(
+      activeReleases.map(
+        ({ scope }) => `${String(scope.courseId)}:${scope.component}`,
+      ),
+    );
+    const activeCourseIds = new Set([
+      ...counts.map(({ _id }) => String(_id.courseId)),
+      ...activeReleases.map(({ scope }) => String(scope.courseId)),
+      ...sheets
+        .filter(
+          (sheet) =>
+            sheet.locked ||
+            (sheet.workflowState && sheet.workflowState !== 'DRAFT'),
+        )
+        .map((sheet) => String(sheet.courseId)),
+    ]);
+    const termCourses = courses.filter((course) => {
+      if (
+        activeCourseIds.has(String(course._id)) ||
+        rosterByCode.has(String(course.code).toUpperCase())
+      ) {
+        return true;
+      }
+      const curricula = course.curricula?.length
+        ? course.curricula
+        : approvedCourseCurricula(
+            course.code,
+            course.academicLevel ?? course.level,
+          );
+      if (curricula.length)
+        return curricula.some(({ semester }) => semester === query.semester);
+      return course.offeredTerms?.length
+        ? course.offeredTerms.includes(query.semester)
+        : course.semester === query.semester;
+    });
 
     return {
-      items: courses.map((course) => ({
+      items: termCourses.map((course) => ({
         courseId: String(course._id),
         code: course.code,
         name: course.name,
@@ -312,11 +350,7 @@ export class ControlSheetsService {
               : null,
             locked: sheet?.locked ?? false,
             workflowState: sheet?.workflowState ?? 'DRAFT',
-            releaseActive: activeReleases.some(
-              (release) =>
-                String(release.scope.courseId) === String(course._id) &&
-                release.scope.component === key,
-            ),
+            releaseActive: releaseKeys.has(mapKey),
             entered: count?.entered ?? 0,
             published: count?.published ?? 0,
             passRate,
@@ -460,13 +494,6 @@ export class ControlSheetsService {
       Number.isFinite(sheet.passThreshold)
         ? sheet.passThreshold
         : defaultPassThresholdForComponent(sheet.component, rules.max);
-    const canManagePassThreshold = Boolean(
-      caps.canManageSchemes ||
-      caps.canGrace ||
-      caps.canApprove ||
-      caps.canApproveFinal,
-    );
-
     const workflowState = sheet.workflowState ?? 'DRAFT';
     const isPartialEditing =
       workflowState === 'PARTIAL_OPEN' &&
@@ -515,7 +542,7 @@ export class ControlSheetsService {
       },
       capabilities: {
         canGrace: caps.canGrace && canWriteGrades,
-        canManagePassThreshold,
+        canManagePassThreshold: caps.canManagePassThreshold,
         canEdit:
           canWriteGrades &&
           !sheet.locked &&
@@ -527,6 +554,8 @@ export class ControlSheetsService {
         canEditReview: caps.canEditReview && canWriteGrades,
         canSubmit: caps.canSubmit,
         canReview: caps.canReview,
+        canReturn: caps.canReturn,
+        canSubmitApproval: caps.canSubmitApproval,
         canReopen: caps.canReopen && !sheet.locked,
         canOpenPartial:
           caps.canReopen && workflowState === 'APPROVED' && !sheet.locked,
@@ -899,18 +928,10 @@ export class ControlSheetsService {
     sheetId: string,
     passThreshold: number,
   ) {
-    const caps = this.access.getCapabilities(user);
-    if (
-      !caps.canAccess ||
-      !(
-        caps.canManageSchemes ||
-        caps.canGrace ||
-        caps.canApprove ||
-        caps.canApproveFinal
-      )
-    ) {
-      this.access.assertPermission(user, PERMISSIONS.CONTROL_SCHEMES_MANAGE);
-    }
+    this.access.assertPermission(
+      user,
+      PERMISSIONS.CONTROL_SHEETS_PASS_THRESHOLD,
+    );
 
     const { sheet } = await this.requireSheetInScope(user, sheetId);
     const rules = await this.schemes.requireEnabledComponent(
@@ -931,10 +952,16 @@ export class ControlSheetsService {
       );
     }
 
-    await this.sheetModel.updateOne(
-      { _id: sheet._id },
+    const updated = await this.sheetModel.updateOne(
+      { _id: sheet._id, locked: { $ne: true } },
       { $set: { passThreshold } },
     );
+    if (updated.matchedCount === 0) {
+      throw new ConflictException({
+        code: 'SHEET_LOCKED',
+        message: 'Sheet is locked and cannot be edited',
+      });
+    }
 
     return this.getSheet(user, String(sheet._id));
   }

@@ -58,6 +58,7 @@ import {
   type GradeStatus,
 } from "@student-portal/shared";
 import { Button } from "@/components/ui/button";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -265,6 +266,23 @@ export function ControlWorkbookGrid({
   >(null);
   const [preview, setPreview] = useState<ControlImportPreview | null>(null);
   const [undo, setUndo] = useState<GradeChangeInput[]>([]);
+  const [wasLocked, setWasLocked] = useState(sheet.locked);
+  if (sheet.locked !== wasLocked) {
+    setWasLocked(sheet.locked);
+    if (sheet.locked) {
+      setGraceOpen(false);
+      setPassThresholdOpen(false);
+      setAttemptDialog(null);
+      setPartialOpenDialog(false);
+      setPartialAction(null);
+      setDownloadKind(null);
+      setImportOpen(false);
+      setPetitionCreateOpen(false);
+      setActivePetitionReview(null);
+      setAction(null);
+      setPreview(null);
+    }
+  }
   const inFlight = useRef(false);
   const draftRef = useRef(drafts);
   useEffect(() => {
@@ -303,13 +321,7 @@ export function ControlWorkbookGrid({
     detail.sheet.passThreshold,
     key,
   ]);
-  const canManagePassThreshold = Boolean(
-    caps.canManagePassThreshold ??
-      (caps.canManageSchemes ||
-        caps.canGrace ||
-        caps.canApprove ||
-        caps.canApproveFinal),
-  );
+  const canManagePassThreshold = Boolean(caps.canManagePassThreshold);
   const deferredDrafts = useDeferredValue(drafts);
   const getEffectiveComponentMark = useCallback(
     (row: WorkbookRow, draftMap: Record<string, Draft> = deferredDrafts) => {
@@ -803,7 +815,7 @@ export function ControlWorkbookGrid({
   );
 
   const save = useCallback(async () => {
-    if (inFlight.current) return false;
+    if (sheet.locked || inFlight.current) return false;
     const allDrafts = Object.values(draftRef.current);
     const validDrafts = allDrafts.filter((draft) => !draft.error);
     const snapshot = validDrafts.slice(0, 500);
@@ -961,8 +973,15 @@ export function ControlWorkbookGrid({
         Object.keys(issues).length === 0 && allDrafts.length === snapshot.length
       );
     } catch (error) {
-      if (getApiErrorDetails(error).code === "SCHEME_CHANGED")
-        setNeedsSchemeRefresh(true);
+      const { code } = getApiErrorDetails(error);
+      if (code === "SHEET_LOCKED") {
+        const queryKey = controlKeys.sheet(workbookId);
+        await query.invalidateQueries({ queryKey, exact: true });
+        if (query.getQueryData<ControlSheetDetails>(queryKey)?.sheet.locked) {
+          return false;
+        }
+      }
+      if (code === "SCHEME_CHANGED") setNeedsSchemeRefresh(true);
       setFailed(true);
       toast.error(getApiErrorMessage(error));
       return false;
@@ -972,6 +991,7 @@ export function ControlWorkbookGrid({
     }
   }, [
     sheet.id,
+    sheet.locked,
     workbookId,
     principalId,
     workbook.data?.scheme.version,
@@ -1404,18 +1424,76 @@ export function ControlWorkbookGrid({
     );
   };
 
-  if (workbook.isLoading) return <ControlWorkbookLoading />;
-  if (workbook.isError)
-    return (
+  const renderGradeSurface = (content: React.ReactNode) => (
+    <div
+      className={cn(
+        sheet.locked && "relative isolate overflow-hidden rounded-xl border bg-card",
+      )}
+    >
+      <div
+        inert={sheet.locked}
+        aria-hidden={sheet.locked || undefined}
+        className={cn(
+          sheet.locked && "min-h-[22rem] select-none blur-[4px] opacity-60 sm:min-h-96",
+        )}
+      >
+        {content}
+      </div>
+      {sheet.locked && (
+        <div className="absolute inset-0 z-40 grid place-items-center bg-background/55 p-4 sm:p-6">
+          <div className="flex w-full max-w-[28rem] flex-col items-center gap-5 rounded-3xl border border-amber-500/35 bg-card px-5 py-6 text-center shadow-xl sm:px-9 sm:py-8">
+            <div className="flex size-16 items-center justify-center rounded-squircle border border-amber-500/25 bg-amber-500/10 text-amber-600 dark:text-amber-400">
+              <Lock className="size-7" aria-hidden="true" />
+            </div>
+            <div role="status" className="space-y-2">
+              <StatusBadge
+                label="locked"
+                variant="warning"
+                className="bg-amber-500/10 text-amber-800 dark:text-amber-300"
+              />
+              <h2 className="text-lg font-bold sm:text-2xl">
+                {t("administrativeLockTitle")}
+              </h2>
+              <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
+                {t("administrativeLockDescription")}
+              </p>
+            </div>
+            {caps.canUnlock && (
+              <Button
+                type="button"
+                size="lg"
+                className="w-full rounded-squircle font-semibold sm:w-auto"
+                onClick={onLockToggleRequest}
+              >
+                <Unlock aria-hidden="true" />
+                {t("administrativeUnlock")}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  if (workbook.isLoading || (workbook.isError && !workbook.data)) {
+    const content = workbook.isLoading ? (
+      <ControlWorkbookLoading />
+    ) : (
       <div role="alert">
         {getApiErrorMessage(workbook.error)}{" "}
         <Button onClick={() => void workbook.refetch()}>{t("retry")}</Button>
       </div>
     );
+    return (
+      <div dir={rtl ? "rtl" : "ltr"}>
+        {renderGradeSurface(content)}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3" dir={rtl ? "rtl" : "ltr"}>
-      {graceOpen && (
+      {!sheet.locked && graceOpen && (
         <ControlGraceDialog
           detail={detail}
           locale={locale}
@@ -1428,7 +1506,7 @@ export function ControlWorkbookGrid({
           }}
         />
       )}
-      {passThresholdOpen && passRate && (
+      {!sheet.locked && passThresholdOpen && passRate && (
         <Dialog
           open
           onOpenChange={(open) => {
@@ -1651,7 +1729,7 @@ export function ControlWorkbookGrid({
           </DialogContent>
         </Dialog>
       )}
-      {attemptDialog && (
+      {!sheet.locked && attemptDialog && (
         <ControlAttemptDialog
           sheetId={sheet.id}
           locale={locale}
@@ -1669,7 +1747,7 @@ export function ControlWorkbookGrid({
           }}
         />
       )}
-      {partialOpenDialog && caps.canOpenPartial && (
+      {!sheet.locked && partialOpenDialog && caps.canOpenPartial && (
         <ControlPartialOpenDialog
           open={partialOpenDialog}
           onOpenChange={setPartialOpenDialog}
@@ -1678,7 +1756,7 @@ export function ControlWorkbookGrid({
           onOpened={refresh}
         />
       )}
-      {downloadKind && (
+      {!sheet.locked && downloadKind && (
         <ControlDownloadDialogs
           detail={detail}
           locale={locale}
@@ -1686,7 +1764,7 @@ export function ControlWorkbookGrid({
           onClose={() => setDownloadKind(null)}
         />
       )}
-      {importOpen && (
+      {!sheet.locked && importOpen && (
         <ControlImportLauncher
           sheetId={sheet.id}
           rows={rows}
@@ -1701,7 +1779,7 @@ export function ControlWorkbookGrid({
           onAudit={caps.canViewAudit ? onOpenSheetAudit : undefined}
         />
       )}
-      {petitionCreateOpen && caps.canCreatePetitions && (
+      {!sheet.locked && petitionCreateOpen && caps.canCreatePetitions && (
         <ControlPetitionCreateDialog
           open={petitionCreateOpen}
           onOpenChange={setPetitionCreateOpen}
@@ -1716,7 +1794,7 @@ export function ControlWorkbookGrid({
           }}
         />
       )}
-      {activePetitionReview && (
+      {!sheet.locked && activePetitionReview && (
         <ControlPetitionReviewDialog
           key={activePetitionReview.id}
           petition={activePetitionReview}
@@ -1733,7 +1811,10 @@ export function ControlWorkbookGrid({
           currentUserId={principalId}
         />
       )}
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3">
+      <div
+        inert={sheet.locked}
+        className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3"
+      >
         {CONTROL_COMPONENT_KEYS.map((component) => (
           <Button
             key={component}
@@ -1826,7 +1907,7 @@ export function ControlWorkbookGrid({
             <Button
               size="sm"
               variant="outline"
-              disabled={busy || saving || pending || failed}
+              disabled={sheet.locked || busy || saving || pending || failed}
               onClick={() => {
                 const params = new URLSearchParams({
                   releaseCourse: detail.course.id,
@@ -1881,7 +1962,10 @@ export function ControlWorkbookGrid({
         </p>
       )}
       {/* Primary Governance & Workflow Actions Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl border border-border/80 bg-card/75 backdrop-blur-sm shadow-sm">
+      <div
+        inert={sheet.locked}
+        className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl border border-border/80 bg-card/75 backdrop-blur-sm shadow-sm"
+      >
         {/* Status chip & Sheet lock control */}
         <div className="flex items-center gap-2.5 flex-wrap">
           <div className="flex items-center gap-2">
@@ -1927,26 +2011,17 @@ export function ControlWorkbookGrid({
             </div>
           </div>
 
-          {(caps.canLock || caps.canUnlock) && (
+          {!sheet.locked && caps.canLock && (
             <Button
               type="button"
               variant="outline"
               size="sm"
               disabled={pending}
               onClick={onLockToggleRequest}
-              className={cn(
-                "rounded-squircle text-xs font-semibold border transition-all h-8",
-                sheet.locked
-                  ? "border-amber-500/40 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20"
-                  : "border-border/80 hover:bg-surface text-muted-foreground hover:text-foreground",
-              )}
+              className="h-8 rounded-squircle border-border/80 text-xs font-semibold text-muted-foreground hover:bg-surface hover:text-foreground"
             >
-              {sheet.locked ? (
-                <Unlock className="size-3.5 me-1.5 text-amber-400" />
-              ) : (
-                <Lock className="size-3.5 me-1.5" />
-              )}
-              <span>{t(sheet.locked ? "unlock" : "lock")}</span>
+              <Lock className="me-1.5 size-3.5" />
+              <span>{t("lock")}</span>
             </Button>
           )}
         </div>
@@ -1967,7 +2042,7 @@ export function ControlWorkbookGrid({
               </Button>
             )}
 
-          {caps.canReview && sheet.workflowState === "IN_REVIEW" && (
+          {caps.canSubmitApproval && sheet.workflowState === "IN_REVIEW" && (
             <Button
               type="button"
               size="sm"
@@ -1978,7 +2053,7 @@ export function ControlWorkbookGrid({
               {t("SUBMIT_APPROVAL")}
             </Button>
           )}
-          {(caps.canReview || caps.canApprove) &&
+          {(caps.canReturn || caps.canApprove) &&
             ["IN_REVIEW", "PENDING_APPROVAL"].includes(sheet.workflowState) && (
               <>
                 {caps.canApprove &&
@@ -1994,7 +2069,7 @@ export function ControlWorkbookGrid({
                       <span>{t("APPROVE")}</span>
                     </Button>
                   )}
-                {caps.canReview && (
+                {caps.canReturn && (
                   <Button
                     type="button"
                     variant="outline"
@@ -2146,6 +2221,7 @@ export function ControlWorkbookGrid({
       {/* Grid Search, Organized Filters & Sort Bar */}
       <div
         data-testid="control-workbook-toolbar"
+        inert={sheet.locked}
         className="flex flex-wrap items-center gap-2"
       >
         <div className="relative w-full sm:w-60">
@@ -2339,7 +2415,7 @@ export function ControlWorkbookGrid({
       </div>
 
       {/* Sheet Tools & Live Pass Rate / Average Strip */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div inert={sheet.locked} className="flex flex-wrap items-center gap-2">
         {(caps.canReview || caps.canApproveFinal) && (
           <Button
             variant="outline"
@@ -2608,7 +2684,10 @@ export function ControlWorkbookGrid({
           )}
       </div>
       {sheetPetitions.length > 0 && (
-        <div className="space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-3">
+        <div
+          inert={sheet.locked}
+          className="space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-3"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 font-bold text-foreground">
               <FileCheck2 className="size-4 text-primary" />
@@ -2672,7 +2751,10 @@ export function ControlWorkbookGrid({
         </div>
       )}
       {selected.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border p-2">
+        <div
+          inert={sheet.locked}
+          className="flex flex-wrap items-center gap-3 rounded-xl border p-2"
+        >
           <span>{t("selected", { count: selected.length })}</span>
           {caps.canCreatePetitions && (
             <Button
@@ -2756,7 +2838,7 @@ export function ControlWorkbookGrid({
       {undo.length > 0 && (
         <Button
           variant="outline"
-          disabled={pending || !caps.canEdit}
+          disabled={sheet.locked || pending || !caps.canEdit}
           onClick={() => {
             setDrafts(
               Object.fromEntries(
@@ -2781,7 +2863,10 @@ export function ControlWorkbookGrid({
           {t("undo")}
         </Button>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div
+        inert={sheet.locked}
+        className="flex flex-wrap items-center justify-between gap-2"
+      >
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
           {caps.canEdit && (
             <div className="relative w-full sm:w-80 md:w-96 max-w-full">
@@ -2853,7 +2938,7 @@ export function ControlWorkbookGrid({
           {t("startFromFirstPage")}
         </Button>
       </div>
-      <div
+      {renderGradeSurface(<div
         ref={tableViewport}
         className="max-h-[65vh] overflow-auto scroll-mt-6 rounded-xl border bg-card"
       >
@@ -3170,8 +3255,8 @@ export function ControlWorkbookGrid({
             {rows.length ? t("noMatches") : t("empty")}
           </p>
         )}
-      </div>
-      <div className="flex items-center justify-between gap-3">
+      </div>)}
+      <div inert={sheet.locked} className="flex items-center justify-between gap-3">
         <span className="text-xs text-muted-foreground">
           {t("pageCount", {
             page: currentPage,
@@ -3203,7 +3288,7 @@ export function ControlWorkbookGrid({
         </div>
       </div>
       <Dialog
-        open={Boolean(partialAction)}
+        open={!sheet.locked && Boolean(partialAction)}
         onOpenChange={(open) => {
           if (!open && !busy) {
             setPartialAction(null);
@@ -3301,7 +3386,7 @@ export function ControlWorkbookGrid({
       </Dialog>
 
       <Dialog
-        open={Boolean(action)}
+        open={!sheet.locked && Boolean(action)}
         onOpenChange={(open) => {
           if (!open && !busy) setAction(null);
         }}
@@ -3393,7 +3478,7 @@ export function ControlWorkbookGrid({
         </DialogContent>
       </Dialog>
       <Dialog
-        open={Boolean(preview)}
+        open={!sheet.locked && Boolean(preview)}
         onOpenChange={(open) => {
           if (!open && !busy) setPreview(null);
         }}

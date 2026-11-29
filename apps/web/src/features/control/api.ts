@@ -1,5 +1,5 @@
 import api, { type PaginatedResponse } from "@/lib/api";
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import type { AxiosProgressEvent } from "axios";
 
 import type {
@@ -96,9 +96,11 @@ export async function openControlSheet(dto: {
 
 export async function getControlSheet(
   sheetId: string,
+  signal?: AbortSignal,
 ): Promise<ControlSheetDetails> {
   const res = await api.get<ControlSheetDetails>(
     `/admin/control/sheets/${sheetId}`,
+    { signal },
   );
   return res.data;
 }
@@ -289,6 +291,34 @@ export function controlWorkbookOptions(sheetId: string, principalId?: string) {
     queryKey: [...controlKeys.sheet(sheetId), "workbook", principalId] as const,
     queryFn: ({ signal }) => getControlWorkbook(sheetId, signal),
     staleTime: 15_000,
+  });
+}
+
+export function controlSheetOptions(
+  sheetId: string,
+  principalId: string | undefined,
+  client: QueryClient,
+) {
+  const queryKey = controlKeys.sheet(sheetId);
+  return queryOptions({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const previous = client.getQueryData<ControlSheetDetails>(queryKey);
+      const fresh = await getControlSheet(sheetId, signal);
+      // Keep the editor covered until its marks are refreshed after an unlock.
+      if (previous?.sheet.locked && !fresh.sheet.locked) {
+        const workbook = controlWorkbookOptions(sheetId, principalId);
+        await client.cancelQueries({
+          queryKey: workbook.queryKey,
+          exact: true,
+        });
+        await client.fetchQuery({ ...workbook, staleTime: 0 });
+      }
+      return fresh;
+    },
+    staleTime: 10_000,
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: "always",
   });
 }
 
