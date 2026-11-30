@@ -128,6 +128,8 @@ export function StaffDetailsDialog({
         return 'border-cyan-500/30 bg-cyan-500/10 text-cyan-600 dark:text-cyan-400';
       case 'dean':
         return 'border-purple-500/30 bg-purple-500/10 text-purple-600 dark:text-purple-400';
+      case 'control_head':
+        return 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-400';
       case 'control':
         return 'border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400';
       case 'accountant':
@@ -163,7 +165,7 @@ export function StaffDetailsDialog({
                     </span>
                   )}
                   <span
-                    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${getRoleBadgeClasses(
+                    className={`inline-flex items-center rounded-squircle border px-2.5 py-0.5 text-xs font-semibold ${getRoleBadgeClasses(
                       staff.staffType,
                       staff.role,
                     )}`}

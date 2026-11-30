@@ -595,6 +595,7 @@ export class ControlWorkbookService {
         if (dto.action === 'APPROVE') {
           if (
             user.role !== 'admin' &&
+            !this.access.getCapabilities(user).canApproveOwn &&
             (sheet.submission?.submittedBy === user._id ||
               sheet.reviewSubmission?.submittedBy === user._id)
           )

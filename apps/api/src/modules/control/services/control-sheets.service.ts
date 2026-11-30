@@ -558,15 +558,13 @@ export class ControlSheetsService {
         canSubmitApproval: caps.canSubmitApproval,
         canReopen: caps.canReopen && !sheet.locked,
         canOpenPartial:
-          caps.canReopen && workflowState === 'APPROVED' && !sheet.locked,
+          caps.canOpenPartial && workflowState === 'APPROVED' && !sheet.locked,
         canSubmitPartial:
           (caps.canSubmit || caps.canReview) &&
           isPartialEditing &&
           !sheet.locked,
         canReturnPartial:
-          (caps.canReview || canApproveComponent) &&
-          isPartialPendingApproval &&
-          !sheet.locked,
+          caps.canReturn && isPartialPendingApproval && !sheet.locked,
         canApprovePartial:
           canApproveComponent && isPartialPendingApproval && !sheet.locked,
         canCreatePetitions: caps.canCreatePetitions,
@@ -1048,6 +1046,7 @@ export class ControlSheetsService {
       'PETITION_APPROVE',
       'PETITION_REJECT',
       'PARTIAL_OPEN',
+      'PARTIAL_ELIGIBILITY_SYNC',
       'PARTIAL_SUBMIT',
       'PARTIAL_RETURN',
       'PARTIAL_APPROVE',

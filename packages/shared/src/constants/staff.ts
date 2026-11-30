@@ -6,6 +6,7 @@ export const STAFF_TYPES = {
   TEACHING_ASSISTANT: 'teaching_assistant',
   DEAN: 'dean',
   CONTROL: 'control',
+  CONTROL_HEAD: 'control_head',
   ACCOUNTANT: 'accountant',
   ADMINISTRATIVE: 'administrative',
 } as const;
@@ -13,6 +14,10 @@ export const STAFF_TYPES = {
 export type StaffType = (typeof STAFF_TYPES)[keyof typeof STAFF_TYPES];
 
 export const STAFF_TYPE_VALUES: StaffType[] = Object.values(STAFF_TYPES);
+
+export function isControlStaff(staffType?: string | null): staffType is 'control' | 'control_head' {
+  return staffType === STAFF_TYPES.CONTROL || staffType === STAFF_TYPES.CONTROL_HEAD;
+}
 
 /**
  * Faculty members (هيئة التدريس): Doctors, Associate Professors, and Full Professors.
@@ -258,6 +263,8 @@ export function getStaffRoleLabel(
       return isAr ? 'معيد (هيئة معاونة)' : 'Teaching Assistant';
     case 'dean':
       return isAr ? 'عميد المعهد' : 'Institute Dean';
+    case 'control_head':
+      return isAr ? 'رئيس الكنترول' : 'Control Head';
     case 'control':
       return isAr ? 'مسؤول الكنترول' : 'Control Officer';
     case 'accountant':

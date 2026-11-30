@@ -2,7 +2,6 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   ArrayMaxSize,
-  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsInt,
@@ -26,7 +25,6 @@ export class PartialCandidatesQueryDto {
 export class OpenPartialEntryDto {
   @ApiProperty({ type: [String] })
   @IsArray()
-  @ArrayMinSize(1)
   @ArrayMaxSize(500)
   @IsMongoId({ each: true })
   studentIds!: string[];

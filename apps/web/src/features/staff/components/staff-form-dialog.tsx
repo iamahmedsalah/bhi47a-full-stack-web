@@ -37,6 +37,9 @@ import {
   STAFF_TYPE_DEFAULT_PERMISSIONS,
   DOCTOR_PREFIX_VALUES,
   inferDoctorPrefix,
+  isControlStaff,
+  SEMESTER_VALUES,
+  type Semester,
   isSupportingAcademicStaff,
   stripStaffTitlePrefix,
   type StaffType,
@@ -139,7 +142,7 @@ function StaffFormDialogState({
   const selectedRole = (watchedForm.role ?? '');
   const selectedType = (watchedForm.staffType ?? '');
   const selectedCourses = watchedForm.courseIds ?? [];
-  const managingControlScope = isAdmin && selectedRole === "staff" && selectedType === "control";
+  const managingControlScope = isAdmin && selectedRole === "staff" && isControlStaff(selectedType);
   const selectedScopes = useWatch({ control: form.control, name: "controlCourseScopes" }) ?? [];
   const selectedGradeEntryCourses = watchedForm.gradeEntryCourseIds ?? [];
   const teaching =
@@ -188,12 +191,31 @@ function StaffFormDialogState({
     ),
   );
 
-  const assignedInSelectedTerm = new Set(
-    selectedScopes
-      .filter((scope) => scope.academicYear === controlYear && scope.semester === courseSemester)
-      .map((scope) => scope.courseId),
+  const assignedInYear = new Set(
+    selectedScopes.filter((scope) => scope.academicYear === controlYear)
+      .map((scope) => `${scope.courseId}:${scope.semester}`),
   );
-  const allMatchingAssigned = visibleCourses.every((course) => assignedInSelectedTerm.has(course._id));
+  const controlChoices = managingControlScope ? visibleCourses.map((course) => {
+    const placements = course.curricula?.length ? course.curricula : [{
+      academicLevel: course.academicLevel ?? course.level,
+      semester: course.semester,
+    }];
+    const semesters = SEMESTER_VALUES.filter((semester) =>
+      (courseSemester === "all" || courseSemester === semester) &&
+      placements.some((placement) => placement.semester === semester &&
+        (courseLevel === "all" || placement.academicLevel === courseLevel)),
+    );
+    return { course, semesters };
+  }) : [];
+  const unassignedVisibleScopes = controlChoices.flatMap(({ course, semesters }) =>
+    semesters.filter((semester) => !assignedInYear.has(`${course._id}:${semester}`))
+      .map((semester) => ({ courseId: course._id, academicYear: controlYear, semester })),
+  );
+  const semesterLabel = (semester: Semester) => ({
+    first: isAr ? "الترم الأول" : "First semester",
+    second: isAr ? "الترم الثاني" : "Second semester",
+    summer: isAr ? "الترم الصيفي" : "Summer semester",
+  })[semester];
 
   useEffect(() => {
     if (!open) return;
@@ -268,8 +290,8 @@ function StaffFormDialogState({
               gradeEntryCourseIds: values.gradeEntryCourseIds ?? [],
             }
           : { gradeEntryCourseIds: undefined }),
-        controlCourseScopes: isAdmin && values.role === "staff" && values.staffType === "control"
-          && (!staff || form.getFieldState("controlCourseScopes").isDirty || staff.staffType !== "control")
+        controlCourseScopes: isAdmin && values.role === "staff" && isControlStaff(values.staffType)
+          && (!staff || form.getFieldState("controlCourseScopes").isDirty || !isControlStaff(staff.staffType))
           ? values.controlCourseScopes ?? [] : undefined,
       });
     } catch (error) {
@@ -483,7 +505,7 @@ function StaffFormDialogState({
                           }
                           if (!isSupportingAcademicStaff(value)) {
                             form.setValue("gradeEntryCourseIds", []);
-                            form.setValue("controlCourseScopes", []);
+                            if (!isControlStaff(value)) form.setValue("controlCourseScopes", []);
                           }
                           if (!staff)
                             form.setValue("permissions", [
@@ -740,14 +762,9 @@ function StaffFormDialogState({
                               type="button"
                               size="sm"
                               variant="outline"
-                              disabled={!controlYear || courseSemester === "all" || allMatchingAssigned}
+                              disabled={!controlYear || unassignedVisibleScopes.length === 0}
                               onClick={() => {
-                                if (!controlYear || courseSemester === "all") return;
-                                const semester = courseSemester as "first" | "second" | "summer";
-                                const newScopes = visibleCourses
-                                  .filter(({ _id }) => !assignedInSelectedTerm.has(_id))
-                                  .map(({ _id }) => ({ courseId: _id, academicYear: controlYear, semester }));
-                                form.setValue("controlCourseScopes", [...selectedScopes, ...newScopes], {
+                                form.setValue("controlCourseScopes", [...selectedScopes, ...unassignedVisibleScopes], {
                                   shouldDirty: true,
                                   shouldValidate: true,
                                 });
@@ -772,27 +789,39 @@ function StaffFormDialogState({
                             </Button>
                           </div>
                         </div>
-                        {(!controlYear || courseSemester === "all") && <p className="text-xs text-muted-foreground">
-                          {isAr ? "اختَر السنة الدراسية والترم لإسناد المقررات." : "Choose the academic year and semester to assign courses."}
+                        {!controlYear && <p className="text-xs text-muted-foreground">
+                          {isAr ? "اختَر السنة الدراسية لإسناد المقررات." : "Choose the academic year to assign courses."}
                         </p>}
                         <div className="max-h-48 space-y-2 overflow-y-auto">
-                          {visibleCourses.map((course) => {
-                            const assigned = selectedScopes.some((scope) => scope.courseId === course._id &&
-                              scope.academicYear === controlYear && scope.semester === courseSemester);
-                            return <label key={course._id} className="flex items-center gap-2 rounded-lg border p-2 text-sm">
-                              <input type="checkbox" checked={assigned} disabled={!controlYear || courseSemester === "all"}
-                                onChange={() => {
-                                  if (!controlYear || courseSemester === "all") return;
-                                  const semester = courseSemester as "first" | "second" | "summer";
-                                  const next = assigned ? selectedScopes.filter((scope) => !(scope.courseId === course._id &&
-                                    scope.academicYear === controlYear && scope.semester === semester))
-                                    : [...selectedScopes, { courseId: course._id, academicYear: controlYear, semester }];
-                                  form.setValue("controlCourseScopes", next, { shouldDirty: true, shouldValidate: true });
-                                }} />
-                              <bdi>{course.code}</bdi>
-                              <span>{(isAr ? course.nameAr : course.nameEn) || course.name}</span>
-                            </label>;
-                          })}
+                          {controlChoices.filter(({ semesters }) => semesters.length > 0).map(({ course, semesters }) => (
+                            <div key={course._id} className="space-y-2 rounded-lg border p-2 text-sm">
+                              <div className="flex flex-wrap gap-2">
+                                <bdi>{course.code}</bdi>
+                                <span>{(isAr ? course.nameAr : course.nameEn) || course.name}</span>
+                              </div>
+                              <div className="flex flex-wrap gap-3">
+                                {semesters.map((semester) => {
+                                  const assigned = assignedInYear.has(`${course._id}:${semester}`);
+                                  return (
+                                    <label key={semester} className="flex items-center gap-2">
+                                      <Checkbox
+                                        checked={assigned}
+                                        disabled={!controlYear}
+                                        onCheckedChange={(checked) => {
+                                          const next = checked === true
+                                            ? [...selectedScopes, { courseId: course._id, academicYear: controlYear, semester }]
+                                            : selectedScopes.filter((scope) => !(scope.courseId === course._id &&
+                                              scope.academicYear === controlYear && scope.semester === semester));
+                                          form.setValue("controlCourseScopes", next, { shouldDirty: true, shouldValidate: true });
+                                        }}
+                                      />
+                                      {semesterLabel(semester)}
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
                         </div>
                         {selectedScopes.length > 0 && <ul className="max-h-32 space-y-1 overflow-y-auto text-xs">
                           {selectedScopes.map((scope, index) => {

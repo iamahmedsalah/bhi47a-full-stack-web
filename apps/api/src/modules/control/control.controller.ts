@@ -231,9 +231,17 @@ export class ControlController {
     return this.partial.openPartial(user, id, dto);
   }
 
+  @Post('sheets/:id/partial/sync-eligibility')
+  syncPartialEligibility(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.partial.syncPartialEligibility(user, id);
+  }
+
   @Post('sheets/:id/partial/submit')
   @ApiOperation({
-    summary: 'Submit new partial entry marks for dean approval',
+    summary: 'Submit new partial entry marks for approval',
   })
   submitPartialEntry(
     @CurrentUser() user: AuthenticatedUser,
@@ -500,6 +508,14 @@ export class ControlController {
     @Query() query: ListControlPetitionsQueryDto,
   ) {
     return this.petitions.listPetitions(user, query);
+  }
+
+  @Get('petitions/groups')
+  groupPetitions(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ListControlPetitionsQueryDto,
+  ) {
+    return this.petitions.groupPetitions(user, query);
   }
 
   @Get('petitions/:id')

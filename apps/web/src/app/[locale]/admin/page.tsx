@@ -1,6 +1,6 @@
 "use client";
 
-import { curriculumDepartmentLabel } from "@student-portal/shared";
+import { curriculumDepartmentLabel, isControlStaff } from "@student-portal/shared";
 import type { TimetableEntry } from '@/features/course-schedules/timetable-model';
 
 import React, { useState } from "react";
@@ -294,7 +294,7 @@ export default function AdminDashboard() {
     isStaff &&
     (user?.staffType === "administrative" ||
       user?.staffType === "dean" ||
-      user?.staffType === "control" ||
+      isControlStaff(user?.staffType) ||
       !user?.staffType);
 
   const [rosterCourse, setRosterCourse] = useState<AssignedCourse | null>(null);

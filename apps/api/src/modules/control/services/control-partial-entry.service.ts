@@ -8,7 +8,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { createHash, randomUUID } from 'node:crypto';
 import { Types } from 'mongoose';
-import type { Model } from 'mongoose';
+import type { ClientSession, Model } from 'mongoose';
 import {
   CONTROL_SCORELESS_STATES,
   PERMISSIONS,
@@ -110,12 +110,10 @@ export class ControlPartialEntryService {
     }
   }
 
-  private assertCanReturnPartial(user: AuthenticatedUser, component: string) {
+  private assertCanReturnPartial(user: AuthenticatedUser) {
     this.access.assertPermission(user, PERMISSIONS.CONTROL_ACCESS);
     const caps = this.access.getCapabilities(user);
-    const canApproveComponent =
-      component === 'final' ? caps.canApproveFinal : caps.canApprove;
-    if (!caps.canReview && !canApproveComponent) {
+    if (!caps.canReturn) {
       throw new ForbiddenException('Insufficient permissions');
     }
   }
@@ -239,18 +237,12 @@ export class ControlPartialEntryService {
     sheetId: string,
     dto: OpenPartialEntryDto,
   ) {
-    this.access.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_REOPEN);
+    this.access.assertPermission(user, PERMISSIONS.CONTROL_PARTIAL_OPEN);
     const { sheet: targetSheet, course } =
       await this.sheets.requireSheetInScope(user, sheetId);
     const resolvedId = String(targetSheet._id);
 
     const uniqueStudentIds = [...new Set(dto.studentIds.map(String))];
-    if (uniqueStudentIds.length === 0) {
-      throw new BadRequestException(
-        'يجب اختيار طالب واحد على الأقل لفتح الرصد الجزئي',
-      );
-    }
-
     const session = await this.sheetModel.db.startSession();
     try {
       await session.withTransaction(async () => {
@@ -282,7 +274,7 @@ export class ControlPartialEntryService {
           course.code,
           sheet.academicYear,
           sheet.semester,
-          studentObjectIds,
+          undefined,
           session,
         );
         const students = await this.userModel
@@ -293,7 +285,10 @@ export class ControlPartialEntryService {
         const studentById = new Map(students.map((s) => [String(s._id), s]));
 
         const heldProfiles = await this.profileModel
-          .find({ userId: { $in: studentObjectIds }, isBlocked: true })
+          .find({
+            userId: { $in: [...rosterIds].map((id) => new Types.ObjectId(id)) },
+            isBlocked: true,
+          })
           .select('userId')
           .session(session)
           .lean();
@@ -305,7 +300,11 @@ export class ControlPartialEntryService {
             academicYear: sheet.academicYear,
             semester: sheet.semester,
             examType: sheet.component,
-            studentId: { $in: studentObjectIds },
+            studentId: {
+              $in: [...new Set([...uniqueStudentIds, ...heldSet])].map(
+                (id) => new Types.ObjectId(id),
+              ),
+            },
             cleared: { $ne: true },
           })
           .select('studentId status cleared')
@@ -348,6 +347,15 @@ export class ControlPartialEntryService {
           }
         }
 
+        const deferredStudentIds = [...heldSet]
+          .filter((id) => !gradeByStudent.has(id))
+          .sort();
+        if (uniqueStudentIds.length === 0 && deferredStudentIds.length === 0) {
+          throw new BadRequestException(
+            'يجب اختيار طالب أو وجود طالب غير مرصود له في انتظار رفع الحجب',
+          );
+        }
+
         const sanitizedStudentReasons: Record<string, string> = {};
         if (dto.studentReasons) {
           for (const sid of uniqueStudentIds) {
@@ -365,6 +373,7 @@ export class ControlPartialEntryService {
           phase: 'EDITING',
           revision: 0,
           allowedStudentIds: uniqueStudentIds,
+          deferredStudentIds,
           ...(Object.keys(sanitizedStudentReasons).length > 0
             ? { studentReasons: sanitizedStudentReasons }
             : {}),
@@ -409,6 +418,7 @@ export class ControlPartialEntryService {
                 workflowState: 'PARTIAL_OPEN',
                 cycleId: partialCycle.cycleId,
                 allowedStudentIds: uniqueStudentIds,
+                deferredStudentIds,
                 studentCount: uniqueStudentIds.length,
               },
               reason: openReason,
@@ -425,6 +435,188 @@ export class ControlPartialEntryService {
     return this.sheets.getSheet(user, resolvedId);
   }
 
+  async syncPartialEligibility(user: AuthenticatedUser, sheetId: string) {
+    this.access.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_VIEW);
+    const { sheet, course } = await this.sheets.requireSheetInScope(
+      user,
+      sheetId,
+    );
+    if (sheet.locked || !sheet.partialCycle?.deferredStudentIds?.length) {
+      return { changed: false, sheetRevision: sheet.revision ?? 0 };
+    }
+    const session = await this.sheetModel.db.startSession();
+    try {
+      return await session.withTransaction(async () => {
+        const latest = await this.sheetModel
+          .findById(sheet._id)
+          .session(session)
+          .lean();
+        if (!latest) throw new NotFoundException('Sheet not found');
+        const changed = await this.reconcileDeferredStudents(
+          latest,
+          course.code,
+          user,
+          session,
+        );
+        return {
+          changed,
+          sheetRevision: (latest.revision ?? 0) + Number(changed),
+        };
+      });
+    } finally {
+      await session.endSession();
+    }
+  }
+
+  private async reconcileDeferredStudents(
+    sheet: Pick<
+      ControlSheetDocument,
+      | '_id'
+      | 'courseId'
+      | 'academicYear'
+      | 'semester'
+      | 'component'
+      | 'workflowState'
+      | 'locked'
+      | 'partialCycle'
+    >,
+    courseCode: string,
+    user: AuthenticatedUser,
+    session: ClientSession,
+  ): Promise<boolean> {
+    const cycle = sheet.partialCycle;
+    const deferred = cycle?.deferredStudentIds;
+    if (
+      sheet.locked ||
+      sheet.workflowState !== 'PARTIAL_OPEN' ||
+      !deferred?.length ||
+      !cycle
+    ) {
+      return false;
+    }
+
+    const ids = deferred.map((id) => new Types.ObjectId(id));
+    const heldProfiles = await this.profileModel
+      .find({ userId: { $in: ids }, isBlocked: true })
+      .select('userId')
+      .session(session)
+      .lean();
+    const held = new Set(heldProfiles.map(({ userId }) => String(userId)));
+    if (deferred.every((id) => held.has(id))) return false;
+
+    const roster = await this.sheets.getRosterStudentIds(
+      courseCode,
+      sheet.academicYear,
+      sheet.semester,
+      ids,
+      session,
+    );
+    const existingMarks = await this.gradeModel
+      .find({
+        courseId: sheet.courseId,
+        academicYear: sheet.academicYear,
+        semester: sheet.semester,
+        examType: sheet.component,
+        studentId: { $in: ids },
+        cleared: { $ne: true },
+      })
+      .select('studentId')
+      .session(session)
+      .lean();
+    const marked = new Set(
+      existingMarks.map(({ studentId }) => String(studentId)),
+    );
+    const added = deferred.filter(
+      (id) => !held.has(id) && roster.has(id) && !marked.has(id),
+    );
+    const waiting = deferred.filter((id) => held.has(id));
+
+    const now = new Date();
+    const returned = added.length > 0 && cycle.phase === 'PENDING_APPROVAL';
+    const nextPhase = returned ? 'RETURNED' : cycle.phase;
+    const reason = returned
+      ? 'أعيدت دورة الرصد بعد رفع الحجب عن طلاب جدد'
+      : undefined;
+    const updated = await this.sheetModel.updateOne(
+      {
+        _id: sheet._id,
+        locked: false,
+        workflowState: 'PARTIAL_OPEN',
+        'partialCycle.cycleId': cycle.cycleId,
+        'partialCycle.revision': cycle.revision,
+      },
+      {
+        $set: {
+          'partialCycle.allowedStudentIds': [
+            ...new Set([...cycle.allowedStudentIds, ...added]),
+          ],
+          'partialCycle.deferredStudentIds': waiting,
+          'partialCycle.phase': nextPhase,
+          ...(returned
+            ? {
+                'partialCycle.returnReason': reason,
+                'partialCycle.returnedAt': now,
+              }
+            : {}),
+        },
+        ...(returned
+          ? {
+              $unset: {
+                'partialCycle.submittedBy': '',
+                'partialCycle.submittedAt': '',
+                'partialCycle.submissionDigest': '',
+                'partialCycle.returnedBy': '',
+              },
+            }
+          : {}),
+        $inc: { revision: 1, 'partialCycle.revision': 1 },
+      },
+      { session },
+    );
+    if (updated.matchedCount !== 1)
+      throw new ConflictException('STALE_REVISION');
+    await this.auditModel.create(
+      [
+        {
+          sheetId: sheet._id,
+          courseId: sheet.courseId,
+          academicYear: sheet.academicYear,
+          semester: sheet.semester,
+          component: sheet.component,
+          action: 'PARTIAL_ELIGIBILITY_SYNC',
+          source: 'SYSTEM',
+          actorId: new Types.ObjectId(user._id),
+          oldValue: { phase: cycle.phase },
+          newValue: {
+            cycleId: cycle.cycleId,
+            phase: nextPhase,
+            addedStudentIds: added,
+          },
+          reason,
+          at: now,
+        },
+      ],
+      { session },
+    );
+    return true;
+  }
+
+  private async assertNoFinancialHolds(
+    ids: Types.ObjectId[],
+    session: ClientSession,
+  ) {
+    if (
+      await this.profileModel
+        .exists({ userId: { $in: ids }, isBlocked: true })
+        .session(session)
+    ) {
+      throw new ConflictException({
+        code: 'PARTIAL_TUITION_BLOCKED',
+        message: 'يوجد طالب محجوب ماليًا ضمن دورة الرصد الحالية',
+      });
+    }
+  }
+
   async submitPartial(
     user: AuthenticatedUser,
     sheetId: string,
@@ -437,6 +629,7 @@ export class ControlPartialEntryService {
     const resolvedId = String(targetSheet._id);
 
     const session = await this.sheetModel.db.startSession();
+    let eligibilityChanged = false;
     try {
       await session.withTransaction(async () => {
         const sheet = await this.sheetModel
@@ -450,6 +643,14 @@ export class ControlPartialEntryService {
             message: 'SHEET_LOCKED',
           });
         }
+        eligibilityChanged = await this.reconcileDeferredStudents(
+          sheet,
+          course.code,
+          user,
+          session,
+        );
+        if (eligibilityChanged) return;
+
         const cycle = sheet.partialCycle;
         if (
           sheet.workflowState !== 'PARTIAL_OPEN' ||
@@ -476,7 +677,10 @@ export class ControlPartialEntryService {
         );
         const rules = scheme.components.find((c) => c.key === sheet.component)!;
         const allowedIds = cycle.allowedStudentIds;
+        if (allowedIds.length === 0)
+          throw new ConflictException('PARTIAL_RESULT_INCOMPLETE');
         const allowedObjectIds = allowedIds.map((id) => new Types.ObjectId(id));
+        await this.assertNoFinancialHolds(allowedObjectIds, session);
         const rosterSet = await this.sheets.getRosterStudentIds(
           course.code,
           sheet.academicYear,
@@ -605,6 +809,7 @@ export class ControlPartialEntryService {
       await session.endSession();
     }
 
+    if (eligibilityChanged) throw new ConflictException('STALE_REVISION');
     return this.sheets.getSheet(user, resolvedId);
   }
 
@@ -617,7 +822,7 @@ export class ControlPartialEntryService {
       user,
       sheetId,
     );
-    this.assertCanReturnPartial(user, targetSheet.component);
+    this.assertCanReturnPartial(user);
     const resolvedId = String(targetSheet._id);
 
     const session = await this.sheetModel.db.startSession();
@@ -709,10 +914,8 @@ export class ControlPartialEntryService {
     sheetId: string,
     dto: ApprovePartialEntryDto,
   ) {
-    const { sheet: targetSheet } = await this.sheets.requireSheetInScope(
-      user,
-      sheetId,
-    );
+    const { sheet: targetSheet, course } =
+      await this.sheets.requireSheetInScope(user, sheetId);
     this.assertCanApprovePartial(user, targetSheet.component);
     const resolvedId = String(targetSheet._id);
 
@@ -720,6 +923,7 @@ export class ControlPartialEntryService {
     await releaseStore.prepare();
 
     const session = await this.sheetModel.db.startSession();
+    let eligibilityChanged = false;
     try {
       await session.withTransaction(async () => {
         const sheet = await this.sheetModel
@@ -728,6 +932,14 @@ export class ControlPartialEntryService {
           .lean();
         if (!sheet) throw new NotFoundException('Sheet not found');
         if (sheet.locked) throw new ConflictException('SHEET_LOCKED');
+
+        eligibilityChanged = await this.reconcileDeferredStudents(
+          sheet,
+          course.code,
+          user,
+          session,
+        );
+        if (eligibilityChanged) return;
 
         const cycle = sheet.partialCycle;
         if (
@@ -742,6 +954,7 @@ export class ControlPartialEntryService {
 
         if (
           user.role !== 'admin' &&
+          !this.access.getCapabilities(user).canApproveOwn &&
           cycle.submittedBy &&
           String(cycle.submittedBy) === String(user._id)
         ) {
@@ -757,7 +970,10 @@ export class ControlPartialEntryService {
           session,
         );
         const allowedIds = cycle.allowedStudentIds;
+        if (allowedIds.length === 0)
+          throw new ConflictException('PARTIAL_RESULT_INCOMPLETE');
         const allowedObjectIds = allowedIds.map((id) => new Types.ObjectId(id));
+        await this.assertNoFinancialHolds(allowedObjectIds, session);
 
         const allowedDocs = await this.gradeModel
           .find({
@@ -902,6 +1118,7 @@ export class ControlPartialEntryService {
       await session.endSession();
     }
 
+    if (eligibilityChanged) throw new ConflictException('STALE_REVISION');
     return this.sheets.getSheet(user, resolvedId);
   }
 }

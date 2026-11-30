@@ -16,6 +16,7 @@ import type {
   ControlCourseSummary,
   ControlPartialCandidatesResponse,
   ControlPetition,
+  ControlPetitionGroup,
   ControlPetitionStatus,
   ControlPetitionsSummary,
   ControlRosterRow,
@@ -60,6 +61,8 @@ export const controlKeys = {
     [...controlKeys.all, "workflow-history", sheetId] as const,
   petitions: (params?: Record<string, unknown>) =>
     [...controlKeys.all, "petitions", params ?? {}] as const,
+  petitionGroups: (params: Record<string, unknown>) =>
+    [...controlKeys.all, "petition-groups", params] as const,
   petitionsSummary: (params?: Record<string, unknown>) =>
     [...controlKeys.all, "petitions-summary", params ?? {}] as const,
   petition: (id: string) => [...controlKeys.all, "petition", id] as const,
@@ -177,6 +180,13 @@ export async function openControlPartialEntry(
   const res = await api.post<ControlSheetDetails>(
     `/admin/control/sheets/${sheetId}/partial/open`,
     dto,
+  );
+  return res.data;
+}
+
+export async function syncControlPartialEligibility(sheetId: string) {
+  const res = await api.post<{ changed: boolean; sheetRevision: number }>(
+    `/admin/control/sheets/${sheetId}/partial/sync-eligibility`,
   );
   return res.data;
 }
@@ -750,18 +760,26 @@ export async function getControlPetitionsSummary(params?: {
   return res.data;
 }
 
-export async function listControlPetitions(params?: {
+interface ControlPetitionFilters {
   academicYear?: string;
   semester?: Semester;
   component?: ControlComponentKey;
   status?: ControlPetitionStatus;
   courseId?: string;
+  courseLevel?: string;
   sheetId?: string;
   mine?: boolean;
   search?: string;
   page?: number;
   limit?: number;
-}): Promise<PaginatedResponse<ControlPetition>> {
+}
+
+export async function getControlPetitionGroups(params: ControlPetitionFilters) {
+  const res = await api.get<ControlPetitionGroup[]>("/admin/control/petitions/groups", { params });
+  return res.data;
+}
+
+export async function listControlPetitions(params?: ControlPetitionFilters): Promise<PaginatedResponse<ControlPetition>> {
   const res = await api.get<PaginatedResponse<ControlPetition>>(
     "/admin/control/petitions",
     { params },

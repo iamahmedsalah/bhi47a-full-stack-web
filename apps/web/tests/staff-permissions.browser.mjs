@@ -57,7 +57,10 @@ try {
       name: messages.labels.control_staff_entry_manage,
       exact: true,
     }).waitFor();
-    assert.equal(await page.getByRole('checkbox').count(), 26);
+    for (const permission of ['control_sheets_approve_own', 'control_partial_open']) {
+      await page.getByRole('checkbox', { name: messages.labels[permission], exact: true }).waitFor();
+    }
+    assert.equal(await page.getByRole('checkbox').count(), 28);
     await page.getByRole('button',{name:messages.section,exact:true}).click();
     await page.getByRole('option',{name:messages.groups.tuition,exact:true}).click();
     await page.getByRole('checkbox',{name:messages.labels.tuition_status_manage,exact:true}).waitFor();

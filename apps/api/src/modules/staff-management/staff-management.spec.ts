@@ -12,6 +12,7 @@ import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { QueryStaffCoursesDto } from './dto/query-staff-courses.dto';
 import { UpdateStaffDto } from './dto/update-staff.dto';
 import {
+  CONTROL_OFFICER_UNSCOPED_PERMISSIONS,
   PERMISSIONS,
   getStaffPrefix,
   inferDoctorPrefix,
@@ -906,6 +907,93 @@ describe('Staff management security contracts', () => {
       ).toBe('مكتب الكنترول');
     });
 
+    it('separates existing officer grants idempotently while preserving course scope and petition grants', async () => {
+      const officer = {
+        permissions: [
+          PERMISSIONS.CONTROL_ACCESS,
+          PERMISSIONS.CONTROL_SHEETS_RETURN,
+          PERMISSIONS.CONTROL_SHEETS_APPROVE,
+          PERMISSIONS.CONTROL_FINAL_APPROVE,
+          PERMISSIONS.CONTROL_SHEETS_REOPEN,
+          PERMISSIONS.CONTROL_PETITIONS_CREATE,
+        ] as string[],
+        controlCourseScopes: [
+          {
+            courseId: String(new Types.ObjectId()),
+            academicYear: '2026-2027',
+            semester: 'first',
+          },
+        ],
+      };
+      const originalScopes = [...officer.controlCourseScopes];
+      const updateMany = jest.fn(
+        (
+          filter: { staffType?: string },
+          update: { $pull?: { permissions: { $in: string[] } } },
+        ) => {
+          const removed = update.$pull?.permissions.$in ?? [];
+          if (filter.staffType === 'control' && removed.length) {
+            officer.permissions = officer.permissions.filter(
+              (grant) => !removed.includes(grant),
+            );
+          }
+          return Promise.resolve({ modifiedCount: 0 });
+        },
+      );
+      const service = new StaffManagementService(
+        { updateMany } as never,
+        {} as never,
+      );
+
+      await service.onModuleInit();
+      const firstResult = [...officer.permissions];
+      await service.onModuleInit();
+
+      expect(firstResult).toEqual([
+        PERMISSIONS.CONTROL_ACCESS,
+        PERMISSIONS.CONTROL_PETITIONS_CREATE,
+      ]);
+      expect(officer.permissions).toEqual(firstResult);
+      expect(officer.controlCourseScopes).toEqual(originalScopes);
+    });
+
+    it('submits a two-operand MongoDB set difference for both scoped Control staff types', async () => {
+      const updateMany = jest.fn().mockResolvedValue({ modifiedCount: 0 });
+      const service = new StaffManagementService(
+        { updateMany } as never,
+        {} as never,
+      );
+
+      await service.onModuleInit();
+
+      expect(updateMany).toHaveBeenCalledWith(
+        { role: 'staff', portalPermissionDefaultsInitialized: { $ne: true } },
+        [
+          {
+            $set: {
+              portalPermissionDefaultsInitialized: true,
+              permissions: {
+                $setUnion: expect.arrayContaining([
+                  {
+                    $cond: [
+                      { $in: ['$staffType', ['control', 'control_head']] },
+                      {
+                        $setDifference: [
+                          { $ifNull: ['$permissions', []] },
+                          CONTROL_OFFICER_UNSCOPED_PERMISSIONS,
+                        ],
+                      },
+                      { $ifNull: ['$permissions', []] },
+                    ],
+                  },
+                ]),
+              },
+            },
+          },
+        ],
+      );
+    });
+
     it('creates dean and control accounts with dedicated governance defaults and protects them from non-admin staff', async () => {
       const actor = '507f1f77bcf86cd799439012';
       let currentDoc: Record<string, unknown> | null = null;
@@ -976,6 +1064,50 @@ describe('Staff management security contracts', () => {
           PERMISSIONS.CONTROL_PETITIONS_APPROVE,
           PERMISSIONS.CONTROL_SCOPE_ALL,
         ]),
+      );
+
+      const officer = await svc.create(
+        {
+          name: 'Control Officer',
+          email: 'officer@institute.edu',
+          password: 'SyntheticPassword123!',
+          staffType: 'control',
+        },
+        actor,
+        'admin',
+      );
+      expect(officer.permissions).toContain(
+        PERMISSIONS.CONTROL_SHEETS_SUBMIT_APPROVAL,
+      );
+      expect(officer.permissions).not.toContain(
+        PERMISSIONS.CONTROL_SHEETS_RETURN,
+      );
+      expect(officer.permissions).not.toContain(
+        PERMISSIONS.CONTROL_SHEETS_APPROVE,
+      );
+
+      const head = await svc.create(
+        {
+          name: 'Control Head',
+          email: 'head@institute.edu',
+          password: 'SyntheticPassword123!',
+          staffType: 'control_head',
+        },
+        actor,
+        'admin',
+      );
+      expect(head.permissions).toEqual(
+        expect.arrayContaining([
+          PERMISSIONS.CONTROL_SHEETS_SUBMIT,
+          PERMISSIONS.CONTROL_SHEETS_RETURN,
+          PERMISSIONS.CONTROL_FINAL_APPROVE,
+          PERMISSIONS.CONTROL_SHEETS_APPROVE_OWN,
+          PERMISSIONS.CONTROL_PARTIAL_OPEN,
+        ]),
+      );
+      expect(head.permissions).not.toContain(PERMISSIONS.CONTROL_SCOPE_ALL);
+      expect(head.permissions).not.toContain(
+        PERMISSIONS.CONTROL_PETITIONS_APPROVE,
       );
 
       await expect(

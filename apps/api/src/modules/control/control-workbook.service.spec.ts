@@ -135,7 +135,11 @@ function build(component: 'midterm' | 'coursework' | 'final' = 'midterm') {
   const access = {
     assertCourseGradeWrite: jest.fn(),
     assertPermission: jest.fn(),
-    getCapabilities: () => ({ canManageStates: false }),
+    getCapabilities: () => ({
+      canManageStates: false,
+      canApproveFinal: undefined as boolean | undefined,
+      canApproveOwn: undefined as boolean | undefined,
+    }),
   };
   const sheetService = {
     listEntries: jest.fn(),
@@ -1170,6 +1174,45 @@ describe('Control workbook import and review', () => {
     expect(ctx.sheet.workflowState).toBe('DRAFT');
     expect(ctx.audit.create).toHaveBeenCalledTimes(4);
   });
+  it('lets a control head with explicit permission submit and approve the same final sheet', async () => {
+    const ctx = build('final');
+    ctx.doc.maxGrade = 60;
+    const access = new ControlAccessService({} as never, {} as never);
+    ctx.access.assertPermission.mockImplementation((user, permission) =>
+      access.assertPermission(user, permission),
+    );
+    jest.spyOn(ctx.access, 'getCapabilities').mockImplementation(() => ({
+      canManageStates: false,
+      canApproveFinal: true,
+      canApproveOwn: true,
+    }));
+    const head = {
+      ...ctx.user,
+      role: 'staff' as const,
+      staffType: 'control_head' as const,
+      permissions: [
+        PERMISSIONS.CONTROL_ACCESS,
+        PERMISSIONS.CONTROL_SHEETS_SUBMIT,
+        PERMISSIONS.CONTROL_SHEETS_SUBMIT_APPROVAL,
+        PERMISSIONS.CONTROL_FINAL_APPROVE,
+        PERMISSIONS.CONTROL_SHEETS_APPROVE_OWN,
+      ],
+    };
+    await ctx.service.review(head, ctx.sheetId, {
+      action: 'SUBMIT',
+      expectedRevision: 0,
+    });
+    await ctx.service.review(head, ctx.sheetId, {
+      action: 'SUBMIT_APPROVAL',
+      expectedRevision: 1,
+    });
+    await ctx.service.review(head, ctx.sheetId, {
+      action: 'APPROVE',
+      expectedRevision: 2,
+    });
+    expect(ctx.sheet.workflowState).toBe('APPROVED');
+  });
+
   it('denies REOPEN to a Control Head holding review and approve without control.sheets.reopen, and blocks transitions while locked', async () => {
     const ctx = build();
     const access = new ControlAccessService({} as never, {} as never);

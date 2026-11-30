@@ -3,13 +3,11 @@
 import { useTranslations } from "next-intl";
 import React, { Suspense, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
-  Bell,
   CheckCircle2,
   Clock,
   ExternalLink,
-  FileCheck2,
   FileEdit,
   FileSpreadsheet,
   GitBranch,
@@ -56,6 +54,7 @@ import { HelpNote } from "@/components/ui/help-note";
 import { Label } from "@/components/ui/label";
 import { PageSkeletonLoader } from "@/components/ui/page-suspense-fallback";
 import { PageTitleBanner } from "@/components/ui/page-title-banner";
+import { ControlWorkspaceNav } from "@/features/control/components/control-workspace-nav";
 import { PermissionGuard } from "@/components/ui/permission-guard";
 import {
   Select,
@@ -91,6 +90,7 @@ function ControlHomeContent() {
   const controlText = useTranslations("control");
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const locale = (params?.locale as string) || "ar";
   const isAr = locale === "ar";
@@ -160,7 +160,7 @@ function ControlHomeContent() {
     enabled: Boolean(
       academicYear && (caps?.canCreatePetitions ||
         caps?.canApprovePetitions ||
-        caps?.scopeAll),
+        caps?.canView),
     ),
   });
   const totalPetitionNotifications =
@@ -845,48 +845,17 @@ function ControlHomeContent() {
               : "Interactive spreadsheet-style coursework, midterm and final grade entry with full audit logging and sheet locking. Publishing to students remains in the Grades module."
           }
           icon={<FileSpreadsheet className="h-6 w-6 text-primary" />}
-        >
-          {(caps?.canCreatePetitions ||
-            caps?.canApprovePetitions ||
-            caps?.scopeAll) && (
-            <Button
-              type="button"
-              variant="outline"
-              className="flex items-center gap-2 rounded-squircle border-primary/30 font-semibold hover:bg-primary/10"
-              onClick={() =>
-                router.push(
-                  `/${locale}/admin/control/petitions?academicYear=${encodeURIComponent(academicYear)}&semester=${encodeURIComponent(semester)}`,
-                )
-              }
-            >
-              <FileCheck2 className="h-4 w-4 text-primary" />
-              <span>
-                {isAr ? "طلبات التماس الدرجات" : "Grade Petitions"}
-              </span>
-              {totalPetitionNotifications > 0 && (
-                <span className="inline-flex h-5 min-w-5 items-center justify-center gap-1 rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground animate-pulse">
-                  <Bell className="size-2.5" />
-                  {totalPetitionNotifications}
-                </span>
-              )}
-            </Button>
-          )}
-
-          {(caps?.canLock || caps?.canUnlock) && (
-            <Button
-              type="button"
-              className="flex items-center gap-2 bg-primary font-semibold text-white hover:bg-primary-hover rounded-squircle"
-              onClick={() => setBulkLockOpen(true)}
-            >
-              <Lock className="h-4 w-4" />
-              <span>
-                {isAr
-                  ? "إدارة قفل الكنترول الجماعي"
-                  : "Bulk Lock / Unlock Control"}
-              </span>
-            </Button>
-          )}
-        </PageTitleBanner>
+        />
+        <ControlWorkspaceNav
+          locale={locale}
+          section="sheets"
+          sheetsHref={`/${locale}/admin/control${searchParams.size ? `?${searchParams}` : ""}`}
+          petitionsHref={caps?.canCreatePetitions || caps?.canApprovePetitions || caps?.canView
+            ? `/${locale}/admin/control/petitions?${new URLSearchParams({ academicYear, semester })}`
+            : undefined}
+          petitionCount={totalPetitionNotifications}
+          onBulkLock={caps?.canLock || caps?.canUnlock ? () => setBulkLockOpen(true) : undefined}
+        />
 
         {selectedKeys.length > 0 && (caps?.canLock || caps?.canUnlock) && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/10 px-4 py-2.5 text-xs">

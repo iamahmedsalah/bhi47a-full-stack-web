@@ -1,7 +1,12 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { PERMISSIONS, type ControlCourseScope } from '@student-portal/shared';
+import {
+  CONTROL_OFFICER_REMOVED_PERMISSIONS,
+  PERMISSIONS,
+  isControlStaff,
+  type ControlCourseScope,
+} from '@student-portal/shared';
 import { User, type UserDocument } from '../../users/schemas/user.schema';
 import type { AuthenticatedUser } from '../../auth/types/authenticated-request';
 import { Course, CourseDocument } from '../../courses/schemas/course.schema';
@@ -27,6 +32,8 @@ export interface ControlCapabilities {
   canApprove: boolean;
   canApproveFinal: boolean;
   canReopen: boolean;
+  canOpenPartial: boolean;
+  canApproveOwn: boolean;
   canCreatePetitions: boolean;
   canApprovePetitions: boolean;
   canImport: boolean;
@@ -60,7 +67,7 @@ export class ControlAccessService {
   ) {}
 
   private isScopedControlOfficer(user: AuthenticatedUser) {
-    return user.role === 'staff' && user.staffType === 'control';
+    return user.role === 'staff' && isControlStaff(user.staffType);
   }
 
   private async controlOfficerScopes(
@@ -74,9 +81,16 @@ export class ControlAccessService {
   }
 
   private has(user: AuthenticatedUser, permission: string): boolean {
-    return (
-      user.role === 'admin' || Boolean(user.permissions?.includes(permission))
-    );
+    if (user.role === 'admin') return true;
+    if (
+      user.staffType === 'control' &&
+      CONTROL_OFFICER_REMOVED_PERMISSIONS.some(
+        (restricted) => restricted === permission,
+      )
+    ) {
+      return false;
+    }
+    return Boolean(user.permissions?.includes(permission));
   }
 
   /**
@@ -95,6 +109,8 @@ export class ControlAccessService {
       canApprove: gated(PERMISSIONS.CONTROL_SHEETS_APPROVE),
       canApproveFinal: gated(PERMISSIONS.CONTROL_FINAL_APPROVE),
       canReopen: gated(PERMISSIONS.CONTROL_SHEETS_REOPEN),
+      canOpenPartial: gated(PERMISSIONS.CONTROL_PARTIAL_OPEN),
+      canApproveOwn: gated(PERMISSIONS.CONTROL_SHEETS_APPROVE_OWN),
       canCreatePetitions: gated(PERMISSIONS.CONTROL_PETITIONS_CREATE),
       canApprovePetitions: gated(PERMISSIONS.CONTROL_PETITIONS_APPROVE),
       canImport: gated(PERMISSIONS.CONTROL_IMPORT),

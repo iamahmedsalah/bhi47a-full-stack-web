@@ -43,6 +43,7 @@ import {
   coursesForDepartment,
 } from './utils/course-curriculum.util';
 import {
+  isControlStaff,
   getCourseCurricula,
   MAX_COURSE_DOCTORS,
   PERMISSIONS,
@@ -914,7 +915,7 @@ export class CoursesService {
     if (!caller || caller.role === 'admin') return;
     if (
       caller.role === 'staff' &&
-      caller.staffType !== 'control' &&
+      !isControlStaff(caller.staffType) &&
       caller.permissions?.includes(PERMISSIONS.CONTROL_SCOPE_ALL) &&
       caller.permissions?.includes(PERMISSIONS.CONTROL_ACCESS) &&
       caller.permissions?.includes(PERMISSIONS.CONTROL_STAFF_ENTRY_MANAGE)

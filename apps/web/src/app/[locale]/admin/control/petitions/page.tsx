@@ -1,11 +1,10 @@
 "use client";
 
-import React, { Suspense, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
-  ArrowLeft,
-  ArrowRight,
   Bell,
   CheckCircle2,
   Clock,
@@ -21,6 +20,7 @@ import {
   type Semester,
 } from "@student-portal/shared";
 import { cn } from "@/lib/utils";
+import { getApiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/providers/auth-provider";
 import { useTableState } from "@/hooks/use-table-state";
 import { Badge } from "@/components/ui/badge";
@@ -34,7 +34,10 @@ import {
   type ColumnDef,
 } from "@/components/ui/data-table-shell";
 import { FilterBar } from "@/components/ui/filter-bar";
-import { AcademicYearSelect, useAcademicYearOptions } from "@/components/ui/academic-year-select";
+import {
+  AcademicYearSelect,
+  useAcademicYearOptions,
+} from "@/components/ui/academic-year-select";
 import { PageSkeletonLoader } from "@/components/ui/page-suspense-fallback";
 import { PageTitleBanner } from "@/components/ui/page-title-banner";
 import { PermissionGuard } from "@/components/ui/permission-guard";
@@ -50,12 +53,16 @@ import {
   controlKeys,
   getControlCapabilities,
   getControlPetitionsSummary,
+  getControlPetition,
+  getControlPetitionGroups,
   listControlPetitions,
   markControlPetitionSeen,
 } from "@/features/control/api";
-import { ControlPetitionReviewDialog } from "@/features/control/components/control-petition-review-dialog";
+import { ControlWorkspaceNav } from "@/features/control/components/control-workspace-nav";
+import { ControlPetitionReviewPanel } from "@/features/control/components/control-petition-review-dialog";
 import type {
   ControlPetition,
+  ControlPetitionGroup,
   ControlPetitionStatus,
 } from "@/features/control/types";
 
@@ -97,11 +104,31 @@ const STATUS_BADGE_MAP: Record<
 function ControlPetitionsContent() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const locale = (params?.locale as string) || "ar";
   const isAr = locale === "ar";
   const years = useAcademicYearOptions();
+  const petitionsPath = `/${locale}/admin/control/petitions`;
+  const requestedPetition = searchParams.get("petition");
+  const petitionId = /^[a-f0-9]{24}$/i.test(requestedPetition ?? "")
+    ? requestedPetition
+    : null;
+  const showPetition = Boolean(requestedPetition);
+  const pageHeader = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (requestedPetition) pageHeader.current?.focus();
+  }, [requestedPetition]);
+  const petitionHref = useCallback(
+    (id?: string) => {
+      const next = new URLSearchParams(searchParams.toString());
+      if (id) next.set("petition", id);
+      else next.delete("petition");
+      return next.size ? `${petitionsPath}?${next}` : petitionsPath;
+    },
+    [petitionsPath, searchParams],
+  );
 
   const {
     page,
@@ -111,6 +138,7 @@ function ControlPetitionsContent() {
     setSearch,
     filters,
     setFilter,
+    setFilters,
   } = useTableState({
     shallow: true,
     defaultFilters: {
@@ -119,14 +147,20 @@ function ControlPetitionsContent() {
       component: "all",
       status: "all",
       tab: "all",
+      courseId: "",
+      courseLevel: "",
     },
   });
 
   const academicYear = filters.academicYear || years.data?.currentYear || "";
-  const semester = (filters.semester || years.data?.currentSemester || "first") as Semester;
+  const semester = (filters.semester ||
+    years.data?.currentSemester ||
+    "first") as Semester;
   const componentFilter = filters.component || "all";
   const statusFilter = filters.status || "all";
   const activeTab = filters.tab || "all";
+  const courseId = filters.courseId || "";
+  const courseLevel = filters.courseLevel || "";
 
   const { data: caps } = useQuery({
     queryKey: controlKeys.me(),
@@ -139,7 +173,7 @@ function ControlPetitionsContent() {
     enabled: Boolean(academicYear),
   });
 
-  const queryParams = useMemo(
+  const groupFilters = useMemo(
     () => ({
       academicYear,
       semester,
@@ -155,36 +189,72 @@ function ControlPetitionsContent() {
             : undefined,
       mine: activeTab === "mine" ? true : undefined,
       search: search.trim() || undefined,
-      page,
-      limit,
     }),
-    [
-      academicYear,
-      semester,
-      componentFilter,
-      statusFilter,
-      activeTab,
-      search,
-      page,
-      limit,
-    ],
+    [academicYear, semester, componentFilter, statusFilter, activeTab, search],
   );
+
+  const groupsQuery = useQuery({
+    queryKey: controlKeys.petitionGroups(groupFilters),
+    queryFn: () => getControlPetitionGroups(groupFilters),
+    enabled: Boolean(academicYear) && !showPetition,
+  });
+  const queryParams = {
+    ...groupFilters,
+    courseId: courseId || undefined,
+    courseLevel: courseLevel || undefined,
+    page,
+    limit,
+  };
+  const levels = new Map<string, ControlPetitionGroup[]>();
+  for (const group of groupsQuery.data ?? []) {
+    const courses = levels.get(group.courseLevel) ?? [];
+    courses.push(group);
+    levels.set(group.courseLevel, courses);
+  }
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: controlKeys.petitions(queryParams),
     queryFn: () => listControlPetitions(queryParams),
-    enabled: Boolean(academicYear),
+    enabled: Boolean(academicYear) && !showPetition,
   });
 
-  const [selectedPetition, setSelectedPetition] =
-    useState<ControlPetition | null>(null);
+  const petitionQuery = useQuery({
+    queryKey: [...controlKeys.petition(petitionId ?? ""), user?._id],
+    queryFn: () => getControlPetition(petitionId!),
+    enabled: Boolean(petitionId),
+  });
+  const petition = petitionQuery.data;
+  const student = petition?.items.length === 1 ? petition.items[0] : null;
+  const petitionLabel = student
+    ? (isAr
+        ? student.studentNameAr || student.studentName
+        : student.studentName || student.studentNameAr) || student.studentCode
+    : petition
+      ? (isAr ? petition.courseNameAr : petition.courseNameEn) ||
+        petition.courseName
+      : isAr
+        ? "تفاصيل الالتماس"
+        : "Petition details";
 
-  const markSeenMutation = useMutation({
+  const { mutate: markSeen } = useMutation({
     mutationFn: (id: string) => markControlPetitionSeen(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: controlKeys.all });
     },
   });
+
+  const markOpenedPetitionSeen = useCallback(
+    (item: ControlPetition) => {
+      if (
+        item.status !== "PENDING" &&
+        item.requesterSeenAt === null &&
+        item.requestedBy.id === user?._id
+      ) {
+        markSeen(item.id);
+      }
+    },
+    [markSeen, user?._id],
+  );
 
   const columns = useMemo<ColumnDef<ControlPetition>[]>(
     () => [
@@ -211,9 +281,14 @@ function ControlPetitionsContent() {
                   >
                     <bdi dir="ltr">{item.courseCode}</bdi>
                   </Badge>
-                  <span className="text-xs font-bold text-foreground">
+                  <Link
+                    href={petitionHref(item.id)}
+                    prefetch={false}
+                    className="text-xs font-bold text-primary hover:underline"
+                    onClick={() => markOpenedPetitionSeen(item)}
+                  >
                     {title}
-                  </span>
+                  </Link>
                 </div>
                 {levelText && (
                   <Badge
@@ -402,15 +477,8 @@ function ControlPetitionsContent() {
                   options={options}
                   onValueChange={(val) => {
                     if (val === "review") {
-                      setSelectedPetition(item);
-                      if (
-                        item.status !== "PENDING" &&
-                        item.requesterSeenAt === null &&
-                        user &&
-                        item.requestedBy.id === String(user._id)
-                      ) {
-                        markSeenMutation.mutate(item.id);
-                      }
+                      router.push(petitionHref(item.id));
+                      markOpenedPetitionSeen(item);
                     } else if (val === "open_sheet") {
                       router.push(`/${locale}/admin/control/${item.sheetId}`);
                     }
@@ -424,258 +492,378 @@ function ControlPetitionsContent() {
         },
       },
     ],
-    [isAr, caps?.canApprovePetitions, user, markSeenMutation, router, locale],
+    [
+      isAr,
+      caps?.canApprovePetitions,
+      user,
+      router,
+      locale,
+      petitionHref,
+      markOpenedPetitionSeen,
+    ],
   );
 
   return (
-    <PermissionGuard
-      permissions={[
-        PERMISSIONS.CONTROL_ACCESS,
-        PERMISSIONS.CONTROL_PETITIONS_CREATE,
-        PERMISSIONS.CONTROL_PETITIONS_APPROVE,
-        PERMISSIONS.CONTROL_SHEETS_VIEW,
-      ]}
-    >
-      <div className="space-y-6" dir={isAr ? "rtl" : "ltr"}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <PageTitleBanner
-            title={
-              isAr
-                ? "طلبات التماس تعديل درجات الكنترول"
-                : "Control Grade Adjustment Petitions"
-            }
-            subtitle={
-              isAr
-                ? "تقديم ومراجعة طلبات تعديل درجات طلاب محددين (الميدتيرم / أعمال السنة / النهائي) مع اعتماد فردي لكل طالب وتحديث تلقائي للدرجة وسجل التدقيق."
-                : "Submit and review student grade adjustment petitions with per-student approval and automatic grade updates."
-            }
-            eyebrow={isAr ? "حوكمة والتماسات الكنترول" : "Control Governance"}
-            icon={<FileCheck2 className="size-4" />}
-          />
-          <Button
-            type="button"
-            variant="outline"
-            className="rounded-squircle gap-1.5"
-            onClick={() => router.push(`/${locale}/admin/control`)}
-          >
-            {isAr ? (
-              <ArrowRight className="size-4" />
-            ) : (
-              <ArrowLeft className="size-4" />
-            )}
-            <span>
-              {isAr ? "العودة إلى كشوف الكنترول" : "Back to Control Sheets"}
-            </span>
-          </Button>
-        </div>
-
-        {/* Quick View Tabs with Live Notification Counts */}
-        <div className="flex flex-wrap items-center gap-2">
-          {[
-            {
-              key: "all",
-              labelAr: "كل الطلبات",
-              labelEn: "All Petitions",
-              badge: null,
-            },
-            {
-              key: "pending",
-              labelAr: "بانتظار الاعتماد",
-              labelEn: "Pending Approval",
-              badge: summary?.pendingForApprovalCount ?? 0,
-            },
-            {
-              key: "mine",
-              labelAr: "طلباتي المقدّمة",
-              labelEn: "My Submitted Petitions",
-              badge: summary?.unreadDecisionsCount ?? 0,
-            },
-          ].map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setFilter("tab", tab.key)}
-              className={cn(
-                "inline-flex items-center gap-2 rounded-squircle border px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer",
-                activeTab === tab.key
-                  ? "border-primary bg-primary/15 text-primary shadow-xs"
-                  : "border-border/70 bg-card/60 text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <span>{isAr ? tab.labelAr : tab.labelEn}</span>
-              {tab.badge !== null && tab.badge > 0 && (
-                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground">
-                  {tab.badge}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-
-        <FilterBar
-          compact
-          search={search}
-          onSearchChange={setSearch}
-          searchPlaceholder={
-            isAr
-              ? "ابحث بكود المقرر أو كود الطالب أو اسمه أو السبب..."
-              : "Search by course, student code/name, or reason..."
+    <div className="space-y-6" dir={isAr ? "rtl" : "ltr"}>
+      <div ref={pageHeader} tabIndex={-1}>
+        <PageTitleBanner
+          title={
+            showPetition ? petitionLabel : isAr
+              ? "طلبات التماس تعديل درجات الكنترول"
+              : "Control Grade Adjustment Petitions"
           }
-          wrapFilters
+          subtitle={
+            showPetition ? undefined : isAr
+              ? "تقديم ومراجعة طلبات تعديل درجات طلاب محددين (الميدتيرم / أعمال السنة / النهائي) مع اعتماد فردي لكل طالب وتحديث تلقائي للدرجة وسجل التدقيق."
+              : "Submit and review student grade adjustment petitions with per-student approval and automatic grade updates."
+          }
+          eyebrow={isAr ? "التماس درجات الكنترول" : "Control Grade Petitions"}
+          icon={<FileCheck2 className="size-4" />}
         >
-          <div className="w-full sm:w-40">
-            <AcademicYearSelect
-              value={academicYear}
-              onChange={(year) => setFilter("academicYear", year)}
-              showLabel={false}
-            />
+          {petition && (
+            <Badge variant="outline" className={STATUS_BADGE_MAP[petition.status].className}>
+              {isAr ? STATUS_BADGE_MAP[petition.status].ar : STATUS_BADGE_MAP[petition.status].en}
+            </Badge>
+          )}
+        </PageTitleBanner>
+      </div>
+      <ControlWorkspaceNav
+        locale={locale}
+        section="petitions"
+        sheetsHref={
+          caps?.canView
+            ? `/${locale}/admin/control?${new URLSearchParams({
+                academicYear: petition?.academicYear ?? academicYear,
+                semester: petition?.semester ?? semester,
+              })}`
+            : undefined
+        }
+        petitionsHref={petitionHref()}
+        petitionLabel={showPetition ? petitionLabel : undefined}
+        petitionCount={
+          (summary?.pendingForApprovalCount ?? 0) +
+          (summary?.unreadDecisionsCount ?? 0)
+        }
+      />
+
+      {showPetition ? (
+        petition ? (
+          <ControlPetitionReviewPanel
+            key={petition.id}
+            petition={petition}
+            locale={locale}
+            canApprove={Boolean(caps?.canApprovePetitions)}
+            currentUserId={user?._id}
+            isAdmin={user?.role === "admin"}
+          />
+        ) : petitionId && petitionQuery.isPending ? (
+          <PageSkeletonLoader />
+        ) : (
+          <div
+            role="alert"
+            className="space-y-3 rounded-2xl border border-border/70 bg-card p-5"
+          >
+            <p className="text-sm font-medium">
+              {petitionQuery.error
+                ? getApiErrorMessage(
+                    petitionQuery.error,
+                    isAr
+                      ? "تعذر فتح الالتماس."
+                      : "Unable to open the petition.",
+                  )
+                : isAr
+                  ? "رابط الالتماس غير صالح."
+                  : "The petition link is invalid."}
+            </p>
+            {petitionQuery.error && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void petitionQuery.refetch()}
+              >
+                {isAr ? "إعادة المحاولة" : "Retry"}
+              </Button>
+            )}
           </div>
-          <div className="w-44">
-            <Select
-              value={semester}
-              onValueChange={(v) => setFilter("semester", v)}
-            >
-              <SelectTrigger className="h-10 rounded-squircle text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent dir={isAr ? "rtl" : "ltr"}>
-                <SelectItem value="first">
-                  {isAr ? "الفصل الدراسي الأول" : "First Semester"}
-                </SelectItem>
-                <SelectItem value="second">
-                  {isAr ? "الفصل الدراسي الثاني" : "Second Semester"}
-                </SelectItem>
-                <SelectItem value="summer">
-                  {isAr ? "الفصل الصيفي" : "Summer Semester"}
-                </SelectItem>
-              </SelectContent>
-            </Select>
+        )
+      ) : (
+        <div className="space-y-6">
+          {/* Quick View Tabs with Live Notification Counts */}
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              {
+                key: "all",
+                labelAr: "كل الطلبات",
+                labelEn: "All Petitions",
+                badge: null,
+              },
+              {
+                key: "pending",
+                labelAr: "بانتظار الاعتماد",
+                labelEn: "Pending Approval",
+                badge: summary?.pendingForApprovalCount ?? 0,
+              },
+              {
+                key: "mine",
+                labelAr: "طلباتي المقدّمة",
+                labelEn: "My Submitted Petitions",
+                badge: summary?.unreadDecisionsCount ?? 0,
+              },
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setFilter("tab", tab.key)}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-squircle border px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer",
+                  activeTab === tab.key
+                    ? "border-primary bg-primary/15 text-primary shadow-xs"
+                    : "border-border/70 bg-card/60 text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <span>{isAr ? tab.labelAr : tab.labelEn}</span>
+                {tab.badge !== null && tab.badge > 0 && (
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground">
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            ))}
           </div>
-          <div className="w-44">
-            <Select
-              value={componentFilter}
-              onValueChange={(v) => setFilter("component", v)}
-            >
-              <SelectTrigger className="h-10 rounded-squircle text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent dir={isAr ? "rtl" : "ltr"}>
-                <SelectItem value="all">
-                  {isAr ? "كل المكوّنات" : "All Components"}
-                </SelectItem>
-                <SelectItem value="midterm">
-                  {isAr ? "الميدتيرم" : "Midterm"}
-                </SelectItem>
-                <SelectItem value="coursework">
-                  {isAr ? "أعمال السنة" : "Coursework"}
-                </SelectItem>
-                <SelectItem value="final">
-                  {isAr ? "النهائي (الفاينل)" : "Final"}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          {activeTab !== "pending" && (
+
+          <FilterBar
+            compact
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder={
+              isAr
+                ? "ابحث بكود المقرر أو كود الطالب أو اسمه أو السبب..."
+                : "Search by course, student code/name, or reason..."
+            }
+            wrapFilters
+          >
+            <div className="w-full sm:w-40">
+              <AcademicYearSelect
+                value={academicYear}
+                onChange={(year) => setFilter("academicYear", year)}
+                showLabel={false}
+              />
+            </div>
             <div className="w-44">
               <Select
-                value={statusFilter}
-                onValueChange={(v) => setFilter("status", v)}
+                value={semester}
+                onValueChange={(v) => setFilter("semester", v)}
+              >
+                <SelectTrigger className="h-10 rounded-squircle text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent dir={isAr ? "rtl" : "ltr"}>
+                  <SelectItem value="first">
+                    {isAr ? "الفصل الدراسي الأول" : "First Semester"}
+                  </SelectItem>
+                  <SelectItem value="second">
+                    {isAr ? "الفصل الدراسي الثاني" : "Second Semester"}
+                  </SelectItem>
+                  <SelectItem value="summer">
+                    {isAr ? "الفصل الصيفي" : "Summer Semester"}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="w-44">
+              <Select
+                value={componentFilter}
+                onValueChange={(v) => setFilter("component", v)}
               >
                 <SelectTrigger className="h-10 rounded-squircle text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent dir={isAr ? "rtl" : "ltr"}>
                   <SelectItem value="all">
-                    {isAr ? "كل الحالات" : "All Statuses"}
+                    {isAr ? "كل المكوّنات" : "All Components"}
                   </SelectItem>
-                  <SelectItem value="PENDING">
-                    {isAr ? "بانتظار الاعتماد" : "Pending"}
+                  <SelectItem value="midterm">
+                    {isAr ? "الميدتيرم" : "Midterm"}
                   </SelectItem>
-                  <SelectItem value="APPROVED">
-                    {isAr ? "مقبول بالكامل" : "Approved"}
+                  <SelectItem value="coursework">
+                    {isAr ? "أعمال السنة" : "Coursework"}
                   </SelectItem>
-                  <SelectItem value="PARTIALLY_APPROVED">
-                    {isAr ? "مقبول جزئيًا" : "Partially Approved"}
-                  </SelectItem>
-                  <SelectItem value="REJECTED">
-                    {isAr ? "مرفوض" : "Rejected"}
+                  <SelectItem value="final">
+                    {isAr ? "النهائي (الفاينل)" : "Final"}
                   </SelectItem>
                 </SelectContent>
               </Select>
             </div>
-          )}
-        </FilterBar>
+            {activeTab !== "pending" && (
+              <div className="w-44">
+                <Select
+                  value={statusFilter}
+                  onValueChange={(v) => setFilter("status", v)}
+                >
+                  <SelectTrigger className="h-10 rounded-squircle text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent dir={isAr ? "rtl" : "ltr"}>
+                    <SelectItem value="all">
+                      {isAr ? "كل الحالات" : "All Statuses"}
+                    </SelectItem>
+                    <SelectItem value="PENDING">
+                      {isAr ? "بانتظار الاعتماد" : "Pending"}
+                    </SelectItem>
+                    <SelectItem value="APPROVED">
+                      {isAr ? "مقبول بالكامل" : "Approved"}
+                    </SelectItem>
+                    <SelectItem value="PARTIALLY_APPROVED">
+                      {isAr ? "مقبول جزئيًا" : "Partially Approved"}
+                    </SelectItem>
+                    <SelectItem value="REJECTED">
+                      {isAr ? "مرفوض" : "Rejected"}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+          </FilterBar>
 
-        <DataTableShell
-          columns={columns}
-          data={data?.items ?? []}
-          keyExtractor={(item) => item.id}
-          isLoading={isLoading}
-          isError={isError}
-          error={error}
-          onRetry={() => void refetch()}
-          emptyMessage={
-            isAr
-              ? "لا توجد طلبات التماس تعديل درجات مطابقة للفلاتر الحالية."
-              : "No grade adjustment petitions match the current filters."
-          }
-        />
-
-        {(data?.totalPages ?? 1) > 1 && (
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="text-muted-foreground">
-              {isAr
-                ? `صفحة ${page} من ${data?.totalPages ?? 1} (${data?.total ?? 0} طلب)`
-                : `Page ${page} of ${data?.totalPages ?? 1} (${data?.total ?? 0} total)`}
-            </span>
-            <div className="flex items-center gap-2">
+          <div className="space-y-3">
+            {groupsQuery.isError && (
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
-                className="rounded-squircle h-8"
-                disabled={page <= 1}
-                onClick={() => setPage(page - 1)}
+                onClick={() => void groupsQuery.refetch()}
               >
-                {isAr ? "السابق" : "Previous"}
+                {isAr
+                  ? "إعادة تحميل مجموعات الالتماسات"
+                  : "Reload petition groups"}
               </Button>
+            )}
+            {courseId && (
               <Button
                 type="button"
-                size="sm"
-                variant="outline"
-                className="rounded-squircle h-8"
-                disabled={page >= (data?.totalPages ?? 1)}
-                onClick={() => setPage(page + 1)}
+                variant="ghost"
+                onClick={() => {
+                  setFilters({ courseId: "", courseLevel: "" });
+                }}
               >
-                {isAr ? "التالي" : "Next"}
+                {isAr ? "عرض كل المقررات" : "Show all courses"}
               </Button>
-            </div>
+            )}
+            {Array.from(levels).map(([level, groups]) => (
+              <section key={level} className="space-y-2 rounded-xl border p-3">
+                <h2 className="text-sm font-semibold">
+                  {level === "unassigned"
+                    ? isAr
+                      ? "مستوى غير محدد"
+                      : "Unspecified level"
+                    : isAr
+                      ? `المستوى ${level}`
+                      : `Level ${level}`}
+                </h2>
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                  {groups.map((group) => (
+                    <Button
+                      key={group.courseId}
+                      type="button"
+                      variant={
+                        courseId === group.courseId && courseLevel === level
+                          ? "secondary"
+                          : "outline"
+                      }
+                      aria-pressed={
+                        courseId === group.courseId && courseLevel === level
+                      }
+                      className="h-auto min-w-0 flex-wrap justify-between gap-2 whitespace-normal text-start"
+                      onClick={() => {
+                        setFilters({
+                          courseId: group.courseId,
+                          courseLevel: level,
+                        });
+                      }}
+                    >
+                      <span>
+                        <bdi>{group.courseCode}</bdi> ·{" "}
+                        {(isAr ? group.courseNameAr : group.courseNameEn) ||
+                          group.courseName}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {isAr
+                          ? `${group.total} طلب · ${group.pending} منتظر`
+                          : `${group.total} total · ${group.pending} pending`}
+                      </span>
+                    </Button>
+                  ))}
+                </div>
+              </section>
+            ))}
           </div>
-        )}
 
-        {selectedPetition && (
-          <ControlPetitionReviewDialog
-            key={selectedPetition.id}
-            petition={selectedPetition}
-            open={Boolean(selectedPetition)}
-            onOpenChange={(open) => {
-              if (!open) setSelectedPetition(null);
-            }}
-            locale={locale}
-            canApprove={Boolean(caps?.canApprovePetitions)}
-            currentUserId={user?._id}
-            isAdmin={user?.role === "admin"}
+          <DataTableShell
+            columns={columns}
+            data={data?.items ?? []}
+            keyExtractor={(item) => item.id}
+            isLoading={isLoading}
+            isError={isError}
+            error={error}
+            onRetry={() => void refetch()}
+            emptyMessage={
+              isAr
+                ? "لا توجد طلبات التماس تعديل درجات مطابقة للفلاتر الحالية."
+                : "No grade adjustment petitions match the current filters."
+            }
           />
-        )}
-      </div>
-    </PermissionGuard>
+
+          {(data?.totalPages ?? 1) > 1 && (
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-muted-foreground">
+                {isAr
+                  ? `صفحة ${page} من ${data?.totalPages ?? 1} (${data?.total ?? 0} طلب)`
+                  : `Page ${page} of ${data?.totalPages ?? 1} (${data?.total ?? 0} total)`}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="rounded-squircle h-8"
+                  disabled={page <= 1}
+                  onClick={() => setPage(page - 1)}
+                >
+                  {isAr ? "السابق" : "Previous"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="rounded-squircle h-8"
+                  disabled={page >= (data?.totalPages ?? 1)}
+                  onClick={() => setPage(page + 1)}
+                >
+                  {isAr ? "التالي" : "Next"}
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
 export default function ControlPetitionsPage() {
   return (
     <Suspense fallback={<PageSkeletonLoader />}>
-      <ControlPetitionsContent />
+      <PermissionGuard permission={PERMISSIONS.CONTROL_ACCESS}>
+        <PermissionGuard
+          anyOf
+          permissions={[
+            PERMISSIONS.CONTROL_PETITIONS_CREATE,
+            PERMISSIONS.CONTROL_PETITIONS_APPROVE,
+            PERMISSIONS.CONTROL_SHEETS_VIEW,
+          ]}
+        >
+          <ControlPetitionsContent />
+        </PermissionGuard>
+      </PermissionGuard>
     </Suspense>
   );
 }

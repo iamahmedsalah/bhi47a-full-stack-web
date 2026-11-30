@@ -95,6 +95,7 @@ import {
   exportControlImportErrors,
   controlWorkbookOptions,
   getControlSheet,
+  syncControlPartialEligibility,
   listControlPetitions,
   openControlSheet,
   previewControlRows,
@@ -517,6 +518,7 @@ export function ControlWorkbookGrid({
   const isPartialOpen =
     sheet.workflowState === "PARTIAL_OPEN" && Boolean(sheet.partialCycle);
   const partialCycle = sheet.partialCycle ?? null;
+  const deferredStudentCount = partialCycle?.deferredStudentIds?.length ?? 0;
   const partialAllowedSet = useMemo(
     () => new Set(partialCycle?.allowedStudentIds ?? []),
     [partialCycle],
@@ -766,6 +768,32 @@ export function ControlWorkbookGrid({
   const refresh = useCallback(async () => {
     await query.invalidateQueries({ queryKey: controlKeys.all });
   }, [query]);
+
+  useEffect(() => {
+    if (!isPartialOpen || sheet.locked || deferredStudentCount === 0) return;
+    let active = true;
+    let checking = false;
+    const sync = async () => {
+      if (checking || document.visibilityState !== "visible") return;
+      checking = true;
+      try {
+        const result = await syncControlPartialEligibility(sheet.id);
+        if (active && (result.changed || result.sheetRevision !== sheet.revision)) await refresh();
+      } catch {
+        // Retry on the next poll. Submit and approve also check eligibility.
+      } finally {
+        checking = false;
+      }
+    };
+    void sync();
+    const timer = window.setInterval(sync, 15_000);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [deferredStudentCount, isPartialOpen, refresh, sheet.id, sheet.locked, sheet.revision]);
 
   const formatControlIssue = useCallback(
     (r: {
@@ -1258,8 +1286,8 @@ export function ControlWorkbookGrid({
         });
         toast.success(
           rtl
-            ? "تم إرسال الدرجات الجديدة للاعتماد بنجاح"
-            : "New partial marks submitted for approval",
+            ? "تم إرسال درجات طلاب الأعذار لاعتماد رئيس الكنترول"
+            : "Excused-student marks sent to the Control Head for approval",
         );
       } else if (activeOp === "PARTIAL_RETURN") {
         await returnControlPartialEntry(sheet.id, {
@@ -1289,6 +1317,10 @@ export function ControlWorkbookGrid({
       return true;
     } catch (error) {
       toast.error(getApiErrorMessage(error));
+      if (getApiErrorDetails(error).statusCode === 409) {
+        setPartialAction(null);
+        await refresh();
+      }
       return false;
     } finally {
       setBusy(false);
@@ -2099,7 +2131,7 @@ export function ControlWorkbookGrid({
                 <UserCheck className="size-3.5" />
                 <span>
                   {rtl
-                    ? "فتح الرصد للطلاب غير المرصود لهم درجات"
+                    ? "فتح الرصد لطلاب الأعذار"
                     : "Open Selective Entry"}
                 </span>
               </Button>
@@ -2128,7 +2160,7 @@ export function ControlWorkbookGrid({
                   type="button"
                   size="sm"
                   className="rounded-squircle text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm gap-1.5 h-8 px-3.5"
-                  disabled={pending || busy || sheet.locked}
+                  disabled={pending || busy || sheet.locked || partialAllowedSet.size === 0}
                   onClick={() => setPartialAction("PARTIAL_SUBMIT")}
                 >
                   <Send className="size-3.5" />
@@ -3319,8 +3351,8 @@ export function ControlWorkbookGrid({
                 <DialogDescription className="text-start text-xs">
                   {partialAction === "PARTIAL_SUBMIT"
                     ? rtl
-                      ? "سيُغلق تعديل درجات الطلاب المحددين أثناء انتظار اعتماد العميد، مع بقاء الدرجات الأصلية محمية ومنشورة."
-                      : "Editing for selected students will lock while awaiting dean approval. Original marks stay published."
+                      ? "يُغلق تعديل درجات طلاب الأعذار أثناء انتظار اعتماد رئيس الكنترول."
+                      : "Excused-student marks will lock while awaiting Control Head approval."
                     : partialAction === "PARTIAL_RETURN"
                       ? rtl
                         ? "سيُعاد فتح الرصد للطلاب المعنيين في الدورة الجزئية فقط دون المساس بالدرجات الأصلية."

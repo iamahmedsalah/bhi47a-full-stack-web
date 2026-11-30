@@ -32,21 +32,37 @@ import {
 } from './schemas/staff-audit-log.schema';
 import {
   CONTROL_OFFICER_UNSCOPED_PERMISSIONS,
+  CONTROL_OFFICER_REMOVED_PERMISSIONS,
   DOCTOR_CONTROL_DEFAULT_PERMISSIONS,
   PERMISSIONS,
   PERMISSION_VALUES,
   STAFF_TYPE_DEFAULT_PERMISSIONS,
   inferDoctorPrefix,
   isAcademicTeachingStaff,
+  isControlStaff,
   isSupportingAcademicStaff,
   type StaffType,
   type ControlCourseScope,
-  type Permission,
   type DoctorPrefix,
 } from '@student-portal/shared';
 
-const isControlOfficerPermission = (permission: string) =>
-  !CONTROL_OFFICER_UNSCOPED_PERMISSIONS.includes(permission as Permission);
+const controlUnscopedPermissions = new Set<string>(
+  CONTROL_OFFICER_UNSCOPED_PERMISSIONS,
+);
+const controlOfficerRemovedPermissions = new Set<string>(
+  CONTROL_OFFICER_REMOVED_PERMISSIONS,
+);
+
+function isAllowedControlPermission(
+  staffType: StaffType | undefined,
+  permission: string,
+) {
+  return (
+    !controlUnscopedPermissions.has(permission) &&
+    (staffType !== 'control' ||
+      !controlOfficerRemovedPermissions.has(permission))
+  );
+}
 
 const KNOWN_PERMISSIONS = new Set<string>(PERMISSION_VALUES);
 
@@ -126,6 +142,7 @@ export class StaffManagementService implements OnModuleInit {
     await this.ensureExistingDoctorsControlPermissions();
     await this.initializePortalPermissionDefaults();
     await this.initializeWorkflowPermissions();
+    await this.separateControlOfficerPermissions();
     if (!this.courseAssignments) return;
     try {
       const count = await this.courseAssignments.restoreStoredCourseGrants(
@@ -195,7 +212,7 @@ export class StaffManagementService implements OnModuleInit {
               $setUnion: [
                 {
                   $cond: [
-                    { $eq: ['$staffType', 'control'] },
+                    { $in: ['$staffType', ['control', 'control_head']] },
                     {
                       $setDifference: [
                         permissions,
@@ -239,6 +256,18 @@ export class StaffManagementService implements OnModuleInit {
           },
         },
       ],
+    );
+  }
+
+  private async separateControlOfficerPermissions() {
+    if (typeof this.users.updateMany !== 'function') return;
+    await this.users.updateMany(
+      {
+        role: 'staff',
+        staffType: 'control',
+        permissions: { $in: CONTROL_OFFICER_REMOVED_PERMISSIONS },
+      },
+      { $pull: { permissions: { $in: CONTROL_OFFICER_REMOVED_PERMISSIONS } } },
     );
   }
 
@@ -436,10 +465,11 @@ export class StaffManagementService implements OnModuleInit {
         : dto.permissions !== undefined
           ? dto.permissions
           : [...(STAFF_TYPE_DEFAULT_PERMISSIONS[staffType!] || [])];
-    const permissions =
-      staffType === 'control'
-        ? basePermissions.filter(isControlOfficerPermission)
-        : basePermissions;
+    const permissions = isControlStaff(staffType)
+      ? basePermissions.filter((permission) =>
+          isAllowedControlPermission(staffType, permission),
+        )
+      : basePermissions;
     const controlCourseScopes = await this.validateControlCourseScopes(
       staffType,
       dto.controlCourseScopes,
@@ -635,15 +665,39 @@ export class StaffManagementService implements OnModuleInit {
           ]
         : undefined);
 
-    if (
-      effectiveStaffType === 'control' &&
-      (resolvedPermissions !== undefined || current.staffType !== 'control')
-    ) {
-      resolvedPermissions = (
+    if (isControlStaff(effectiveStaffType)) {
+      if (current.staffType !== effectiveStaffType) {
+        resolvedPermissions = [
+          ...new Set([
+            ...(resolvedPermissions ?? current.permissions ?? []),
+            ...STAFF_TYPE_DEFAULT_PERMISSIONS[effectiveStaffType],
+          ]),
+        ];
+      }
+      if (resolvedPermissions !== undefined) {
+        resolvedPermissions = resolvedPermissions.filter((permission) =>
+          isAllowedControlPermission(effectiveStaffType, permission),
+        );
+      }
+    } else if (current.staffType === 'control_head') {
+      const retained = (
         resolvedPermissions ??
         current.permissions ??
         []
-      ).filter(isControlOfficerPermission);
+      ).filter(
+        (permission) =>
+          !controlOfficerRemovedPermissions.has(permission) &&
+          permission !== PERMISSIONS.CONTROL_PARTIAL_OPEN &&
+          permission !== PERMISSIONS.CONTROL_SHEETS_SUBMIT,
+      );
+      resolvedPermissions = [
+        ...new Set([
+          ...retained,
+          ...(effectiveStaffType
+            ? STAFF_TYPE_DEFAULT_PERMISSIONS[effectiveStaffType]
+            : []),
+        ]),
+      ];
     }
     const changes: Record<string, { from: unknown; to: unknown }> = {};
     const nextValues = {
@@ -659,7 +713,8 @@ export class StaffManagementService implements OnModuleInit {
       ...(dto.staffType !== undefined ? { staffType: dto.staffType } : {}),
       titlePrefix,
       ...(controlCourseScopes !== undefined ? { controlCourseScopes } : {}),
-      ...(effectiveStaffType !== 'control' && current.staffType === 'control'
+      ...(!isControlStaff(effectiveStaffType) &&
+      isControlStaff(current.staffType)
         ? { controlCourseScopes: [] }
         : {}),
       ...(initializedDoctor ? { controlEntryDefaultsInitialized: true } : {}),
@@ -747,8 +802,8 @@ export class StaffManagementService implements OnModuleInit {
     const after = dto.permissions
       .filter(
         (permission) =>
-          staff.staffType !== 'control' ||
-          isControlOfficerPermission(permission),
+          !isControlStaff(staff.staffType) ||
+          isAllowedControlPermission(staff.staffType, permission),
       )
       .sort();
     staff.permissions = after;
@@ -961,7 +1016,7 @@ export class StaffManagementService implements OnModuleInit {
       permissions: (record.permissions ?? []).filter((permission) =>
         KNOWN_PERMISSIONS.has(permission),
       ),
-      ...(record.staffType === 'control'
+      ...(isControlStaff(record.staffType)
         ? { controlCourseScopes: record.controlCourseScopes ?? [] }
         : {}),
       isActive: record.isActive ?? true,
@@ -978,9 +1033,9 @@ export class StaffManagementService implements OnModuleInit {
     scopes?: ControlCourseScope[],
   ) {
     if (scopes === undefined) return undefined;
-    if (staffType !== 'control') {
+    if (!isControlStaff(staffType)) {
       throw new BadRequestException(
-        'Only Control officers can receive Control course assignments',
+        'Only Control staff can receive Control course assignments',
       );
     }
     if (!this.courseAssignments)

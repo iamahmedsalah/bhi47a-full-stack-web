@@ -245,6 +245,8 @@ export function StaffManagementPage() {
         return "border-cyan-500/30 bg-cyan-500/10 text-cyan-600 dark:text-cyan-400";
       case "dean":
         return "border-purple-500/30 bg-purple-500/10 text-purple-600 dark:text-purple-400";
+      case "control_head":
+        return "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-400";
       case "control":
         return "border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400";
       case "accountant":
@@ -389,7 +391,7 @@ export function StaffManagementPage() {
                   <ExternalLink className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity text-primary" />
                 </button>
                 <span
-                  className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${getRoleBadgeClasses(
+                  className={`inline-flex rounded-squircle border px-2 py-0.5 text-[11px] font-medium ${getRoleBadgeClasses(
                     staff.staffType,
                     staff.role,
                   )}`}
@@ -706,7 +708,7 @@ export function StaffManagementPage() {
                           {formatStaffDisplayName(staff, locale)}
                         </button>
                         <span
-                          className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getRoleBadgeClasses(
+                          className={`inline-flex rounded-squircle border px-2 py-0.5 text-[10px] font-semibold ${getRoleBadgeClasses(
                             staff.staffType,
                             staff.role,
                           )}`}

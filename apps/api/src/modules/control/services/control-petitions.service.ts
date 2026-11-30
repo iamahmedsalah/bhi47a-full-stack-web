@@ -11,6 +11,7 @@ import {
   CONTROL_MIDTERM_STATES,
   CONTROL_SCORELESS_STATES,
   PERMISSIONS,
+  COURSE_LEVEL_VALUES,
   calculateGradeScale,
   computeCoursework,
   validateMark,
@@ -416,7 +417,7 @@ export class ControlPetitionsService {
     };
   }
 
-  async listPetitions(
+  private async buildPetitionFilter(
     user: AuthenticatedUser,
     query: ListControlPetitionsQueryDto,
   ) {
@@ -439,6 +440,12 @@ export class ControlPetitionsService {
     if (query.component) filter.component = query.component;
     if (query.status) filter.status = query.status;
     if (query.courseId) filter.courseId = new Types.ObjectId(query.courseId);
+    if (query.courseLevel) {
+      filter.courseLevel =
+        query.courseLevel === 'unassigned'
+          ? { $nin: COURSE_LEVEL_VALUES }
+          : query.courseLevel;
+    }
 
     if (query.sheetId) {
       if (Types.ObjectId.isValid(query.sheetId)) {
@@ -449,12 +456,7 @@ export class ControlPetitionsService {
           .select('_id')
           .lean();
         if (!sheet) {
-          return createPaginatedResult(
-            [],
-            0,
-            query.page ?? 1,
-            query.limit ?? 20,
-          );
+          return { _id: { $in: [] } };
         }
         filter.sheetId = sheet._id;
       }
@@ -479,6 +481,77 @@ export class ControlPetitionsService {
       ];
     }
 
+    return filter;
+  }
+
+  async groupPetitions(
+    user: AuthenticatedUser,
+    query: ListControlPetitionsQueryDto,
+  ) {
+    const filter = await this.buildPetitionFilter(user, query);
+    return this.petitionModel
+      .aggregate<{
+        courseId: string;
+        courseLevel: string;
+        courseCode: string;
+        courseName: string;
+        courseNameAr: string | null;
+        courseNameEn: string | null;
+        total: number;
+        pending: number;
+      }>([
+        { $match: filter },
+        { $sort: { createdAt: -1 } },
+        {
+          $group: {
+            _id: {
+              courseId: '$courseId',
+              courseLevel: {
+                $cond: [
+                  {
+                    $in: [
+                      { $ifNull: ['$courseLevel', ''] },
+                      COURSE_LEVEL_VALUES,
+                    ],
+                  },
+                  '$courseLevel',
+                  'unassigned',
+                ],
+              },
+            },
+            courseCode: { $first: '$courseCode' },
+            courseName: { $first: '$courseName' },
+            courseNameAr: { $first: '$courseNameAr' },
+            courseNameEn: { $first: '$courseNameEn' },
+            total: { $sum: 1 },
+            pending: {
+              $sum: { $cond: [{ $eq: ['$status', 'PENDING'] }, 1, 0] },
+            },
+          },
+        },
+        {
+          $project: {
+            _id: 0,
+            courseId: { $toString: '$_id.courseId' },
+            courseLevel: '$_id.courseLevel',
+            courseCode: 1,
+            courseName: 1,
+            courseNameAr: 1,
+            courseNameEn: 1,
+            total: 1,
+            pending: 1,
+          },
+        },
+        { $sort: { courseLevel: 1, courseCode: 1 } },
+      ])
+      .exec();
+  }
+
+  async listPetitions(
+    user: AuthenticatedUser,
+    query: ListControlPetitionsQueryDto,
+  ) {
+    const filter = await this.buildPetitionFilter(user, query);
     const { page, limit, skip } = buildPaginationOptions(query);
     const [docs, total] = await Promise.all([
       this.petitionModel

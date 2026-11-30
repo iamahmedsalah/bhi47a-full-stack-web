@@ -83,6 +83,7 @@ export function ControlPartialOpenDialog({
     );
   }, [candidates, search]);
 
+  const deferredCount = candidates.filter((candidate) => candidate.tuitionBlocked && candidate.reasonKind === "unentered").length;
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectableFilteredIds = useMemo(
     () => filteredCandidates.filter((c) => !c.tuitionBlocked).map((c) => c.studentId),
@@ -129,8 +130,8 @@ export function ControlPartialOpenDialog({
     onSuccess: async () => {
       toast.success(
         isAr
-          ? `تم فتح الرصد الجزئي لـ ${selectedIds.length} طالب بنجاح`
-          : `Partial entry opened for ${selectedIds.length} students`,
+          ? `تم فتح الرصد الجزئي لطلاب الأعذار`
+          : `Partial entry opened`,
       );
       await queryClient.invalidateQueries({ queryKey: controlKeys.all });
       await onOpened?.();
@@ -390,9 +391,12 @@ export function ControlPartialOpenDialog({
         </DialogBody>
 
         <DialogFooter className="gap-2 rtl:sm:justify-start">
+          {deferredCount > 0 && <span className="text-xs text-muted-foreground">
+            {isAr ? `${deferredCount} طالب في انتظار رفع الحجب` : `${deferredCount} students awaiting hold clearance`}
+          </span>}
           <Button
             type="button"
-            disabled={selectedIds.length === 0 || mutation.isPending}
+            disabled={(selectedIds.length === 0 && deferredCount === 0) || mutation.isPending}
             onClick={() => mutation.mutate()}
             className="rounded-squircle gap-1.5"
           >
@@ -401,8 +405,8 @@ export function ControlPartialOpenDialog({
             )}
             <span>
               {isAr
-                ? `فتح الرصد لـ (${selectedIds.length}) طالب`
-                : `Open Partial Entry (${selectedIds.length})`}
+                ? `فتح دورة الأعذار`
+                : `Open partial entry`}
             </span>
           </Button>
           <Button

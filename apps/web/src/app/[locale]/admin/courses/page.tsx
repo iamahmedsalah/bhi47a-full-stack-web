@@ -32,6 +32,7 @@ import {
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { listStaff } from '@/features/staff/api';
 import {
+  isControlStaff,
   COURSE_LEVEL_VALUES,
   MAX_COURSE_DOCTORS,
   COURSE_BOOK_MAX_BYTES,
@@ -1679,7 +1680,7 @@ function CoursesPageContent() {
 
                 {(isAdmin ||
                   Boolean(
-                    user?.staffType !== "control" &&
+                    !isControlStaff(user?.staffType) &&
                       user?.permissions?.includes(PERMISSIONS.CONTROL_SCOPE_ALL) &&
                       user?.permissions?.includes(PERMISSIONS.CONTROL_ACCESS) &&
                       user?.permissions?.includes(

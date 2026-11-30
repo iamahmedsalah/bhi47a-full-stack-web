@@ -398,12 +398,22 @@ describe('ControlPartialEntryService & Coexistence', () => {
       }),
     };
 
+    const findProfiles = (filter?: {
+      userId?: { $in: Types.ObjectId[] };
+      isBlocked?: boolean;
+    }) =>
+      profiles.filter(
+        (profile) =>
+          (!filter?.isBlocked || profile.isBlocked) &&
+          (!filter?.userId ||
+            filter.userId.$in.some((id) => id.equals(profile.userId))),
+      );
     const profileModel = {
-      find: jest.fn((filter?: Record<string, any>) => {
-        if (filter?.isBlocked) {
-          return chain(profiles.filter((p) => p.isBlocked));
-        }
-        return chain(profiles);
+      find: jest.fn((filter) => chain(findProfiles(filter))),
+      exists: jest.fn((filter) => {
+        const query = chain(null);
+        query.session = () => Promise.resolve(findProfiles(filter)[0] ?? null);
+        return query;
       }),
     };
 
@@ -549,17 +559,66 @@ describe('ControlPartialEntryService & Coexistence', () => {
       petitionsService,
       sheet,
       gradesMap,
+      profiles,
       audits,
       outbox,
       releases,
     };
   }
 
+  it('adds a student when a hold clears and returns a pending cycle instead of approving stale marks', async () => {
+    const h = buildHarness();
+    const head = makeStaff(controlHeadId, [
+      PERMISSIONS.CONTROL_SHEETS_VIEW,
+      PERMISSIONS.CONTROL_PARTIAL_OPEN,
+      PERMISSIONS.CONTROL_SHEETS_APPROVE,
+      PERMISSIONS.CONTROL_SHEETS_APPROVE_OWN,
+    ]);
+    await h.partialService.openPartial(head, String(sheetId), {
+      studentIds: [String(unenteredStudentId)],
+      expectedRevision: 3,
+    });
+    expect(h.sheet.partialCycle.deferredStudentIds).toEqual([
+      String(blockedStudentId),
+    ]);
+    expect(
+      await h.partialService.syncPartialEligibility(head, String(sheetId)),
+    ).toMatchObject({ changed: false });
+    Object.assign(h.sheet.partialCycle, {
+      phase: 'PENDING_APPROVAL',
+      revision: 2,
+      submittedBy: controlHeadId,
+      submissionDigest: 'submitted-marks',
+    });
+    h.profiles.find(({ userId }) =>
+      userId.equals(blockedStudentId),
+    )!.isBlocked = false;
+
+    await expect(
+      h.partialService.approvePartial(head, String(sheetId), {
+        expectedPartialRevision: 2,
+      }),
+    ).rejects.toThrow('STALE_REVISION');
+    expect(h.sheet.partialCycle).toMatchObject({
+      phase: 'RETURNED',
+      revision: 3,
+      allowedStudentIds: [String(unenteredStudentId), String(blockedStudentId)],
+      deferredStudentIds: [],
+    });
+    expect(h.sheet.partialCycle.submissionDigest).toBeUndefined();
+    expect(
+      h.audits.filter(({ action }) => action === 'PARTIAL_ELIGIBILITY_SYNC'),
+    ).toHaveLength(1);
+    expect(
+      await h.partialService.syncPartialEligibility(head, String(sheetId)),
+    ).toMatchObject({ changed: false });
+  });
+
   it('lists only NULL unentered candidates (excluding 0-score and approved students) and completes selective entry lifecycle', async () => {
     const h = buildHarness({ activePointer: true });
     const controlHead = makeStaff(controlHeadId, [
       PERMISSIONS.CONTROL_SHEETS_VIEW,
-      PERMISSIONS.CONTROL_SHEETS_REOPEN,
+      PERMISSIONS.CONTROL_PARTIAL_OPEN,
       PERMISSIONS.CONTROL_GRADES_ENTER,
       PERMISSIONS.CONTROL_SHEETS_SUBMIT,
       PERMISSIONS.CONTROL_PETITIONS_CREATE,
@@ -567,7 +626,7 @@ describe('ControlPartialEntryService & Coexistence', () => {
     const dean = makeStaff(deanId, [
       PERMISSIONS.CONTROL_SHEETS_VIEW,
       PERMISSIONS.CONTROL_SHEETS_APPROVE,
-      PERMISSIONS.CONTROL_SHEETS_REVIEW,
+      PERMISSIONS.CONTROL_SHEETS_RETURN,
       PERMISSIONS.CONTROL_PETITIONS_APPROVE,
     ]);
 

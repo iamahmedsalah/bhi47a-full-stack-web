@@ -21,6 +21,7 @@ import {
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   CONTROL_COMPONENT_KEYS,
+  COURSE_LEVEL_VALUES,
   GRADE_STATUS_VALUES,
   SEMESTER_VALUES,
   type ControlComponentKey,
@@ -156,6 +157,11 @@ export class ListControlPetitionsQueryDto {
   @IsOptional()
   @IsMongoId()
   courseId?: string;
+
+  @ApiPropertyOptional({ enum: [...COURSE_LEVEL_VALUES, 'unassigned'] })
+  @IsOptional()
+  @IsIn([...COURSE_LEVEL_VALUES, 'unassigned'])
+  courseLevel?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

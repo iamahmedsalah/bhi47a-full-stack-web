@@ -71,6 +71,7 @@ export interface ControlSheetPartialCycle {
   phase: "EDITING" | "PENDING_APPROVAL" | "RETURNED";
   revision: number;
   allowedStudentIds: string[];
+  deferredStudentIds?: string[];
   studentReasons?: Record<string, string>;
   openReason?: string;
   openedBy: string;
@@ -307,6 +308,7 @@ export interface ControlAuditRow {
     | "PETITION_APPROVE"
     | "PETITION_REJECT"
     | "PARTIAL_OPEN"
+    | "PARTIAL_ELIGIBILITY_SYNC"
     | "PARTIAL_SUBMIT"
     | "PARTIAL_RETURN"
     | "PARTIAL_APPROVE"
@@ -467,6 +469,17 @@ export interface ControlPetition {
     pending: number;
   };
   items: ControlPetitionItem[];
+}
+
+export interface ControlPetitionGroup {
+  courseId: string;
+  courseLevel: string;
+  courseCode: string;
+  courseName: string;
+  courseNameAr: string | null;
+  courseNameEn: string | null;
+  total: number;
+  pending: number;
 }
 
 export interface ControlPetitionsSummary {

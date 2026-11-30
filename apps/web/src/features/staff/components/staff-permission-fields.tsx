@@ -3,6 +3,8 @@ import React from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
   CONTROL_OFFICER_UNSCOPED_PERMISSIONS,
+  CONTROL_OFFICER_REMOVED_PERMISSIONS,
+  isControlStaff,
   STAFF_ASSIGNABLE_PERMISSIONS,
   STAFF_TYPE_VALUES,
   STAFF_TYPE_DEFAULT_PERMISSIONS,
@@ -93,8 +95,10 @@ export function StaffPermissionFields({
   const [section, setSection] = React.useState("all");
   const [selection, setSelection] = React.useState("all");
   const query = search.trim().toLocaleLowerCase(locale).normalize("NFKC");
-  const isAssignable = (permission: Permission) => currentStaffType !== "control"
-    || !CONTROL_OFFICER_UNSCOPED_PERMISSIONS.includes(permission);
+  const isAssignable = (permission: Permission) => !isControlStaff(currentStaffType) ||
+    (!CONTROL_OFFICER_UNSCOPED_PERMISSIONS.includes(permission) &&
+      (currentStaffType !== "control" ||
+        !CONTROL_OFFICER_REMOVED_PERMISSIONS.some((restricted) => restricted === permission)));
   const update = (permissions: Permission[]) => onChange(permissions.filter(isAssignable));
   const visibleGroups = STAFF_PERMISSION_GROUPS.filter(
     (group) => section === "all" || group.key === section,

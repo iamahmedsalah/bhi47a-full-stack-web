@@ -85,6 +85,9 @@ describe('ControlPetitionsService', () => {
     };
 
     const petitionModel = {
+      aggregate: jest.fn((_pipeline: unknown[]) => ({
+        exec: () => Promise.resolve([]),
+      })),
       db: {
         startSession: jest.fn().mockResolvedValue({
           withTransaction: async (fn: () => Promise<void>) => fn(),
@@ -257,6 +260,8 @@ describe('ControlPetitionsService', () => {
 
     return {
       service,
+      petitionModel,
+      access,
       sheet,
       storedGrades,
       storedPetitions,
@@ -264,6 +269,44 @@ describe('ControlPetitionsService', () => {
       auditModel,
     };
   }
+
+  it('aggregates course counts across pages for an approver with no creation permission', async () => {
+    const ctx = buildContext();
+    const scope = {
+      $or: [{ courseId, academicYear: '2026-2027', semester: 'first' }],
+    };
+    jest.spyOn(ctx.access, 'petitionScope').mockResolvedValue(scope);
+    const approver = {
+      _id: deanId,
+      role: 'staff' as const,
+      name: 'Delegated approver',
+      permissions: [
+        PERMISSIONS.CONTROL_ACCESS,
+        PERMISSIONS.CONTROL_PETITIONS_APPROVE,
+      ],
+      mustChangePassword: false,
+      tokenVersion: 1,
+    };
+    await ctx.service.groupPetitions(approver, {
+      academicYear: '2026-2027',
+      page: 2,
+      limit: 1,
+    });
+    expect(ctx.petitionModel.aggregate).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        { $match: { $and: [scope], academicYear: '2026-2027' } },
+        expect.objectContaining({
+          $group: expect.objectContaining({ total: { $sum: 1 } }),
+        }),
+      ]),
+    );
+    const pipeline = ctx.petitionModel.aggregate.mock.calls[0]?.[0];
+    expect(pipeline).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ $limit: expect.anything() }),
+      ]),
+    );
+  });
 
   it('creates a petition on a locked & approved sheet, blocks self-approval, and applies per-student decisions atomically', async () => {
     const ctx = buildContext();

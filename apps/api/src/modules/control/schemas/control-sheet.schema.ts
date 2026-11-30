@@ -17,6 +17,7 @@ export interface ControlSheetPartialCycle {
   phase: ControlPartialPhase;
   revision: number;
   allowedStudentIds: string[];
+  deferredStudentIds?: string[];
   studentReasons?: Record<string, string>;
   openReason?: string;
   openedBy: string;
