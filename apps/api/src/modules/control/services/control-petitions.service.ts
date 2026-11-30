@@ -361,6 +361,7 @@ export class ControlPetitionsService {
         pendingForApprovalCount: 0,
         unreadDecisionsCount: 0,
         sheetPendingCount: 0,
+        mySubmittedCount: 0,
       };
     }
 
@@ -382,38 +383,47 @@ export class ControlPetitionsService {
       }
     }
 
-    const [pendingForApprovalCount, unreadDecisionsCount, sheetPendingCount] =
-      await Promise.all([
-        caps.canApprovePetitions
-          ? this.petitionModel.countDocuments({
-              ...termFilter,
-              status: 'PENDING',
-              ...(user.role !== 'admin'
-                ? { requestedBy: { $ne: new Types.ObjectId(user._id) } }
-                : {}),
-            })
-          : Promise.resolve(0),
-        caps.canCreatePetitions
-          ? this.petitionModel.countDocuments({
-              ...termFilter,
-              requestedBy: new Types.ObjectId(user._id),
-              status: { $ne: 'PENDING' },
-              requesterSeenAt: null,
-            })
-          : Promise.resolve(0),
-        resolvedSheetObjectId
-          ? this.petitionModel.countDocuments({
-              ...scope,
-              sheetId: resolvedSheetObjectId,
-              status: 'PENDING',
-            })
-          : Promise.resolve(0),
-      ]);
+    const [
+      pendingForApprovalCount,
+      unreadDecisionsCount,
+      sheetPendingCount,
+      mySubmittedCount,
+    ] = await Promise.all([
+      caps.canApprovePetitions
+        ? this.petitionModel.countDocuments({
+            ...termFilter,
+            status: 'PENDING',
+            ...(user.role !== 'admin'
+              ? { requestedBy: { $ne: new Types.ObjectId(user._id) } }
+              : {}),
+          })
+        : Promise.resolve(0),
+      caps.canCreatePetitions
+        ? this.petitionModel.countDocuments({
+            ...termFilter,
+            requestedBy: new Types.ObjectId(user._id),
+            status: { $ne: 'PENDING' },
+            requesterSeenAt: null,
+          })
+        : Promise.resolve(0),
+      resolvedSheetObjectId
+        ? this.petitionModel.countDocuments({
+            ...scope,
+            sheetId: resolvedSheetObjectId,
+            status: 'PENDING',
+          })
+        : Promise.resolve(0),
+      this.petitionModel.countDocuments({
+        ...termFilter,
+        requestedBy: new Types.ObjectId(user._id),
+      }),
+    ]);
 
     return {
       pendingForApprovalCount,
       unreadDecisionsCount,
       sheetPendingCount,
+      mySubmittedCount,
     };
   }
 

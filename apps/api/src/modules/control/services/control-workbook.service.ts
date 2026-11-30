@@ -5,6 +5,8 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  HttpException,
+  Logger,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -46,7 +48,12 @@ import { ControlSheetsService } from './control-sheets.service';
 import { ControlGradesService } from './control-grades.service';
 import { GradingSchemeService } from './grading-scheme.service';
 import { toControlEntry } from '../utils/control-entry.util';
-import type { GradeChangeDto, ReviewSheetDto } from '../dto/control.dto';
+import type {
+  BulkApproveControlSheetsDto,
+  BulkLockControlSheetsDto,
+  GradeChangeDto,
+  ReviewSheetDto,
+} from '../dto/control.dto';
 
 const STATUS_ARABIC_LABELS: Record<string, string> = {
   present: 'حاضر',
@@ -89,6 +96,7 @@ function normalizeStatusInput(raw: unknown): string {
 /** Office workflow over the existing grades collection; Grades owns publication. */
 @Injectable()
 export class ControlWorkbookService {
+  private readonly logger = new Logger(ControlWorkbookService.name);
   constructor(
     @InjectModel(Grade.name) private readonly grades: Model<GradeDocument>,
     @InjectModel(ControlSheet.name)
@@ -415,7 +423,128 @@ export class ControlWorkbookService {
       });
   }
 
+  private assertBulkApprovalAccess(user: AuthenticatedUser) {
+    this.access.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_VIEW);
+    const caps = this.access.getCapabilities(user);
+    if (!caps.canApprove && !caps.canApproveFinal)
+      throw new ForbiddenException();
+  }
+
+  private bulkApprovalFailure(error: unknown): string {
+    if (error instanceof HttpException) {
+      const response = error.getResponse();
+      const code =
+        typeof response === 'string'
+          ? response
+          : 'code' in response
+            ? response.code
+            : 'message' in response
+              ? response.message
+              : undefined;
+      if (code === 'SELF_APPROVAL_FORBIDDEN') return code;
+      if ([403, 404].includes(error.getStatus())) return 'SHEET_UNAVAILABLE';
+      if (typeof code === 'string' && /^[A-Z_]+$/.test(code)) return code;
+    }
+    this.logger.warn(
+      'A sheet could not be checked or approved in the bulk operation',
+    );
+    return 'APPROVAL_FAILED';
+  }
+
+  async previewBulkApproval(
+    user: AuthenticatedUser,
+    dto: BulkLockControlSheetsDto,
+  ) {
+    this.assertBulkApprovalAccess(user);
+    const courseIds = [...new Set(dto.courseIds.map((id) => id.toLowerCase()))];
+    const components = [...new Set(dto.components)];
+    if (courseIds.length * components.length > 50) {
+      throw new BadRequestException('BULK_APPROVAL_BATCH_TOO_LARGE');
+    }
+    const sheets = await this.sheets
+      .find({
+        courseId: { $in: courseIds.map((id) => new Types.ObjectId(id)) },
+        academicYear: dto.academicYear,
+        semester: dto.semester,
+        component: { $in: components },
+      })
+      .select('_id courseId component revision')
+      .lean();
+    const byCourse = new Map(
+      sheets.map((sheet) => [
+        `${sheet.courseId.toHexString()}:${sheet.component}`,
+        sheet,
+      ]),
+    );
+    const rows = [];
+    for (const courseId of courseIds) {
+      for (const component of components) {
+        const sheet = byCourse.get(`${courseId}:${component}`);
+        if (!sheet) {
+          rows.push({ courseId, component, reason: 'SHEET_UNAVAILABLE' });
+          continue;
+        }
+        const sheetId = String(sheet._id);
+        const expectedRevision = sheet.revision ?? 0;
+        try {
+          await this.reviewTransition(
+            user,
+            sheetId,
+            { action: 'APPROVE', expectedRevision },
+            'preview',
+          );
+          rows.push({ courseId, component, sheetId, expectedRevision });
+        } catch (error) {
+          rows.push({
+            courseId,
+            component,
+            reason: this.bulkApprovalFailure(error),
+          });
+        }
+      }
+    }
+    return { rows };
+  }
+
+  async bulkApprove(user: AuthenticatedUser, dto: BulkApproveControlSheetsDto) {
+    this.assertBulkApprovalAccess(user);
+    const results: { sheetId: string; approved: boolean; reason?: string }[] =
+      [];
+    const seen = new Set<string>();
+    for (const { sheetId, expectedRevision } of dto.sheets) {
+      const id = sheetId.toLowerCase();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      try {
+        await this.reviewTransition(
+          user,
+          id,
+          { action: 'APPROVE', expectedRevision, reason: dto.reason?.trim() },
+          'bulk',
+        );
+        results.push({ sheetId: id, approved: true });
+      } catch (error) {
+        results.push({
+          sheetId: id,
+          approved: false,
+          reason: this.bulkApprovalFailure(error),
+        });
+      }
+    }
+    return { results };
+  }
+
   async review(user: AuthenticatedUser, sheetId: string, dto: ReviewSheetDto) {
+    await this.reviewTransition(user, sheetId, dto, 'single');
+    return this.sheetService.getSheet(user, sheetId);
+  }
+
+  private async reviewTransition(
+    user: AuthenticatedUser,
+    sheetId: string,
+    dto: ReviewSheetDto,
+    mode: 'single' | 'preview' | 'bulk',
+  ): Promise<void> {
     const { sheet: targetSheet, course } =
       await this.sheetService.requireSheetInScope(user, sheetId);
     const requiredPermission = {
@@ -443,6 +572,8 @@ export class ControlWorkbookService {
           .findById(resolvedSheetId)
           .session(session)
           .lean();
+        if (mode !== 'single' && sheet?.workflowState === 'APPROVED')
+          throw new ConflictException('ALREADY_APPROVED');
         if (!sheet || (sheet.revision ?? 0) !== dto.expectedRevision)
           throw new ConflictException('STALE_REVISION');
         if (dto.action === 'APPROVE') {
@@ -469,6 +600,8 @@ export class ControlWorkbookService {
                 : dto.action === 'RETURN'
                   ? ['IN_REVIEW', 'PENDING_APPROVAL']
                   : ['IN_REVIEW'];
+        if (mode !== 'single' && sheet.locked)
+          throw new ConflictException('SHEET_LOCKED');
         if (!allowed.includes(state) || sheet.locked)
           throw new ConflictException('INVALID_WORKFLOW_TRANSITION');
         const roster = await this.sheetService.getRosterStudentIds(
@@ -478,7 +611,10 @@ export class ControlWorkbookService {
           undefined,
           session,
         );
-        if (['SUBMIT', 'SUBMIT_APPROVAL', 'APPROVE'].includes(dto.action))
+        if (
+          mode !== 'preview' &&
+          ['SUBMIT', 'SUBMIT_APPROVAL', 'APPROVE'].includes(dto.action)
+        )
           await this.schemes.freeze(
             String(sheet.courseId),
             sheet.academicYear,
@@ -506,6 +642,8 @@ export class ControlWorkbookService {
         const component = scheme.components.find(
           (c) => c.key === sheet.component,
         )!;
+        if (mode !== 'single' && !component?.enabled)
+          throw new ConflictException('COMPONENT_DISABLED');
         const enteredIds = new Set(docs.map((d) => String(d.studentId)));
         const missingIds = [...roster].filter((id) => !enteredIds.has(id));
         // A financial hold is not an exam status or a zero mark. Only missing
@@ -600,10 +738,20 @@ export class ControlWorkbookService {
               sheet.reviewSubmission?.submittedBy === user._id)
           )
             throw new ForbiddenException(
-              'Submitter cannot approve their own sheet',
+              mode === 'single'
+                ? 'Submitter cannot approve their own sheet'
+                : 'SELF_APPROVAL_FORBIDDEN',
             );
           if (sheet.reviewSubmission?.digest !== digest)
             throw new ConflictException('ROSTER_OR_SCHEME_CHANGED');
+          if (mode === 'preview') {
+            if (
+              sheet.component === 'final' &&
+              (await this.attempts.requiresApprovalReview(sheet, session))
+            )
+              throw new ConflictException('ATTEMPT_REVIEW_REQUIRED');
+            return;
+          }
           if (sheet.component === 'final')
             await this.attempts.approve(
               sheet,
@@ -726,7 +874,6 @@ export class ControlWorkbookService {
     } finally {
       await session.endSession();
     }
-    return this.sheetService.getSheet(user, sheetId);
   }
 
   async export(

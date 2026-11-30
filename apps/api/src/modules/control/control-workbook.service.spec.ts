@@ -135,11 +135,12 @@ function build(component: 'midterm' | 'coursework' | 'final' = 'midterm') {
   const access = {
     assertCourseGradeWrite: jest.fn(),
     assertPermission: jest.fn(),
-    getCapabilities: () => ({
-      canManageStates: false,
-      canApproveFinal: undefined as boolean | undefined,
-      canApproveOwn: undefined as boolean | undefined,
-    }),
+    getCapabilities: (): {
+      canManageStates: boolean;
+      canApprove?: boolean;
+      canApproveFinal?: boolean;
+      canApproveOwn?: boolean;
+    } => ({ canManageStates: false }),
   };
   const sheetService = {
     listEntries: jest.fn(),
@@ -175,6 +176,10 @@ function build(component: 'midterm' | 'coursework' | 'final' = 'midterm') {
       ),
     ),
   };
+  const attempts = {
+    approve: jest.fn().mockResolvedValue(undefined),
+    requiresApprovalReview: jest.fn().mockResolvedValue(false),
+  };
   const service = new ControlWorkbookService(
     grades as never,
     sheets as never,
@@ -184,7 +189,7 @@ function build(component: 'midterm' | 'coursework' | 'final' = 'midterm') {
     sheetService as never,
     mutations as never,
     { getScheme: () => Promise.resolve(scheme), freeze: jest.fn() } as never,
-    { approve: jest.fn().mockResolvedValue(undefined) } as never,
+    attempts as never,
     profiles as never,
     fileBatches as never,
   );
@@ -214,6 +219,7 @@ function build(component: 'midterm' | 'coursework' | 'final' = 'midterm') {
   };
   return {
     grades,
+    attempts,
     profiles,
     sheetService,
     service,
@@ -1174,6 +1180,88 @@ describe('Control workbook import and review', () => {
     expect(ctx.sheet.workflowState).toBe('DRAFT');
     expect(ctx.audit.create).toHaveBeenCalledTimes(4);
   });
+  it('previews without writes, skips locked sheets, and protects bulk approval against stale revisions', async () => {
+    const ctx = build();
+    jest
+      .spyOn(ctx.access, 'getCapabilities')
+      .mockReturnValue({ canManageStates: false, canApprove: true });
+    await ctx.service.review(ctx.user, ctx.sheetId, {
+      action: 'SUBMIT',
+      expectedRevision: 0,
+    });
+    await ctx.service.review(ctx.user, ctx.sheetId, {
+      action: 'SUBMIT_APPROVAL',
+      expectedRevision: 1,
+    });
+    const selection = {
+      academicYear: '2026-2027',
+      semester: 'first' as const,
+      courseIds: [String(ctx.sheet.courseId)],
+      components: ['midterm' as const],
+    };
+
+    ctx.sheet.locked = true;
+    const locked = await ctx.service.previewBulkApproval(ctx.user, selection);
+    expect(locked.rows).toEqual([
+      expect.objectContaining({ reason: 'SHEET_LOCKED' }),
+    ]);
+    ctx.sheet.locked = false;
+    const preview = await ctx.service.previewBulkApproval(ctx.user, selection);
+    expect(preview.rows).toEqual([
+      expect.objectContaining({ sheetId: ctx.sheetId, expectedRevision: 2 }),
+    ]);
+    expect(ctx.audit.create).toHaveBeenCalledTimes(2);
+    expect(ctx.grades.updateMany).not.toHaveBeenCalled();
+
+    ctx.sheet.revision++;
+    const stale = await ctx.service.bulkApprove(ctx.user, {
+      sheets: [{ sheetId: ctx.sheetId, expectedRevision: 2 }],
+    });
+    expect(stale.results).toEqual([
+      { sheetId: ctx.sheetId, approved: false, reason: 'STALE_REVISION' },
+    ]);
+    expect(ctx.sheet.workflowState).toBe('PENDING_APPROVAL');
+    const result = await ctx.service.bulkApprove(ctx.user, {
+      sheets: [{ sheetId: ctx.sheetId, expectedRevision: 3 }],
+    });
+    expect(result.results).toEqual([{ sheetId: ctx.sheetId, approved: true }]);
+    expect(ctx.sheet.workflowState).toBe('APPROVED');
+    expect(ctx.audit.create).toHaveBeenCalledTimes(3);
+    const retry = await ctx.service.bulkApprove(ctx.user, {
+      sheets: [{ sheetId: ctx.sheetId, expectedRevision: 3 }],
+    });
+    expect(retry.results[0].reason).toBe('ALREADY_APPROVED');
+    expect(ctx.audit.create).toHaveBeenCalledTimes(3);
+  });
+
+  it('reserves final-exam comparisons for individual approval', async () => {
+    const ctx = build('final');
+    ctx.doc.maxGrade = 60;
+    jest
+      .spyOn(ctx.access, 'getCapabilities')
+      .mockReturnValue({ canManageStates: false, canApproveFinal: true });
+    ctx.attempts.requiresApprovalReview.mockResolvedValue(true);
+    await ctx.service.review(ctx.user, ctx.sheetId, {
+      action: 'SUBMIT',
+      expectedRevision: 0,
+    });
+    await ctx.service.review(ctx.user, ctx.sheetId, {
+      action: 'SUBMIT_APPROVAL',
+      expectedRevision: 1,
+    });
+    const preview = await ctx.service.previewBulkApproval(ctx.user, {
+      academicYear: '2026-2027',
+      semester: 'first',
+      courseIds: [String(ctx.sheet.courseId)],
+      components: ['final'],
+    });
+    expect(preview.rows).toEqual([
+      expect.objectContaining({ reason: 'ATTEMPT_REVIEW_REQUIRED' }),
+    ]);
+    expect(ctx.attempts.approve).not.toHaveBeenCalled();
+    expect(ctx.sheet.workflowState).toBe('PENDING_APPROVAL');
+  });
+
   it('lets a control head with explicit permission submit and approve the same final sheet', async () => {
     const ctx = build('final');
     ctx.doc.maxGrade = 60;

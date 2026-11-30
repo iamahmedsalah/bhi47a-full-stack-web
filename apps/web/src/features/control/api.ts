@@ -27,6 +27,71 @@ import type {
 } from "./types";
 import type { GradeStatus } from "@student-portal/shared";
 
+export interface PetitionNotice {
+  petitionId: string;
+  occurredAt: string;
+  kind: "submitted" | "decided";
+  courseCode: string;
+  academicYear: string;
+  semester: Semester;
+  status: ControlPetitionStatus;
+  read: boolean;
+}
+
+interface PetitionNoticePage {
+  items: PetitionNotice[];
+  latestCursor: string;
+  nextCursor: string | null;
+  unreadCount: number;
+  total: number;
+}
+
+export async function listPetitionNotices(read: "unread" | "all", cursor?: string, signal?: AbortSignal) {
+  const { data } = await api.get<PetitionNoticePage>("/admin/control/petition-notifications", { params: { read, cursor }, signal });
+  return data;
+}
+
+export async function pollPetitionNotices(after: string, signal: AbortSignal) {
+  const { data } = await api.get<Pick<PetitionNoticePage, "items" | "latestCursor">>("/admin/control/petition-notifications", { params: { after }, signal });
+  return data;
+}
+
+export async function readPetitionNotice({ petitionId, kind }: PetitionNotice) {
+  await api.patch("/admin/control/petition-notifications/read", { petitionId, kind });
+}
+
+export interface BulkApprovalPreviewRow {
+  courseId: string;
+  component: ControlComponentKey;
+  sheetId?: string;
+  expectedRevision?: number;
+  reason?: string;
+}
+
+export interface BulkApprovalResultRow {
+  sheetId: string;
+  approved: boolean;
+  reason?: string;
+}
+
+export async function previewControlBulkApproval(dto: {
+  academicYear: string;
+  semester: Semester;
+  courseIds: string[];
+  components: ControlComponentKey[];
+}) {
+  const { data } = await api.post<{ rows: BulkApprovalPreviewRow[] }>("/admin/control/sheets/bulk-approve/preview", dto);
+  return data.rows;
+}
+
+export async function approveControlBulkSheets(dto: {
+  sheets: { sheetId: string; expectedRevision: number }[];
+  reason?: string;
+}) {
+  const { data } = await api.post<{ results: BulkApprovalResultRow[] }>("/admin/control/sheets/bulk-approve", dto);
+  return data.results;
+}
+
 export type ControlTransferProgress = (percent: number | null) => void;
 const transferProgress =
   (report?: ControlTransferProgress) => (event: AxiosProgressEvent) => {

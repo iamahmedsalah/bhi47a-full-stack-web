@@ -76,6 +76,7 @@ import {
   unlockControlSheet,
 } from "@/features/control/api";
 import { ControlBulkLockDialog } from "@/features/control/components/control-bulk-lock-dialog";
+import { ControlBulkApprovalDialog } from "@/features/control/components/control-bulk-approval-dialog";
 import { ControlWorkbookLoading } from "@/features/control/components/control-workbook-loading";
 import {
   ControlWorkflowHistoryDialog,
@@ -151,6 +152,7 @@ function ControlHomeContent() {
   const [staffAccessTarget, setStaffAccessTarget] =
     useState<ControlCourseSummary | null>(null);
   const [bulkLockOpen, setBulkLockOpen] = useState(false);
+  const [bulkApprovalOpen, setBulkApprovalOpen] = useState(false);
   const [workflowTarget, setWorkflowTarget] =
     useState<WorkflowHistoryTarget | null>(null);
 
@@ -855,6 +857,7 @@ function ControlHomeContent() {
             : undefined}
           petitionCount={totalPetitionNotifications}
           onBulkLock={caps?.canLock || caps?.canUnlock ? () => setBulkLockOpen(true) : undefined}
+          onBulkApprove={caps?.canApprove || caps?.canApproveFinal ? () => setBulkApprovalOpen(true) : undefined}
         />
 
         {selectedKeys.length > 0 && (caps?.canLock || caps?.canUnlock) && (
@@ -1030,6 +1033,19 @@ function ControlHomeContent() {
                 ? "لا توجد مقررات متاحة ضمن نطاق صلاحياتك لهذا الفصل الدراسي."
                 : "No courses available within your scope for this semester."
             }
+          />
+        )}
+
+        {bulkApprovalOpen && (caps?.canApprove || caps?.canApproveFinal) && (
+          <ControlBulkApprovalDialog
+            locale={locale}
+            academicYear={academicYear}
+            semester={semester}
+            component={component}
+            courseIds={selectedKeys}
+            canApprove={Boolean(caps?.canApprove)}
+            canApproveFinal={Boolean(caps?.canApproveFinal)}
+            onClose={() => setBulkApprovalOpen(false)}
           />
         )}
 

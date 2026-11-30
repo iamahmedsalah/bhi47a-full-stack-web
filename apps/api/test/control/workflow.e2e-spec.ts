@@ -559,7 +559,16 @@ describe('Control real replica-set persistence, approval and Grades visibility',
     ).rejects.toBeInstanceOf(ConflictException);
     await expect(
       workbook.review(
-        { ...actor, role: 'staff', permissions: Object.values(PERMISSIONS) },
+        {
+          ...actor,
+          role: 'staff',
+          permissions: [
+            PERMISSIONS.CONTROL_ACCESS,
+            PERMISSIONS.CONTROL_SHEETS_VIEW,
+            PERMISSIONS.CONTROL_SCOPE_ALL,
+            PERMISSIONS.CONTROL_SHEETS_APPROVE,
+          ],
+        },
         detail.sheet.id,
         {
           action: 'APPROVE',
@@ -585,23 +594,43 @@ describe('Control real replica-set persistence, approval and Grades visibility',
         reason: 'Unauthorized TA approval',
       }),
     ).rejects.toBeInstanceOf(ForbiddenException);
-    await workbook.review(
-      {
-        ...reviewOnlyTA,
-        permissions: [
-          PERMISSIONS.CONTROL_ACCESS,
-          PERMISSIONS.CONTROL_SHEETS_VIEW,
-          PERMISSIONS.CONTROL_SCOPE_ALL,
-          PERMISSIONS.CONTROL_SHEETS_APPROVE,
-        ],
-      },
-      detail.sheet.id,
-      {
-        action: 'APPROVE',
-        expectedRevision: detail.sheet.revision,
-        reason: 'Independent approval',
-      },
+    const independentApprover = {
+      ...reviewOnlyTA,
+      permissions: [
+        ...reviewOnlyTA.permissions,
+        PERMISSIONS.CONTROL_SHEETS_APPROVE,
+      ],
+    };
+    const selection = {
+      academicYear: year,
+      semester: 'first' as const,
+      courseIds: [String(courseId)],
+      components: ['midterm' as const],
+    };
+    const preview = await workbook.previewBulkApproval(
+      independentApprover,
+      selection,
     );
+    expect(preview.rows).toEqual([
+      {
+        courseId: String(courseId),
+        component: 'midterm',
+        sheetId: detail.sheet.id,
+        expectedRevision: detail.sheet.revision,
+      },
+    ]);
+    expect(
+      (await sheets.getSheet(actor, detail.sheet.id)).sheet.workflowState,
+    ).toBe('PENDING_APPROVAL');
+    const approval = await workbook.bulkApprove(independentApprover, {
+      sheets: [
+        { sheetId: detail.sheet.id, expectedRevision: detail.sheet.revision },
+      ],
+      reason: 'Independent approval',
+    });
+    expect(approval.results).toEqual([
+      { sheetId: detail.sheet.id, approved: true },
+    ]);
     windowOpen = true;
     expect(await grades.findStudentResults(String(studentId))).toHaveLength(0);
     // Avoid external notifications: this test verifies the same publication transaction with hiding,

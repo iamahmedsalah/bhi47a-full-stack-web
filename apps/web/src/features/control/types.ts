@@ -483,6 +483,7 @@ export interface ControlPetitionGroup {
 }
 
 export interface ControlPetitionsSummary {
+  mySubmittedCount: number;
   pendingForApprovalCount: number;
   unreadDecisionsCount: number;
   sheetPendingCount: number;

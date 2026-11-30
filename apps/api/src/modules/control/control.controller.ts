@@ -44,6 +44,7 @@ import { ParseObjectIdPipe } from '../../common/pipes/parse-objectid.pipe';
 import {
   ApplyChangesDto,
   BulkLockControlSheetsDto,
+  BulkApproveControlSheetsDto,
   ControlAuditQueryDto,
   ControlEntriesQueryDto,
   ControlTermQueryDto,
@@ -71,6 +72,11 @@ import { ControlEditorCheckpointService } from './services/control-editor-checkp
 import { ControlGradesService } from './services/control-grades.service';
 import { ControlPartialEntryService } from './services/control-partial-entry.service';
 import { ControlPetitionsService } from './services/control-petitions.service';
+import { ControlPetitionNotificationsService } from './services/control-petition-notifications.service';
+import {
+  ControlPetitionNotificationsQueryDto,
+  ReadControlPetitionNotificationDto,
+} from './dto/control-petition-notification.dto';
 import { ControlSheetsService } from './services/control-sheets.service';
 import { GradingSchemeService } from './services/grading-scheme.service';
 
@@ -95,6 +101,7 @@ export class ControlController {
     private readonly checkpoints: ControlEditorCheckpointService,
     private readonly petitions: ControlPetitionsService,
     private readonly partial: ControlPartialEntryService,
+    private readonly petitionNotifications: ControlPetitionNotificationsService,
   ) {}
 
   @Get('sheets/:id/grace/status')
@@ -196,6 +203,22 @@ export class ControlController {
   @Get('sheets/:id/workbook')
   getWorkbook(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.workbook.workbook(user, id);
+  }
+
+  @Post('sheets/bulk-approve/preview')
+  previewBulkApproval(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: BulkLockControlSheetsDto,
+  ) {
+    return this.workbook.previewBulkApproval(user, dto);
+  }
+
+  @Post('sheets/bulk-approve')
+  bulkApprove(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: BulkApproveControlSheetsDto,
+  ) {
+    return this.workbook.bulkApprove(user, dto);
   }
 
   @Post('sheets/:id/review')
@@ -508,6 +531,22 @@ export class ControlController {
     @Query() query: ListControlPetitionsQueryDto,
   ) {
     return this.petitions.listPetitions(user, query);
+  }
+
+  @Get('petition-notifications')
+  listPetitionNotifications(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ControlPetitionNotificationsQueryDto,
+  ) {
+    return this.petitionNotifications.list(user, query);
+  }
+
+  @Patch('petition-notifications/read')
+  markPetitionNotificationRead(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ReadControlPetitionNotificationDto,
+  ) {
+    return this.petitionNotifications.markRead(user, dto);
   }
 
   @Get('petitions/groups')

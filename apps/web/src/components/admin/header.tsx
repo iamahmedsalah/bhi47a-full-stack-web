@@ -43,6 +43,8 @@ import { useMaterialUploads } from '@/features/courses/material-upload-provider'
 import { isUploadActive } from '@/features/courses/material-upload-queue';
 import { MaterialUploadNotifications } from '@/features/courses/material-upload-status';
 import { useAuth } from '@/providers/auth-provider';
+import { PERMISSIONS } from '@student-portal/shared';
+import { ControlPetitionNoticeList, useControlPetitionNotices } from '@/features/control/components/control-petition-notices';
 
 const ADMIN_READ_STORAGE_KEY = 'sp_admin_read_notifications_v1';
 const ADMIN_DISMISSED_STORAGE_KEY = 'sp_admin_dismissed_notifications_v1';
@@ -51,7 +53,12 @@ export default function AdminHeader() {
   const params = useParams();
   const queryClient = useQueryClient();
   const { user } = useAuth();
-  const canReadNotifications = user?.role === 'admin' || Boolean(user?.permissions?.includes('notifications.read'));
+  const allowed = (permission: string) => user?.role === 'admin' || Boolean(user?.permissions?.includes(permission));
+  const canReadNotifications = allowed(PERMISSIONS.NOTIFICATIONS_READ);
+  const canSendNotifications = allowed(PERMISSIONS.NOTIFICATIONS_SEND);
+  const canReadPetitions = allowed(PERMISSIONS.CONTROL_ACCESS) &&
+    (allowed(PERMISSIONS.CONTROL_PETITIONS_CREATE) || allowed(PERMISSIONS.CONTROL_PETITIONS_APPROVE));
+  const canDeleteSent = user?.role === 'admin';
   const locale = params.locale as string;
   const tNav = useTranslations('nav');
   const adminMobileSidebarOpen = useUIStore((state) => state.adminMobileSidebarOpen);
@@ -60,6 +67,14 @@ export default function AdminHeader() {
   const isAr = locale === 'ar';
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'all' | 'unread'>('unread');
+  const [category, setCategory] = useState<'all' | 'petitions' | 'uploads' | 'sent'>('all');
+  const petitionFeed = useControlPetitionNotices({
+    userId: user?._id,
+    enabled: canReadPetitions,
+    locale,
+    read: activeTab,
+    onOpen: setIsNotificationsOpen,
+  });
   const [readIds, setReadIds] = useState<string[]>([]);
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
 
@@ -126,7 +141,23 @@ export default function AdminHeader() {
   const displayedNotifications = activeTab === 'unread' ? unreadItems : notifications;
   const unreadCount = unreadItems.length;
   const { tasks: uploadTasks } = useMaterialUploads();
-  const notificationBadgeCount = unreadCount + uploadTasks.filter(task => isUploadActive(task) || task.status === 'failed').length;
+  const uploadCount = uploadTasks.filter(task => isUploadActive(task) || task.status === 'failed').length;
+  const categories = [
+    { id: 'all', label: isAr ? 'الكل' : 'All', allowed: true },
+    { id: 'petitions', label: isAr ? 'الالتماسات' : 'Petitions', allowed: canReadPetitions },
+    { id: 'uploads', label: isAr ? 'رفع الملفات' : 'Uploads', allowed: uploadTasks.length > 0 || allowed(PERMISSIONS.COURSE_MATERIALS_WRITE) },
+    { id: 'sent', label: isAr ? 'الإشعارات المرسلة' : 'Sent notifications', allowed: canReadNotifications },
+  ] as const;
+  const activeCategory = categories.some((item) => item.id === category && item.allowed) ? category : 'all';
+  const showSent = canReadNotifications && (activeCategory === 'all' || activeCategory === 'sent');
+  const showPetitions = canReadPetitions && (activeCategory === 'all' || activeCategory === 'petitions');
+  const showUploads = activeCategory === 'uploads' || activeCategory === 'all';
+  const categoryUnread = (showSent ? unreadCount : 0) + (showPetitions ? petitionFeed.unread : 0);
+  const categoryTotal = (showSent ? notifications.length : 0) + (showPetitions ? petitionFeed.total : 0);
+  const notificationBadgeCount = unreadCount + petitionFeed.unread + uploadCount;
+  const anyVisible = (showUploads && uploadTasks.length > 0) ||
+    (showPetitions && petitionFeed.items.length > 0) || (showSent && displayedNotifications.length > 0);
+  const loadingNotifications = (showPetitions && petitionFeed.isLoading) || (showSent && notificationsQuery.isLoading);
 
   // Delete notification mutation
   const deleteMutation = useMutation({
@@ -234,7 +265,10 @@ export default function AdminHeader() {
           <Themes />
 
           {/* Notifications Slide-out Drawer */}
-          <Sheet open={isNotificationsOpen} onOpenChange={setIsNotificationsOpen}>
+          <Sheet open={isNotificationsOpen} onOpenChange={(open) => {
+            setIsNotificationsOpen(open);
+            if (open) petitionFeed.reload();
+          }}>
             <SheetTrigger asChild>
               <button
                 type="button"
@@ -251,7 +285,7 @@ export default function AdminHeader() {
             </SheetTrigger>
             <SheetContent
               side={isAr ? 'left' : 'right'}
-              className="w-80 sm:w-96 bg-card border-border shadow-2xl backdrop-blur-md p-6 flex flex-col h-full z-[100]"
+              className="w-full sm:w-96 bg-card border-border shadow-2xl backdrop-blur-md p-6 flex flex-col h-full z-[100]"
             >
               <SheetHeader className="mb-3">
                 <div className="flex items-center justify-between">
@@ -259,6 +293,7 @@ export default function AdminHeader() {
                     <Bell className="h-5 w-5 text-primary animate-wiggle" />
                     <span>{isAr ? 'إشعارات النظام' : 'Notifications'}</span>
                   </SheetTitle>
+                  {canSendNotifications && (
                   <Link
                     href={`/${locale}/admin/notifications`}
                     onClick={() => setIsNotificationsOpen(false)}
@@ -267,11 +302,27 @@ export default function AdminHeader() {
                     <span>{isAr ? 'إرسال إشعار' : 'Send'}</span>
                     <Send className="h-3 w-3" />
                   </Link>
+                  )}
                 </div>
               </SheetHeader>
 
+              <nav aria-label={isAr ? 'أقسام الإشعارات' : 'Notification categories'} className="mb-3 flex flex-wrap gap-1.5">
+                {categories.filter((item) => item.allowed).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={activeCategory === item.id}
+                    onClick={() => setCategory(item.id)}
+                    className={cn('rounded-squircle border px-2.5 py-1.5 text-xs font-semibold', activeCategory === item.id
+                      ? 'border-primary/40 bg-primary/15 text-primary'
+                      : 'border-border text-muted-foreground hover:text-foreground')}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </nav>
               {/* Tabs: Unread vs All */}
-              <div className="flex border-b border-border/70 mb-3 text-start">
+              {activeCategory !== 'uploads' && <div className="flex border-b border-border/70 mb-3 text-start">
                 <button
                   type="button"
                   onClick={() => setActiveTab('unread')}
@@ -282,7 +333,7 @@ export default function AdminHeader() {
                       : "border-transparent text-muted-foreground hover:text-foreground"
                   )}
                 >
-                  {isAr ? `غير مقروءة (${unreadCount})` : `Unread (${unreadCount})`}
+                  {isAr ? `غير مقروءة (${categoryUnread})` : `Unread (${categoryUnread})`}
                 </button>
                 <button
                   type="button"
@@ -294,12 +345,12 @@ export default function AdminHeader() {
                       : "border-transparent text-muted-foreground hover:text-foreground"
                   )}
                 >
-                  {isAr ? `الكل (${notifications.length})` : `All (${notifications.length})`}
+                  {isAr ? `الكل (${categoryTotal})` : `All (${categoryTotal})`}
                 </button>
-              </div>
+              </div>}
 
               {/* Actions Header Bar: Mark all read / Clear */}
-              <div className="flex items-center justify-between mb-2 px-1">
+              {activeCategory === 'sent' && showSent && <div className="flex items-center justify-between mb-2 px-1">
                 {unreadCount > 0 && (
                   <button
                     type="button"
@@ -311,7 +362,7 @@ export default function AdminHeader() {
                   </button>
                 )}
                 <div className="ms-auto flex items-center gap-2">
-                  {notifications.some((n) => readIds.includes(n._id)) && (
+                  {canDeleteSent && notifications.some((n) => readIds.includes(n._id)) && (
                     <button
                       type="button"
                       onClick={handleClearRead}
@@ -321,7 +372,7 @@ export default function AdminHeader() {
                       <span>{isAr ? 'مسح المقروء' : 'Clear read'}</span>
                     </button>
                   )}
-                  {notifications.length > 0 && (
+                  {canDeleteSent && notifications.length > 0 && (
                     <button
                       type="button"
                       onClick={handleClearAll}
@@ -332,16 +383,17 @@ export default function AdminHeader() {
                     </button>
                   )}
                 </div>
-              </div>
+              </div>}
 
               <div className="flex-1 overflow-y-auto space-y-3 custom-scroll pr-1">
-                <MaterialUploadNotifications locale={locale} />
-                {notificationsQuery.isLoading ? (
+                {showUploads && <MaterialUploadNotifications locale={locale} />}
+                {showPetitions && <ControlPetitionNoticeList feed={petitionFeed} locale={locale} />}
+                {loadingNotifications ? (
                   <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
                     <Loader2 className="h-6 w-6 animate-spin text-primary mb-2" />
                     <span className="text-xs">{isAr ? 'جاري تحميل الإشعارات...' : 'Loading notifications...'}</span>
                   </div>
-                ) : displayedNotifications.length === 0 && uploadTasks.length === 0 ? (
+                ) : !anyVisible ? (
                   <div className="flex flex-col items-center justify-center py-16 text-center text-muted-foreground">
                     <Inbox className="w-10 h-10 mb-2 opacity-40 text-muted-foreground" />
                     <p className="text-xs font-medium">
@@ -349,6 +401,7 @@ export default function AdminHeader() {
                         ? (isAr ? 'لا توجد إشعارات غير مقروءة' : 'No unread notifications')
                         : (isAr ? 'لا توجد إشعارات مسجلة حتى الآن' : 'No notifications recorded yet')}
                     </p>
+                    {showSent && canSendNotifications && (
                     <Link
                       href={`/${locale}/admin/notifications`}
                       onClick={() => setIsNotificationsOpen(false)}
@@ -356,9 +409,10 @@ export default function AdminHeader() {
                     >
                       {isAr ? 'إرسال أول إشعار للطلاب' : 'Send notification to students'}
                     </Link>
+                    )}
                   </div>
                 ) : (
-                  displayedNotifications.slice(0, 30).map((item) => {
+                  showSent && displayedNotifications.slice(0, 30).map((item) => {
                     const isRead = readIds.includes(item._id);
                     const loc = getLocalizedNotification(item, isAr);
                     const cleanBody = (loc.body || '').replace(/\s*\(undefined\)/g, '').trim();
@@ -400,6 +454,7 @@ export default function AdminHeader() {
                             <span className="capitalize text-[9px] font-semibold text-muted-foreground">
                               {item.deliveryStatus || 'sent'}
                             </span>
+                            {canDeleteSent && (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -412,6 +467,7 @@ export default function AdminHeader() {
                             >
                               <Trash2 className="h-3 w-3" />
                             </button>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -420,7 +476,7 @@ export default function AdminHeader() {
                 )}
               </div>
 
-              {notifications.length > 0 && (
+              {showSent && notifications.length > 0 && (
                 <div className="pt-3 border-t border-border/70 mt-auto">
                   <Link
                     href={`/${locale}/admin/notifications`}

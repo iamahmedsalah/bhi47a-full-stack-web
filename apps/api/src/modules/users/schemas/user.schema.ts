@@ -124,6 +124,9 @@ export class User {
   @Prop({ type: Boolean, default: true, select: false })
   workflowPermissionsInitialized?: boolean;
 
+  @Prop({ type: Boolean, select: false })
+  controlDeanScopeInitialized?: boolean;
+
   @Prop({
     type: [
       { _id: false, courseId: String, academicYear: String, semester: String },

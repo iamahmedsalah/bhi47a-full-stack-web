@@ -994,6 +994,46 @@ describe('Staff management security contracts', () => {
       );
     });
 
+    it('backfills dean scope once without overriding a subsequent manual revocation', async () => {
+      const account = { permissions: [] as string[], initialized: false };
+      const updateMany = jest.fn(
+        (filter: {
+          staffType?: string;
+          controlDeanScopeInitialized?: unknown;
+        }) => {
+          if (
+            filter.staffType === 'dean' &&
+            filter.controlDeanScopeInitialized &&
+            !account.initialized
+          ) {
+            account.permissions.push(PERMISSIONS.CONTROL_SCOPE_ALL);
+            account.initialized = true;
+          }
+          return Promise.resolve({ modifiedCount: 0 });
+        },
+      );
+      const service = new StaffManagementService(
+        { updateMany } as never,
+        {} as never,
+      );
+      await service.onModuleInit();
+      expect(account.permissions).toEqual([PERMISSIONS.CONTROL_SCOPE_ALL]);
+      expect(updateMany).toHaveBeenCalledWith(
+        {
+          role: 'staff',
+          staffType: 'dean',
+          controlDeanScopeInitialized: { $ne: true },
+        },
+        {
+          $set: { controlDeanScopeInitialized: true },
+          $addToSet: { permissions: PERMISSIONS.CONTROL_SCOPE_ALL },
+        },
+      );
+      account.permissions = [];
+      await service.onModuleInit();
+      expect(account.permissions).toEqual([]);
+    });
+
     it('creates dean and control accounts with dedicated governance defaults and protects them from non-admin staff', async () => {
       const actor = '507f1f77bcf86cd799439012';
       let currentDoc: Record<string, unknown> | null = null;

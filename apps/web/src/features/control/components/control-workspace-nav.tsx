@@ -4,6 +4,7 @@ import Link from "next/link";
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import {
   Bell,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   FileCheck2,
@@ -20,6 +21,7 @@ interface ControlWorkspaceNavProps {
   petitionCount?: number;
   petitionLabel?: string;
   onBulkLock?: () => void;
+  onBulkApprove?: () => void;
 }
 
 export function ControlWorkspaceNav({
@@ -30,6 +32,7 @@ export function ControlWorkspaceNav({
   petitionCount = 0,
   petitionLabel,
   onBulkLock,
+  onBulkApprove,
 }: ControlWorkspaceNavProps) {
   const isAr = locale === "ar";
   const sheetsLabel = isAr ? "كشوف الكنترول" : "Control Sheets";
@@ -81,7 +84,7 @@ export function ControlWorkspaceNav({
             </Link>
           </Button>
         )}
-        {onBulkLock && (
+        {(onBulkLock || onBulkApprove) && (
           <Menu.Root dir={isAr ? "rtl" : "ltr"}>
             <Menu.Trigger asChild>
               <Button variant="outline">
@@ -95,15 +98,26 @@ export function ControlWorkspaceNav({
                 sideOffset={6}
                 className="z-50 min-w-56 rounded-xl border bg-popover p-1.5 shadow-lg"
               >
-                <Menu.Item
-                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-sm outline-none data-[highlighted]:bg-primary/10 data-[highlighted]:text-primary"
-                  onSelect={onBulkLock}
-                >
-                  <Lock className="size-4" aria-hidden="true" />
-                  {isAr
-                    ? "إدارة قفل الكنترول الجماعي"
-                    : "Bulk Lock / Unlock Control"}
-                </Menu.Item>
+                {onBulkLock && (
+                  <Menu.Item
+                    className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-sm outline-none data-[highlighted]:bg-primary/10 data-[highlighted]:text-primary"
+                    onSelect={onBulkLock}
+                  >
+                    <Lock className="size-4" aria-hidden="true" />
+                    {isAr
+                      ? "إدارة قفل الكنترول الجماعي"
+                      : "Bulk Lock / Unlock Control"}
+                  </Menu.Item>
+                )}
+                {onBulkApprove && (
+                  <Menu.Item
+                    className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-sm outline-none data-[highlighted]:bg-primary/10 data-[highlighted]:text-primary"
+                    onSelect={onBulkApprove}
+                  >
+                    <CheckCircle2 className="size-4" aria-hidden="true" />
+                    {isAr ? "اعتماد الكشوف جماعيًا" : "Bulk sheet approval"}
+                  </Menu.Item>
+                )}
               </Menu.Content>
             </Menu.Portal>
           </Menu.Root>

@@ -143,6 +143,7 @@ export class StaffManagementService implements OnModuleInit {
     await this.initializePortalPermissionDefaults();
     await this.initializeWorkflowPermissions();
     await this.separateControlOfficerPermissions();
+    await this.initializeDeanControlScope();
     if (!this.courseAssignments) return;
     try {
       const count = await this.courseAssignments.restoreStoredCourseGrants(
@@ -268,6 +269,21 @@ export class StaffManagementService implements OnModuleInit {
         permissions: { $in: CONTROL_OFFICER_REMOVED_PERMISSIONS },
       },
       { $pull: { permissions: { $in: CONTROL_OFFICER_REMOVED_PERMISSIONS } } },
+    );
+  }
+
+  private async initializeDeanControlScope() {
+    if (typeof this.users.updateMany !== 'function') return;
+    await this.users.updateMany(
+      {
+        role: 'staff',
+        staffType: 'dean',
+        controlDeanScopeInitialized: { $ne: true },
+      },
+      {
+        $addToSet: { permissions: PERMISSIONS.CONTROL_SCOPE_ALL },
+        $set: { controlDeanScopeInitialized: true },
+      },
     );
   }
 
@@ -469,7 +485,9 @@ export class StaffManagementService implements OnModuleInit {
       ? basePermissions.filter((permission) =>
           isAllowedControlPermission(staffType, permission),
         )
-      : basePermissions;
+      : staffType === 'dean'
+        ? [...new Set([...basePermissions, PERMISSIONS.CONTROL_SCOPE_ALL])]
+        : basePermissions;
     const controlCourseScopes = await this.validateControlCourseScopes(
       staffType,
       dto.controlCourseScopes,
@@ -502,6 +520,7 @@ export class StaffManagementService implements OnModuleInit {
         passwordHash,
         mustChangePassword: true,
         permissions,
+        ...(staffType === 'dean' ? { controlDeanScopeInitialized: true } : {}),
         ...(controlCourseScopes !== undefined ? { controlCourseScopes } : {}),
         ...(staffType === 'doctor'
           ? { controlEntryDefaultsInitialized: true }
@@ -699,6 +718,22 @@ export class StaffManagementService implements OnModuleInit {
         ]),
       ];
     }
+    const appointedDean =
+      effectiveStaffType === 'dean' && current.staffType !== 'dean';
+    if (appointedDean) {
+      resolvedPermissions = [
+        ...new Set([
+          ...(resolvedPermissions ?? current.permissions ?? []),
+          PERMISSIONS.CONTROL_SCOPE_ALL,
+        ]),
+      ];
+    } else if (current.staffType === 'dean' && effectiveStaffType !== 'dean') {
+      resolvedPermissions = (
+        resolvedPermissions ??
+        current.permissions ??
+        []
+      ).filter((permission) => permission !== PERMISSIONS.CONTROL_SCOPE_ALL);
+    }
     const changes: Record<string, { from: unknown; to: unknown }> = {};
     const nextValues = {
       ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
@@ -718,6 +753,7 @@ export class StaffManagementService implements OnModuleInit {
         ? { controlCourseScopes: [] }
         : {}),
       ...(initializedDoctor ? { controlEntryDefaultsInitialized: true } : {}),
+      ...(appointedDean ? { controlDeanScopeInitialized: true } : {}),
       ...(resolvedPermissions !== undefined
         ? { permissions: resolvedPermissions }
         : {}),

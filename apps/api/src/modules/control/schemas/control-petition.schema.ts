@@ -162,6 +162,8 @@ export const ControlPetitionSchema =
 
 ControlPetitionSchema.index({ status: 1, createdAt: -1 });
 ControlPetitionSchema.index({ sheetId: 1, createdAt: -1 });
+ControlPetitionSchema.index({ requestedAt: 1, _id: 1 });
+ControlPetitionSchema.index({ requestedBy: 1, reviewedAt: 1, _id: 1 });
 ControlPetitionSchema.index({
   requestedBy: 1,
   status: 1,

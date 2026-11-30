@@ -54,6 +54,29 @@ export class ControlTermQueryDto {
   level?: CourseLevel;
 }
 
+export class BulkApprovalSheetDto {
+  @IsMongoId()
+  sheetId!: string;
+
+  @IsInt()
+  @Min(0)
+  expectedRevision!: number;
+}
+
+export class BulkApproveControlSheetsDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => BulkApprovalSheetDto)
+  sheets!: BulkApprovalSheetDto[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
+
 export class ControlTemplateQueryDto {
   @IsIn(CONTROL_COMPONENT_KEYS)
   component!: ControlComponentKey;

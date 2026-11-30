@@ -607,7 +607,7 @@ function ControlPetitionsContent() {
                 key: "mine",
                 labelAr: "طلباتي المقدّمة",
                 labelEn: "My Submitted Petitions",
-                badge: summary?.unreadDecisionsCount ?? 0,
+                badge: summary?.mySubmittedCount ?? 0,
               },
             ].map((tab) => (
               <button
@@ -622,7 +622,7 @@ function ControlPetitionsContent() {
                 )}
               >
                 <span>{isAr ? tab.labelAr : tab.labelEn}</span>
-                {tab.badge !== null && tab.badge > 0 && (
+                {tab.badge !== null && (tab.key === "mine" || tab.badge > 0) && (
                   <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground">
                     {tab.badge}
                   </span>

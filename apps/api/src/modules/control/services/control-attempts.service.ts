@@ -41,6 +41,10 @@ export class ControlAttemptsService {
   ) {
     return this.store.approve(scope, sheetId, actorId, digest, keep, session);
   }
+  async requiresApprovalReview(scope: ControlSheet, session: ClientSession) {
+    return (await this.store.preview(scope, session)).comparisons.length > 0;
+  }
+
   async preview(user: AuthenticatedUser, sheetId: string, page: number) {
     this.access.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_VIEW);
     const capabilities = this.access.getCapabilities(user);

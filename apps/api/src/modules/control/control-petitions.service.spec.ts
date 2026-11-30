@@ -135,7 +135,9 @@ describe('ControlPetitionsService', () => {
           return Promise.resolve({ modifiedCount: target ? 1 : 0 });
         },
       ),
-      countDocuments: jest.fn(() => Promise.resolve(storedPetitions.length)),
+      countDocuments: jest.fn((_filter: Record<string, unknown>) =>
+        Promise.resolve(storedPetitions.length),
+      ),
     };
 
     const sheetModel = {
@@ -269,6 +271,39 @@ describe('ControlPetitionsService', () => {
       auditModel,
     };
   }
+
+  it('counts all requests by the current user in the selected term independently of unread decisions', async () => {
+    const ctx = buildContext();
+    jest.spyOn(ctx.access, 'petitionScope').mockResolvedValue({ courseId });
+    const requester = {
+      _id: controlHeadId,
+      role: 'staff' as const,
+      name: 'Control head',
+      permissions: [
+        PERMISSIONS.CONTROL_ACCESS,
+        PERMISSIONS.CONTROL_PETITIONS_CREATE,
+      ],
+      mustChangePassword: false,
+      tokenVersion: 1,
+    };
+    ctx.petitionModel.countDocuments.mockImplementation((filter) =>
+      Promise.resolve('status' in filter ? 2 : 37),
+    );
+    const result = await ctx.service.getSummary(requester, {
+      academicYear: '2026-2027',
+      semester: 'first',
+    });
+    expect(result).toMatchObject({
+      mySubmittedCount: 37,
+      unreadDecisionsCount: 2,
+    });
+    expect(ctx.petitionModel.countDocuments).toHaveBeenCalledWith({
+      courseId,
+      academicYear: '2026-2027',
+      semester: 'first',
+      requestedBy: new Types.ObjectId(controlHeadId),
+    });
+  });
 
   it('aggregates course counts across pages for an approver with no creation permission', async () => {
     const ctx = buildContext();
