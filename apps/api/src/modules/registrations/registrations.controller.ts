@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  GoneException,
   Param,
   Patch,
   Post,
@@ -20,7 +21,8 @@ import type { AuthenticatedUser } from '../auth/types/authenticated-request';
 import { ParseObjectIdPipe } from '../../common/pipes/parse-objectid.pipe';
 import {
   AdminProxyRegistrationDto,
-  AutoRegisterFirstYearDto,
+  LevelOneRegistrationScopeDto,
+  RegisterLevelOneDto,
   CreateAcademicYearDto,
   CreateGpaRegistrationRuleDto,
   QueryAdvisingRequestDto,
@@ -277,19 +279,27 @@ export class RegistrationsController {
 
   @Post('admin/registrations/auto-register-first-year')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.REGISTRATION_PROXY)
-  @ApiOperation({
-    summary:
-      'Automated First-Year Course Registration: automatically enrolls Level 1 students in semester courses',
-  })
-  autoRegisterFirstYear(
-    @CurrentUser() user: AuthenticatedUser,
-    @Body() dto: AutoRegisterFirstYearDto,
-  ) {
-    return this.registrationsService.autoRegisterFirstYearStudents(
-      dto,
-      user._id,
+  retiredAutoRegistration() {
+    throw new GoneException(
+      'Automatic Level 1 course registration has been disabled',
     );
+  }
+
+  @Post('admin/registrations/level-one/options')
+  @Roles('admin', 'staff')
+  @RequirePermissions(PERMISSIONS.REGISTRATION_LEVEL_ONE_REGISTER)
+  levelOneRegistrationOptions(@Body() dto: LevelOneRegistrationScopeDto) {
+    return this.registrationsService.levelOneRegistrationOptions(dto);
+  }
+
+  @Post('admin/registrations/level-one')
+  @Roles('admin', 'staff')
+  @RequirePermissions(PERMISSIONS.REGISTRATION_LEVEL_ONE_REGISTER)
+  registerLevelOne(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: RegisterLevelOneDto,
+  ) {
+    return this.registrationsService.registerLevelOne(dto, user._id);
   }
 
   @Get('admin/registrations/roster')
@@ -324,6 +334,7 @@ export class RegistrationsController {
   @RequireAnyPermissions(
     PERMISSIONS.REGISTRATION_READ,
     PERMISSIONS.REGISTRATION_WRITE,
+    PERMISSIONS.REGISTRATION_LEVEL_ONE_REGISTER,
     PERMISSIONS.STUDENTS_WRITE,
     PERMISSIONS.COURSES_STUDENT_ENROLLMENT_MANAGE,
     PERMISSIONS.EXAM_SCHEDULES_WRITE,

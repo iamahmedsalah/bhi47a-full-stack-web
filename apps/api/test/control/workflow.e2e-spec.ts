@@ -1128,6 +1128,38 @@ describe('Control real replica-set persistence, approval and Grades visibility',
       midterm: 'APPROVED',
       final: 'APPROVED',
     });
+    const beforePreview =
+      await connection.models.StudentAcademicProfile.findOne({
+        studentId,
+      }).lean();
+    const previousWindow = windowOpen;
+    windowOpen = true;
+    try {
+      const studentPreview = await grades.previewStudentRelease({
+        academicYear: scope.academicYear,
+        semester: scope.semester,
+        courseCode: scope.courseCode,
+        examType: scope.examType,
+        studentCode: 'SYNTH260001',
+        releaseDigests: preview.releaseDigests,
+      });
+      expect(
+        studentPreview.grades.find((grade) => grade.examType === 'final'),
+      ).toMatchObject({ officialResult: { official: true, total: 80 } });
+      expect(studentPreview.academic.completedCreditHours).toBe(3);
+      expect(
+        (await grades.findStudentResults(String(studentId))).some(
+          (grade) => grade.examType === 'final',
+        ),
+      ).toBe(false);
+      expect(
+        await connection.models.StudentAcademicProfile.findOne({
+          studentId,
+        }).lean(),
+      ).toEqual(beforePreview);
+    } finally {
+      windowOpen = previousWindow;
+    }
     await grades.publishGrades(
       { ...scope, releaseDigests: preview.releaseDigests },
       reviewer._id,

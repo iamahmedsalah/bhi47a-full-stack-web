@@ -45,6 +45,7 @@ import {
 import { listControlCourses } from "@/features/control/api";
 import { publishGradesBulk } from "../api";
 import type { Semester } from "@student-portal/shared";
+import { StudentReleasePreviewDialog } from "./student-release-preview-dialog";
 
 interface Preview {
   sheets: Array<{
@@ -101,6 +102,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
     return value === "midterm" || value === "coursework" ? value : "final";
   });
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [studentPreviewOpen, setStudentPreviewOpen] = useState(false);
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [history, setHistory] = useState<History | null>(null);
   const [busy, setBusy] = useState(false);
@@ -183,6 +185,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
   };
   const reset = () => {
     setPreview(null);
+    setStudentPreviewOpen(false);
     setPolicy(null);
     setHistory(null);
     setError("");
@@ -704,6 +707,20 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
           ))}
           <p>{t("windowNote")}</p>
         </div>
+      )}
+      {Boolean(preview?.sheets.length) && (
+        <Button variant="outline" onClick={() => setStudentPreviewOpen(true)} disabled={busy}>
+          <Eye className="h-4 w-4" />
+          {t("studentPreview.title")}
+        </Button>
+      )}
+      {preview && studentPreviewOpen && (
+        <StudentReleasePreviewDialog
+          locale={locale === "ar" ? "ar" : "en"}
+          scope={scope}
+          releaseDigests={preview.releaseDigests}
+          onClose={() => setStudentPreviewOpen(false)}
+        />
       )}
       {policy && (
         <div className="rounded-xl border p-3 grid gap-3 sm:grid-cols-3">

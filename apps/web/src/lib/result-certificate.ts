@@ -25,6 +25,7 @@ export interface ResultCertificateData {
   overallGradeName?: string;
   passedCourses: number;
   finalizedCourses: number;
+  showCumulativeSummary?: boolean;
   courses: ResultCertificateCourse[];
   visibleComponents?: { midterm: boolean; final: boolean; total: boolean };
   issuedAt: string;
@@ -569,20 +570,27 @@ ${data.visibleComponents?.total !== false ? `        <td style="font-family: mon
         </section>
 
 ${
-  data.visibleComponents?.total !== false
+  data.visibleComponents?.total !== false || data.showCumulativeSummary
     ? `        <section class="summary-band">
+          ${data.showCumulativeSummary !== false ? `
           <div class="summary-tile primary-tile">
             <span class="sum-label">${escapeHtml(copy.gpa)}</span>
             <span class="sum-val" style="font-family: monospace;">${data.gpa === null ? "—" : `${data.gpa.toFixed(2)} / 4.00`}</span>
           </div>
+          ` : ""}
+          ${data.visibleComponents?.total !== false ? `
           <div class="summary-tile primary-tile">
             <span class="sum-label">${escapeHtml(copy.percentage)}</span>
             <span class="sum-val" style="font-family: monospace;">${data.percentage === null ? "—" : `${data.percentage}%`}</span>
           </div>
+          ` : ""}
+          ${data.showCumulativeSummary !== false ? `
           <div class="summary-tile accent-tile">
             <span class="sum-label">${escapeHtml(copy.overallGrade)}</span>
             <span class="sum-val">${escapeHtml(data.overallGradeLetter || "—")} <small style="font-size: 10px; font-weight: 700;">${escapeHtml(data.overallGradeName ? `(${data.overallGradeName})` : "")}</small></span>
           </div>
+          ` : ""}
+          ${data.visibleComponents?.total !== false ? `
           <div class="summary-tile">
             <span class="sum-label">${escapeHtml(copy.marks)}</span>
             <span class="sum-val" style="font-family: monospace; font-size: 11px;">${data.finalizedCourses ? `${data.totalAcquired} / ${data.totalMax}` : "—"}</span>
@@ -591,6 +599,7 @@ ${
             <span class="sum-label">${escapeHtml(copy.passed)}</span>
             <span class="sum-val" style="font-family: monospace;">${data.finalizedCourses ? `${data.passedCourses} / ${data.finalizedCourses}` : "—"}</span>
           </div>
+          ` : ""}
         </section>
 
 `

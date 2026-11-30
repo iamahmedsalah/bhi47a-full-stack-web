@@ -31,8 +31,6 @@ describe('student import credential preservation', () => {
       {} as never,
       {} as never,
       {} as never,
-      {} as never,
-      {} as never,
       {
         assertImportOwnership: jest.fn().mockResolvedValue(undefined),
         recordImport: jest.fn(),

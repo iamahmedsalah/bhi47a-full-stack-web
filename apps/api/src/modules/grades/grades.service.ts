@@ -1,11 +1,17 @@
-import { ControlReleaseStore } from './control-release.store';
+import {
+  ControlReleaseStore,
+  type ReleasePreview,
+} from './control-release.store';
 import {
   canFinalizeEnrollment,
   canViewAdmissionResult,
   provisionalPolicies,
 } from '../admissions/enrollment-policy';
 import { randomUUID } from 'node:crypto';
-import type { ResultPolicy } from '../control/utils/official-result.util';
+import type {
+  evaluateOfficialResult,
+  ResultPolicy,
+} from '../control/utils/official-result.util';
 import { ConflictException, BadRequestException } from '@nestjs/common';
 import {
   GradeAuditLog,
@@ -29,6 +35,7 @@ import {
   SaveGradeDto,
   QueryGradeDto,
   PublishGradesDto,
+  PreviewStudentReleaseDto,
   UpdateGradesSettingsDto,
   ResetControlCourseDto,
 } from './dto/grade.dto';
@@ -54,6 +61,7 @@ import {
 } from '../complaints/schemas/system-settings.schema';
 import { mergeAcademicCourseProgress } from '../registrations/utils/academic-course-progress.util';
 import { evaluateAcademicProgression } from './utils/academic-level-progression.util';
+import { publishedLegacyOutcomes } from './utils/published-legacy-outcomes.util';
 import {
   calculateGradeScale,
   type CourseLevel,
@@ -67,6 +75,57 @@ import {
   shouldRunStartupTasks,
   shouldRunQueueWorkers,
 } from '../../common/utils/runtime.util';
+
+type PublishedResult = Pick<
+  ReturnType<typeof evaluateOfficialResult>,
+  | 'official'
+  | 'complete'
+  | 'total'
+  | 'totalMax'
+  | 'percentage'
+  | 'passed'
+  | 'gradePoints'
+  | 'letterGrade'
+>;
+
+export interface StudentResultRow extends Grade {
+  officialResult?: PublishedResult;
+  creditHours: number;
+  academicLevel: CourseLevel;
+  courseNameAr?: string;
+  courseNameEn?: string;
+}
+
+export interface StudentResultsStatus {
+  visibleExamTypes?: Array<'midterm' | 'final'>;
+  isOpen: boolean;
+  reason?:
+    | 'system_closed'
+    | 'not_started'
+    | 'ended'
+    | 'level_not_published'
+    | 'tuition_blocked'
+    | 'student_blocked';
+  openAt?: string;
+  closeAt?: string;
+  studentLevel: string;
+  isLevelPublished: boolean;
+  visibilityVersion?: string;
+  provisional?: boolean;
+}
+
+export interface StudentReleasePreview {
+  student: { name: string; nameAr?: string; code: string };
+  status: StudentResultsStatus;
+  simulatedWindow: boolean;
+  grades: StudentResultRow[];
+  academic: {
+    level: string;
+    gpa?: number;
+    completedCreditHours?: number;
+    academicWarnings?: number;
+  };
+}
 
 @Injectable()
 export class GradesService implements OnModuleInit {
@@ -142,11 +201,46 @@ export class GradesService implements OnModuleInit {
         .sort({ createdAt: 1 })
         .limit(25)
         .toArray();
-      const students = [...new Set(jobs.map((j) => String(j.studentId)))];
-      const finalStudents = await this.gradeModel.db
-        .collection('control_academic_baselines')
-        .find({ _id: { $in: students.map((id) => new Types.ObjectId(id)) } })
-        .toArray();
+      const legacyReleaseIds = jobs
+        .filter((job) => job.academic === undefined)
+        .map((job) => job.releaseId);
+      const legacyReleases = legacyReleaseIds.length
+        ? await this.gradeModel.db
+            .collection('control_releases')
+            .find({
+              _id: { $in: legacyReleaseIds },
+            })
+            .project({ 'scope.component': 1 })
+            .toArray()
+        : [];
+      const legacyComponents = new Map(
+        legacyReleases.map((release) => [
+          String(release._id),
+          release.scope.component,
+        ]),
+      );
+      const students = [
+        ...new Set(
+          jobs
+            .filter(
+              (job) =>
+                job.academic === true ||
+                (job.academic === undefined &&
+                  // Older reset entries have no release document.
+                  (legacyComponents.get(String(job.releaseId)) ?? 'final') ===
+                    'final'),
+            )
+            .map((job) => String(job.studentId)),
+        ),
+      ];
+      const finalStudents = students.length
+        ? await this.gradeModel.db
+            .collection('control_academic_baselines')
+            .find({
+              _id: { $in: students.map((id) => new Types.ObjectId(id)) },
+            })
+            .toArray()
+        : [];
       if (finalStudents.length)
         await this.syncPublishedAcademicProgress(
           finalStudents.map((b) => String(b._id)),
@@ -295,6 +389,7 @@ export class GradesService implements OnModuleInit {
       dryRun?: boolean;
       maxAllowedCarriedCourses?: number;
       promoteLevels?: boolean;
+      previewReleases?: ReleasePreview[];
     },
   ) {
     const uniqueIds = [
@@ -313,36 +408,51 @@ export class GradesService implements OnModuleInit {
     );
 
     const objectIds = uniqueIds.map((id) => new Types.ObjectId(id));
-    const [allAcademics, allProfiles, allGrades, allUsers] = await Promise.all([
-      this.studentAcademicProfileModel.find({ studentId: { $in: objectIds } }),
-      this.studentProfileModel.find({ userId: { $in: objectIds } }),
-      this.gradeModel
-        .find({
+    const [allAcademics, allProfiles, legacyGrades, allUsers] =
+      await Promise.all([
+        this.studentAcademicProfileModel.find({
           studentId: { $in: objectIds },
-          isPublished: true,
-          status: { $ne: 'withheld' },
-          controlManaged: { $ne: true },
-          $or: [
-            { controlManaged: { $ne: true } },
-            {
-              $expr: { $eq: ['$controlApprovedRev', { $ifNull: ['$rev', 0] }] },
-            },
-          ],
-        })
-        .lean(),
-      this.userModel
-        .find({ _id: { $in: objectIds } })
-        .select('name studentCode')
-        .lean(),
-    ]);
+        }),
+        this.studentProfileModel.find({ userId: { $in: objectIds } }),
+        this.gradeModel
+          .find({
+            studentId: { $in: objectIds },
+            isPublished: true,
+            cleared: { $ne: true },
+            status: { $ne: 'withheld' },
+            controlManaged: { $ne: true },
+            $or: [
+              { examType: 'final' },
+              {
+                historicalImport: true,
+                examType: { $in: CONTROL_RESULT_EXAM_TYPES },
+              },
+            ],
+          })
+          .lean(),
+        this.userModel
+          .find({ _id: { $in: objectIds } })
+          .select('name studentCode')
+          .lean(),
+      ]);
 
     const baselines = await this.gradeModel.db
       .collection('control_academic_baselines')
       .find({ _id: { $in: objectIds } })
       .toArray();
     const baselineById = new Map(baselines.map((b) => [String(b._id), b]));
+    const allGrades: Array<
+      Grade & {
+        officialResult: ReturnType<typeof evaluateOfficialResult>;
+        retakePolicy?: ResultPolicy['retake'];
+      }
+    > = publishedLegacyOutcomes(legacyGrades);
     for (const studentId of objectIds) {
-      const released = await this.controlReleases.studentMarks(studentId);
+      const released = await this.controlReleases.studentMarks(
+        studentId,
+        undefined,
+        options?.previewReleases,
+      );
       for (const mark of released)
         if (mark.examType === 'final' && mark.officialResult?.official) {
           allGrades.push({
@@ -358,7 +468,7 @@ export class GradesService implements OnModuleInit {
                 semester: mark.semester,
               })
             ).rules.retake,
-          } as unknown as (typeof allGrades)[number]);
+          });
         }
     }
 
@@ -447,34 +557,31 @@ export class GradesService implements OnModuleInit {
         completedCreditsFromList,
       );
 
-      const isDryRun = Boolean(options?.dryRun);
+      const hasFullHistoricalGrades =
+        completedCreditsFromGrades >= completedCredits &&
+        progress.gradedCredits > 0;
+      const finalGpa = hasFullHistoricalGrades
+        ? (progress.calculatedGpa ?? academic?.gpa)
+        : (baseline?.gpa ?? academic?.gpa ?? progress.calculatedGpa);
+      let warningCount: number | undefined = baseline?.academicWarnings;
+      if (
+        typeof finalGpa === 'number' &&
+        (progress.gradedCredits > 0 || finalGpa > 0)
+      ) {
+        warningCount =
+          finalGpa < 2.0
+            ? Math.max(
+                1,
+                baseline
+                  ? 1
+                  : (academic?.academicWarnings ??
+                      studentProfile?.academicWarnings ??
+                      0),
+              )
+            : 0;
+      }
 
-      if (!isDryRun) {
-        const hasFullHistoricalGrades =
-          completedCreditsFromGrades >= completedCredits &&
-          completedCreditsFromGrades > 0;
-        const finalGpa = hasFullHistoricalGrades
-          ? (progress.calculatedGpa ?? academic?.gpa)
-          : (baseline?.gpa ?? academic?.gpa ?? progress.calculatedGpa);
-        let warningCount: number | undefined = baseline?.academicWarnings;
-        if (
-          typeof finalGpa === 'number' &&
-          (progress.gradedCredits > 0 || finalGpa > 0)
-        ) {
-          if (finalGpa < 2.0) {
-            warningCount = Math.max(
-              1,
-              baseline
-                ? 1
-                : (academic?.academicWarnings ??
-                    studentProfile?.academicWarnings ??
-                    0),
-            );
-          } else {
-            warningCount = 0;
-          }
-        }
-
+      if (!options?.dryRun) {
         if (academic) {
           academic.completedCourses = progress.completedCourses;
           academic.failedCourses = progress.failedCourses;
@@ -528,6 +635,12 @@ export class GradesService implements OnModuleInit {
         promoted: wasPromoted,
         willPromote: wasPromoted,
         gpa: progress.calculatedGpa ?? academic?.gpa ?? 0,
+        officialGpa: finalGpa ?? null,
+        academicWarnings:
+          warningCount ??
+          academic?.academicWarnings ??
+          studentProfile?.academicWarnings ??
+          0,
         completedCredits,
         totalFailedCount: progress.failedCourses.length,
         carriedFailedCourseCodes: evaluation.carriedFailedCourses,
@@ -654,7 +767,8 @@ export class GradesService implements OnModuleInit {
     );
 
     if (gradeDoc && gradeDoc.isPublished) {
-      await this.syncPublishedAcademicProgress([gradeDoc.studentId]);
+      if (gradeDoc.examType === 'final')
+        await this.syncPublishedAcademicProgress([gradeDoc.studentId]);
       try {
         const profile = await this.studentProfileModel
           .findOne({ userId: gradeDoc.studentId })
@@ -819,7 +933,11 @@ export class GradesService implements OnModuleInit {
     if (!updated) {
       throw new NotFoundException('الدرجة غير موجودة');
     }
-    await this.syncPublishedAcademicProgress([updated.studentId]);
+    if (
+      updated.examType === 'final' &&
+      (existing.isPublished || updated.isPublished)
+    )
+      await this.syncPublishedAcademicProgress([updated.studentId]);
     return updated;
   }
 
@@ -857,7 +975,12 @@ export class GradesService implements OnModuleInit {
     return this.controlReleases.updatePolicy(sheet, rules, version, actorId);
   }
 
-  async previewControlRelease(dto: PublishGradesDto) {
+  private async controlReleaseSheets(
+    dto: Pick<
+      PublishGradesDto,
+      'academicYear' | 'semester' | 'examType' | 'level' | 'courseCode'
+    >,
+  ) {
     if (dto.examType && !CONTROL_RESULT_EXAM_TYPES.includes(dto.examType)) {
       throw new BadRequestException(
         'Only coursework, midterm and final results are managed here',
@@ -875,6 +998,11 @@ export class GradesService implements OnModuleInit {
     const sheets = await this.controlSheetModel.find(filter).limit(501).lean();
     if (sheets.length > 500)
       throw new ConflictException('Choose a narrower publication scope');
+    return sheets;
+  }
+
+  async previewControlRelease(dto: PublishGradesDto) {
+    const sheets = await this.controlReleaseSheets(dto);
     const items: Array<{
       sheetId: string;
       courseCode: string;
@@ -909,6 +1037,111 @@ export class GradesService implements OnModuleInit {
       releaseDigests: Object.fromEntries(
         items.map((i) => [i.sheetId, i.digest]),
       ),
+    };
+  }
+
+  async previewStudentRelease(
+    dto: PreviewStudentReleaseDto,
+  ): Promise<StudentReleasePreview> {
+    const sheets = await this.controlReleaseSheets(dto);
+    if (
+      !sheets.length ||
+      sheets.length !== Object.keys(dto.releaseDigests).length
+    )
+      throw new ConflictException('Release preview changed; preview again');
+    const student = await this.userModel
+      .findOne({ studentCode: dto.studentCode, role: 'student' })
+      .select('_id name nameAr studentCode')
+      .lean();
+    if (!student) throw new NotFoundException('Student is not in this release');
+
+    const studentId = String(student._id);
+    const drafts: ReleasePreview[] = [];
+    for (let offset = 0; offset < sheets.length; offset += 4) {
+      const batch = await Promise.all(
+        sheets.slice(offset, offset + 4).map(async (sheet) => {
+          const preview = await this.controlReleases.preview(sheet);
+          if (dto.releaseDigests[String(sheet._id)] !== preview.digest)
+            throw new ConflictException(
+              'Release preview changed; preview again',
+            );
+          return {
+            ...preview,
+            marks: preview.marks.filter(
+              (mark) => String(mark.studentId) === studentId,
+            ),
+            results: preview.results.filter(
+              (result) => String(result.studentId) === studentId,
+            ),
+          };
+        }),
+      );
+      drafts.push(...batch);
+    }
+    if (!drafts.some((draft) => draft.marks.length || draft.results.length))
+      throw new NotFoundException('Student is not in this release');
+
+    const liveStatus = await this.getStudentResultsStatus(studentId);
+    const simulateOpenWindow =
+      liveStatus.reason === 'system_closed' ||
+      liveStatus.reason === 'not_started' ||
+      liveStatus.reason === 'ended';
+    const status = simulateOpenWindow
+      ? await this.getStudentResultsStatus(studentId, true)
+      : liveStatus;
+    const grades = status.isOpen
+      ? await this.loadStudentResultRows(
+          studentId,
+          drafts,
+          dto,
+          simulateOpenWindow,
+        )
+      : [];
+    const hasVisibleFinal = grades.some(
+      (grade) => grade.examType === 'final' && grade.officialResult?.official,
+    );
+    let academic: StudentReleasePreview['academic'] = {
+      level: status.studentLevel,
+    };
+    if (hasVisibleFinal && !status.provisional) {
+      if (dto.examType === 'final') {
+        const [projected] = await this.syncPublishedAcademicProgress(
+          [studentId],
+          {
+            dryRun: true,
+            previewReleases: drafts,
+          },
+        );
+        if (projected)
+          academic = {
+            level: projected.academicLevel,
+            gpa: projected.officialGpa ?? undefined,
+            completedCreditHours: projected.completedCredits,
+            academicWarnings: projected.academicWarnings,
+          };
+      } else {
+        const current = await this.studentAcademicProfileModel
+          .findOne({ studentId: student._id })
+          .lean();
+        if (current)
+          academic = {
+            level: status.studentLevel,
+            gpa: current.gpa,
+            completedCreditHours: current.completedCreditHours,
+            academicWarnings: current.academicWarnings,
+          };
+      }
+    }
+    return {
+      student: {
+        name: student.name,
+        nameAr: student.nameAr,
+        code: dto.studentCode,
+      },
+      status,
+      simulatedWindow: simulateOpenWindow,
+      grades,
+      academic,
     };
   }
 
@@ -987,6 +1220,27 @@ export class GradesService implements OnModuleInit {
             { session },
           )
           .toArray();
+        const finalReleaseIds = pointers
+          .filter((pointer) => pointer.scope.component === 'final')
+          .map((pointer) => pointer.releaseId);
+        const finalReleases = finalReleaseIds.length
+          ? await db
+              .collection<{ results: Array<{ studentId: Types.ObjectId }> }>(
+                'control_releases',
+              )
+              .find(
+                { _id: { $in: finalReleaseIds } },
+                { session, projection: { 'results.studentId': 1 } },
+              )
+              .toArray()
+          : [];
+        const finalStudents = new Map(
+          finalReleases.flatMap((release) =>
+            release.results.map(
+              ({ studentId }) => [String(studentId), studentId] as const,
+            ),
+          ),
+        );
         await db
           .collection('control_release_pointers')
           .updateMany(
@@ -1106,9 +1360,12 @@ export class GradesService implements OnModuleInit {
             { session },
           );
         const students = [
-          ...new Map(
-            marks.map((mark) => [String(mark.studentId), mark.studentId]),
-          ).values(),
+          ...new Map([
+            ...marks.map(
+              (mark) => [String(mark.studentId), mark.studentId] as const,
+            ),
+            ...finalStudents,
+          ]).values(),
         ];
         if (students.length)
           await db.collection('control_release_outbox').insertMany(
@@ -1119,6 +1376,7 @@ export class GradesService implements OnModuleInit {
               releaseId: resetId,
               attempts: 0,
               createdAt: now,
+              academic: finalStudents.has(String(studentId)),
             })),
             { session },
           );
@@ -1215,7 +1473,7 @@ export class GradesService implements OnModuleInit {
 
     const affectedGrades = await this.gradeModel
       .find(filter)
-      .select('studentId controlManaged historicalImport')
+      .select('studentId examType controlManaged historicalImport')
       .lean();
     if (affectedGrades.some((g) => g.historicalImport && !g.controlManaged)) {
       throw new ConflictException(
@@ -1370,9 +1628,12 @@ export class GradesService implements OnModuleInit {
       (grade) =>
         !grade.controlManaged && !snapshotGradeIds.has(String(grade._id)),
     );
-    if (legacyAffected.length > 0) {
+    const legacyFinals = legacyAffected.filter(
+      (grade) => grade.examType === 'final',
+    );
+    if (legacyFinals.length > 0) {
       await this.syncPublishedAcademicProgress(
-        legacyAffected.map((grade) => grade.studentId),
+        legacyFinals.map((grade) => grade.studentId),
       );
     }
 
@@ -1538,23 +1799,10 @@ export class GradesService implements OnModuleInit {
     return this.getGradesSettings();
   }
 
-  async getStudentResultsStatus(studentId: string): Promise<{
-    visibleExamTypes?: Array<'midterm' | 'final'>;
-    isOpen: boolean;
-    reason?:
-      | 'system_closed'
-      | 'not_started'
-      | 'ended'
-      | 'level_not_published'
-      | 'tuition_blocked'
-      | 'student_blocked';
-    openAt?: string;
-    closeAt?: string;
-    studentLevel: string;
-    isLevelPublished: boolean;
-    visibilityVersion?: string;
-    provisional?: boolean;
-  }> {
+  async getStudentResultsStatus(
+    studentId: string,
+    simulateOpenWindow = false,
+  ): Promise<StudentResultsStatus> {
     const settings = await this.getGradesSettings();
     const profile = await this.studentProfileModel
       .findOne({ userId: new Types.ObjectId(studentId) })
@@ -1580,7 +1828,7 @@ export class GradesService implements OnModuleInit {
     ];
     const isLevelPublished = publishedLevels.includes(studentLevel);
 
-    if (settings.gradesSystemOpen === false) {
+    if (!simulateOpenWindow && settings.gradesSystemOpen === false) {
       return {
         isOpen: false,
         reason: 'system_closed',
@@ -1593,7 +1841,11 @@ export class GradesService implements OnModuleInit {
     }
 
     const now = new Date();
-    if (settings.gradesOpenAt && now < new Date(settings.gradesOpenAt)) {
+    if (
+      !simulateOpenWindow &&
+      settings.gradesOpenAt &&
+      now < new Date(settings.gradesOpenAt)
+    ) {
       return {
         isOpen: false,
         reason: 'not_started',
@@ -1605,7 +1857,11 @@ export class GradesService implements OnModuleInit {
       };
     }
 
-    if (settings.gradesCloseAt && now >= new Date(settings.gradesCloseAt)) {
+    if (
+      !simulateOpenWindow &&
+      settings.gradesCloseAt &&
+      now >= new Date(settings.gradesCloseAt)
+    ) {
       return {
         isOpen: false,
         reason: 'ended',
@@ -1654,8 +1910,8 @@ export class GradesService implements OnModuleInit {
             settings.gradesPublishedExamTypes ?? STUDENT_RESULT_EXAM_TYPES
           ).includes(type),
       ),
-      openAt: settings.gradesOpenAt,
-      closeAt: settings.gradesCloseAt,
+      openAt: simulateOpenWindow ? undefined : settings.gradesOpenAt,
+      closeAt: simulateOpenWindow ? undefined : settings.gradesCloseAt,
       visibilityVersion,
       studentLevel,
       isLevelPublished,
@@ -1664,21 +1920,20 @@ export class GradesService implements OnModuleInit {
 
   // ─── Student Self Services ───────────────────────────────────────
 
-  async findStudentResults(studentId: string): Promise<
-    Array<
-      Grade & {
-        creditHours: number;
-        academicLevel: CourseLevel;
-        courseNameAr?: string;
-        courseNameEn?: string;
-      }
-    >
-  > {
+  async findStudentResults(studentId: string): Promise<StudentResultRow[]> {
     const status = await this.getStudentResultsStatus(studentId);
     if (!status.isOpen) {
       return [];
     }
+    return this.loadStudentResultRows(studentId);
+  }
 
+  private async loadStudentResultRows(
+    studentId: string,
+    drafts: ReleasePreview[] = [],
+    term?: Pick<PreviewStudentReleaseDto, 'academicYear' | 'semester'>,
+    simulateOpenWindow = false,
+  ): Promise<StudentResultRow[]> {
     // Student reads never mutate GPA/progression. Control midterm/coursework
     // releases are components, not official full-course outcomes.
     const legacyGrades = await this.gradeModel
@@ -1686,6 +1941,9 @@ export class GradesService implements OnModuleInit {
         cleared: { $ne: true },
         examType: { $in: CONTROL_RESULT_EXAM_TYPES },
         studentId: new Types.ObjectId(studentId),
+        ...(term
+          ? { academicYear: term.academicYear, semester: term.semester }
+          : {}),
         isPublished: true,
         status: { $ne: 'withheld' },
         $or: [
@@ -1697,20 +1955,40 @@ export class GradesService implements OnModuleInit {
       .lean();
     const released = await this.controlReleases.studentMarks(
       new Types.ObjectId(studentId),
+      undefined,
+      drafts,
     );
     const controlledScopes =
       await this.controlReleases.managedScopes(legacyGrades);
+    for (const { scope } of drafts)
+      controlledScopes.add(
+        `${String(scope.courseId)}|${scope.academicYear}|${scope.semester}|${scope.component}`,
+      );
+    const visibleLegacy = legacyGrades.filter(
+      (g) =>
+        !controlledScopes.has(
+          `${String(g.courseId)}|${g.academicYear}|${g.semester}|${g.examType}`,
+        ) &&
+        !controlledScopes.has(
+          `${String(g.courseId)}|${g.academicYear}|${g.semester}|final`,
+        ),
+    );
+    const officialLegacyById = new Map(
+      publishedLegacyOutcomes(visibleLegacy).map((grade) => [
+        String(grade._id),
+        grade,
+      ]),
+    );
     const grades = [
-      ...legacyGrades.filter(
-        (g) =>
-          !controlledScopes.has(
-            `${String(g.courseId)}|${g.academicYear}|${g.semester}|${g.examType}`,
-          ) &&
-          !controlledScopes.has(
-            `${String(g.courseId)}|${g.academicYear}|${g.semester}|final`,
-          ),
+      ...visibleLegacy.map(
+        (grade) => officialLegacyById.get(String(grade._id)) ?? grade,
       ),
-      ...released,
+      ...released.filter(
+        (grade) =>
+          !term ||
+          (grade.academicYear === term.academicYear &&
+            grade.semester === term.semester),
+      ),
     ];
     const courseCodes = [...new Set(grades.map((grade) => grade.courseCode))];
     const matchedCourses = courseCodes.length
@@ -1729,7 +2007,12 @@ export class GradesService implements OnModuleInit {
         coursesByCode.get(grade.courseCode.toUpperCase())?.level ??
         '1',
     }));
-    const visible = await this.visibleStudentRows(studentId, enriched);
+    const visible = await this.visibleStudentRows(
+      studentId,
+      enriched,
+      undefined,
+      simulateOpenWindow,
+    );
     return visible.map((grade) => ({
       ...grade,
       creditHours:
@@ -1784,9 +2067,15 @@ export class GradesService implements OnModuleInit {
       grade?: number;
       academicYear?: string;
       semester?: string;
+      officialResult?: PublishedResult;
     },
-  >(studentId: string, rows: T[], examType?: string): Promise<T[]> {
-    const [settings, profile] = await Promise.all([
+  >(
+    studentId: string,
+    rows: T[],
+    examType?: string,
+    simulateOpenWindow = false,
+  ): Promise<T[]> {
+    const [liveSettings, profile] = await Promise.all([
       this.getGradesSettings(),
       this.studentProfileModel
         .findOne({ userId: new Types.ObjectId(studentId) })
@@ -1795,6 +2084,14 @@ export class GradesService implements OnModuleInit {
         )
         .lean(),
     ]);
+    const settings = simulateOpenWindow
+      ? {
+          ...liveSettings,
+          gradesSystemOpen: true,
+          gradesOpenAt: undefined,
+          gradesCloseAt: undefined,
+        }
+      : liveSettings;
     // Match the existing tuition administration block, including manual holds.
     // Visibility overrides and approved releases cannot bypass this gate.
     if (profile?.isBlocked) return [];
@@ -1886,12 +2183,8 @@ export class GradesService implements OnModuleInit {
                     : calculateGradeScale(0, row.status).letter,
               }
             : publicRow;
-        if (
-          'officialResult' in row &&
-          row.officialResult &&
-          typeof row.officialResult === 'object'
-        ) {
-          const outcome = row.officialResult as Record<string, unknown>;
+        if (row.officialResult) {
+          const outcome = row.officialResult;
           // A published final authorizes the official aggregate, not raw coursework.
           // Never return the release's component array to student clients.
           if (row.examType !== 'final')

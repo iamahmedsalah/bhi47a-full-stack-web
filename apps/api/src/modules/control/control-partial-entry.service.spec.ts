@@ -526,6 +526,7 @@ describe('ControlPartialEntryService & Coexistence', () => {
       sheetsService as never,
       schemesService as never,
       { approve: jest.fn().mockResolvedValue(undefined) } as never,
+      { scheduleControlReleases: jest.fn() } as never,
     );
 
     const gradesService = new ControlGradesService(

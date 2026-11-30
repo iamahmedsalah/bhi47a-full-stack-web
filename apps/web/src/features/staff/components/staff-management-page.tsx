@@ -81,6 +81,7 @@ export function StaffManagementPage() {
     "all",
   );
   const [staffType, setStaffType] = useState<"all" | StaffType>("all");
+  const [levelOneHolders, setLevelOneHolders] = useState(false);
   const [viewMode, setViewMode] = useState<"table" | "grid">("grid");
 
   const [formOpen, setFormOpen] = useState(false);
@@ -103,6 +104,7 @@ export function StaffManagementPage() {
     status,
     role: isAdmin ? roleFilter : "staff",
     staffType: roleFilter === "admin" ? undefined : staffType,
+    permission: levelOneHolders ? PERMISSIONS.REGISTRATION_LEVEL_ONE_REGISTER : undefined,
   });
   const mutations = useStaffMutations();
 
@@ -618,6 +620,24 @@ export function StaffManagementPage() {
                 <SelectItem value="all">{t("filters.all")}</SelectItem>
                 <SelectItem value="active">{t("active")}</SelectItem>
                 <SelectItem value="inactive">{t("inactive")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="w-full sm:w-56">
+            <Select
+              value={levelOneHolders ? "level-one" : "all"}
+              onValueChange={(value) => {
+                setLevelOneHolders(value === "level-one");
+                setPage(1);
+              }}
+            >
+              <SelectTrigger aria-label={t("table.permissions")} className="h-9 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent dir={isAr ? "rtl" : "ltr"}>
+                <SelectItem value="all">{t("permissions.allPermissions")}</SelectItem>
+                <SelectItem value="level-one">{t("permissions.labels.registration_level_one_register")}</SelectItem>
               </SelectContent>
             </Select>
           </div>

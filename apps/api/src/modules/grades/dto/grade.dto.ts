@@ -209,6 +209,29 @@ export class HistoricalPublicationScopeDto {
   level!: string;
 }
 
+export class PreviewStudentReleaseDto {
+  @Matches(/^\d{4}-\d{4}$/)
+  academicYear!: string;
+
+  @IsIn(SEMESTER_VALUES)
+  semester!: Semester;
+
+  @IsIn(CONTROL_RESULT_EXAM_TYPES)
+  examType!: ExamType;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  courseCode?: string;
+
+  @IsString()
+  @Matches(/^\S(?:.{0,62}\S)?$/)
+  studentCode!: string;
+
+  @IsObject()
+  releaseDigests!: Record<string, string>;
+}
+
 export class PublishHistoricalGradesDto extends HistoricalPublicationScopeDto {
   @Matches(/^[a-f0-9]{64}$/)
   digest!: string;

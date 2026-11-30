@@ -10,7 +10,11 @@ import {
   Min,
 } from 'class-validator';
 
-import { STAFF_TYPE_VALUES, type StaffType } from '@student-portal/shared';
+import {
+  PERMISSIONS,
+  STAFF_TYPE_VALUES,
+  type StaffType,
+} from '@student-portal/shared';
 
 export class QueryStaffDto {
   @ApiPropertyOptional({ default: 1 })
@@ -51,4 +55,8 @@ export class QueryStaffDto {
   @IsOptional()
   @IsIn(['all', ...STAFF_TYPE_VALUES])
   staffType: 'all' | StaffType = 'all';
+
+  @IsOptional()
+  @IsIn([PERMISSIONS.REGISTRATION_LEVEL_ONE_REGISTER])
+  permission?: typeof PERMISSIONS.REGISTRATION_LEVEL_ONE_REGISTER;
 }

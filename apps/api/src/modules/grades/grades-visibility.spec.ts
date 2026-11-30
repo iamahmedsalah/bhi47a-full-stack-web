@@ -1,17 +1,21 @@
 import {
   ForbiddenException,
   BadRequestException,
+  ConflictException,
+  NotFoundException,
   type ExecutionContext,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import { Types } from 'mongoose';
 import {
   isReleasedGradeVisible,
   type GradeVisibilitySettings,
   PERMISSIONS,
 } from '@student-portal/shared';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { PERMISSIONS_KEY } from '../auth/decorators/permissions.decorator';
 import { GradesController } from './grades.controller';
 import { GradesService } from './grades.service';
 import { PublishGradesDto, UpdateGradesSettingsDto } from './dto/grade.dto';
@@ -19,6 +23,139 @@ import { PublishGradesDto, UpdateGradesSettingsDto } from './dto/grade.dto';
 const student = { level: '1', studentCode: '260001' };
 const midterm = { courseCode: 'CS101', examType: 'midterm' };
 describe('Released grade visibility', () => {
+  it('processes notifications for midterm releases without recalculating academic records', async () => {
+    const midtermStudent = new Types.ObjectId();
+    const finalStudent = new Types.ObjectId();
+    const jobs = [
+      { _id: new Types.ObjectId(), studentId: midtermStudent, academic: false },
+      { _id: new Types.ObjectId(), studentId: finalStudent, academic: true },
+    ];
+    const academicLookup = jest.fn().mockReturnValue({
+      toArray: () => Promise.resolve([{ _id: finalStudent }]),
+    });
+    const collection = (name: string) => {
+      if (name === 'control_reconciliation_leases')
+        return {
+          findOneAndUpdate: () => Promise.resolve({}),
+          deleteOne: () => Promise.resolve({}),
+        };
+      if (name === 'control_release_outbox')
+        return {
+          find: () => ({
+            sort: () => ({
+              limit: () => ({ toArray: () => Promise.resolve(jobs) }),
+            }),
+          }),
+        };
+      return { find: academicLookup };
+    };
+    const sync = jest.fn().mockResolvedValue([]);
+    const flush = jest.fn().mockResolvedValue({});
+    const service = Object.assign(
+      Object.create(GradesService.prototype) as GradesService,
+      {
+        gradeModel: { db: { collection } },
+        syncPublishedAcademicProgress: sync,
+      },
+    );
+    Object.defineProperty(service, 'controlReleases', {
+      value: { flushOutbox: flush },
+    });
+
+    await service.processControlReleases();
+    expect(academicLookup).toHaveBeenCalledWith({
+      _id: { $in: [finalStudent] },
+    });
+    expect(sync).toHaveBeenCalledWith([String(finalStudent)]);
+    expect(flush).toHaveBeenCalledWith(jobs.map((job) => job._id));
+  });
+
+  it('previews only students in the approved digest and calculates projected values without saving', async () => {
+    const studentId = new Types.ObjectId('100000000000000000000001');
+    const sheetId = '100000000000000000000002';
+    const scope = {
+      academicYear: '2026-2027',
+      semester: 'first' as const,
+      examType: 'final' as const,
+    };
+    const dto = {
+      ...scope,
+      studentCode: student.studentCode,
+      releaseDigests: { [sheetId]: 'approved' },
+    };
+    const draft = { digest: 'approved', marks: [{ studentId }], results: [] };
+    const sync = jest.fn().mockResolvedValue([
+      {
+        academicLevel: '1',
+        officialGpa: 3.3,
+        completedCredits: 3,
+        academicWarnings: 0,
+      },
+    ]);
+    const loadRows = jest.fn().mockResolvedValue([
+      {
+        examType: 'final',
+        officialResult: { official: true, total: 80 },
+      },
+    ]);
+    const status = jest
+      .fn()
+      .mockResolvedValueOnce({ isOpen: false, reason: 'system_closed' })
+      .mockResolvedValue({ isOpen: true, studentLevel: '1' });
+    const service = Object.create(GradesService.prototype) as GradesService;
+    Object.assign(service, {
+      userModel: {
+        findOne: () => ({
+          select: () => ({
+            lean: () => Promise.resolve({ _id: studentId, name: 'Student' }),
+          }),
+        }),
+      },
+      controlReleaseSheets: () => Promise.resolve([{ _id: sheetId }]),
+      getStudentResultsStatus: status,
+      syncPublishedAcademicProgress: sync,
+      loadStudentResultRows: loadRows,
+    });
+    Object.defineProperty(service, 'controlReleases', {
+      value: { preview: () => Promise.resolve(draft) },
+    });
+    const handler: unknown = Object.getOwnPropertyDescriptor(
+      GradesController.prototype,
+      'previewStudentRelease',
+    )?.value;
+    if (typeof handler !== 'function')
+      throw new Error('Missing student preview endpoint');
+    expect(Reflect.getMetadata(PERMISSIONS_KEY, handler)).toEqual([
+      PERMISSIONS.GRADES_PUBLISH,
+    ]);
+    await expect(service.previewStudentRelease(dto)).resolves.toMatchObject({
+      simulatedWindow: true,
+      academic: { gpa: 3.3, completedCreditHours: 3 },
+    });
+    expect(status).toHaveBeenLastCalledWith(String(studentId), true);
+    expect(sync).toHaveBeenCalledWith([String(studentId)], {
+      dryRun: true,
+      previewReleases: [draft],
+    });
+    expect(loadRows).toHaveBeenLastCalledWith(
+      String(studentId),
+      [draft],
+      dto,
+      true,
+    );
+    await expect(
+      service.previewStudentRelease({
+        ...dto,
+        releaseDigests: { [sheetId]: 'stale' },
+      }),
+    ).rejects.toThrow(ConflictException);
+    draft.marks = [{ studentId: new Types.ObjectId() }];
+    await expect(service.previewStudentRelease(dto)).rejects.toThrow(
+      NotFoundException,
+    );
+    expect(sync).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects course reset for staff even if all permissions are granted', async () => {
     const service = Object.create(GradesService.prototype) as GradesService;
     await expect(

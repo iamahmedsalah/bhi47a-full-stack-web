@@ -42,6 +42,7 @@ export interface StaffListParams {
   status: "all" | "active" | "inactive";
   role?: "all" | "staff" | "admin";
   staffType?: "all" | StaffType;
+  permission?: Permission;
 }
 
 export interface StaffProfileInput {

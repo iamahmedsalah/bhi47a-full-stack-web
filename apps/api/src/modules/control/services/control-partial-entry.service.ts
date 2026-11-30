@@ -18,6 +18,7 @@ import {
 import type { AuthenticatedUser } from '../../auth/types/authenticated-request';
 import { Grade, type GradeDocument } from '../../grades/schemas/grade.schema';
 import { ControlReleaseStore } from '../../grades/control-release.store';
+import { GradesService } from '../../grades/grades.service';
 import {
   StudentProfile,
   type StudentProfileDocument,
@@ -73,6 +74,7 @@ export class ControlPartialEntryService {
     private readonly sheets: ControlSheetsService,
     private readonly schemes: GradingSchemeService,
     private readonly attempts: ControlAttemptsService,
+    private readonly grades: GradesService,
   ) {}
 
   private computePartialDigest(
@@ -924,8 +926,10 @@ export class ControlPartialEntryService {
 
     const session = await this.sheetModel.db.startSession();
     let eligibilityChanged = false;
+    let activated = false;
     try {
       await session.withTransaction(async () => {
+        activated = false;
         const sheet = await this.sheetModel
           .findById(resolvedId)
           .session(session)
@@ -1077,6 +1081,7 @@ export class ControlPartialEntryService {
               undefined,
               allowedIds,
             );
+            activated = true;
           }
         }
 
@@ -1119,6 +1124,7 @@ export class ControlPartialEntryService {
     }
 
     if (eligibilityChanged) throw new ConflictException('STALE_REVISION');
+    if (activated) this.grades.scheduleControlReleases();
     return this.sheets.getSheet(user, resolvedId);
   }
 }

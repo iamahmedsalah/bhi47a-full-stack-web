@@ -295,7 +295,6 @@ export class GradeImporter implements Importer {
 
     const gradeOps: Parameters<typeof this.gradeModel.bulkWrite>[0] = [];
     const lockCache = new Map<string, boolean>();
-    const affectedStudentIds = new Set<string>();
 
     for (const { row, rowNum } of validRows) {
       const studentCode = String(row.studentCode).trim();
@@ -446,7 +445,6 @@ export class GradeImporter implements Importer {
         });
       }
 
-      affectedStudentIds.add(student._id.toString());
       successCount++;
     }
 
@@ -473,17 +471,6 @@ export class GradeImporter implements Importer {
             err instanceof Error ? err.message : 'خطأ أثناء حفظ الدرجات';
           errors.push(`فشل حفظ الدرجات: ${message}`);
         }
-      }
-      try {
-        await this.gradesService.syncPublishedAcademicProgress(
-          Array.from(affectedStudentIds),
-        );
-      } catch (syncErr: unknown) {
-        const message =
-          syncErr instanceof Error
-            ? syncErr.message
-            : 'تعذر تحديث التقدم الأكاديمي';
-        errors.push(`تنبيه تحديث السجل الأكاديمي: ${message}`);
       }
     }
 

@@ -352,6 +352,16 @@ export class StaffManagementService implements OnModuleInit {
     if (query.status !== 'all') {
       filter.isActive = query.status === 'active';
     }
+    if (query.permission) {
+      filter.$and = [
+        {
+          $or: [
+            { role: 'admin' },
+            { role: 'staff', permissions: query.permission },
+          ],
+        },
+      ];
+    }
     if (query.staffType && query.staffType !== 'all') {
       filter.staffType = query.staffType;
     }

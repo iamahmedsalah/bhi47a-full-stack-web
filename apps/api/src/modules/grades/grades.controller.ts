@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Header,
   Post,
   Patch,
   Delete,
@@ -15,6 +16,7 @@ import {
   SaveGradeDto,
   QueryGradeDto,
   PublishGradesDto,
+  PreviewStudentReleaseDto,
   UpdateGradesSettingsDto,
   RecalculateAcademicProgressDto,
   AuditAcademicWarningsDto,
@@ -48,6 +50,14 @@ export class GradesController {
   @RequirePermissions(PERMISSIONS.GRADES_PUBLISH)
   previewRelease(@Body() dto: PublishGradesDto) {
     return this.gradesService.previewControlRelease(dto);
+  }
+
+  @Post('admin/grades/release-preview/student')
+  @Header('Cache-Control', 'private, no-store')
+  @Roles('admin', 'staff')
+  @RequirePermissions(PERMISSIONS.GRADES_PUBLISH)
+  previewStudentRelease(@Body() dto: PreviewStudentReleaseDto) {
+    return this.gradesService.previewStudentRelease(dto);
   }
 
   @Get('admin/grades/control-release-history/:id')

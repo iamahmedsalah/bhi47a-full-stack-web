@@ -11,6 +11,7 @@ import { FilterQuery, Model, Types } from 'mongoose';
 import { Course, CourseDocument } from '../courses/schemas/course.schema';
 import { AdvisingPlan } from '../academic-advising/schemas/advising-plan.schema';
 import { AdvisingCase } from '../academic-advising/schemas/advising-case.schema';
+import { canFinalizeEnrollment } from '../admissions/enrollment-policy';
 import { Grade, GradeDocument } from '../grades/schemas/grade.schema';
 import { StudentsService } from '../students/students.service';
 import { UsersService } from '../users/users.service';
@@ -37,7 +38,8 @@ import {
 } from '../students/schemas/student-profile.schema';
 import {
   AdminProxyRegistrationDto,
-  AutoRegisterFirstYearDto,
+  LevelOneRegistrationScopeDto,
+  RegisterLevelOneDto,
   CreateAcademicYearDto,
   CreateGpaRegistrationRuleDto,
   QueryAdvisingRequestDto,
@@ -1034,360 +1036,176 @@ export class RegistrationsService {
     return registration;
   }
 
-  /**
-   * Automated First-Year Course Registration:
-   * Automatically enrolls Level 1 ("المستوى الأول") students into all required Level 1 semester courses.
-   */
-  async autoRegisterFirstYearStudents(
-    dto?: AutoRegisterFirstYearDto,
-    actorId?: string,
-  ) {
-    // 1. Resolve active registration term / defaults
-    const activeTerm =
-      (await this.registrationTermModel.findOne({ isCurrent: true }).lean()) ||
-      (await this.registrationTermModel
-        .findOne({ isOpen: true })
-        .sort({ updatedAt: -1, academicYear: -1 })
-        .lean());
+  private async prepareLevelOneRegistration(dto: LevelOneRegistrationScopeDto) {
+    if (!isConsecutiveAcademicYear(dto.academicYear))
+      throw new BadRequestException('Academic year must use consecutive years');
+    await this.assertRegistrationTermOpen(dto.academicYear, dto.semester);
 
-    const targetYear =
-      dto?.academicYear?.trim() || activeTerm?.academicYear || '2026-2027';
-
-    const targetSemester = (dto?.semester ||
-      (activeTerm ? normalizeSemester(activeTerm.semester) : 'first') ||
-      'first') as 'first' | 'second' | 'summer';
-
-    // 2. Build student filter for Level 1 active students
-    const filter: FilterQuery<StudentProfileDocument> = {
-      enrollmentStatus: 'active',
-      $or: [
-        { level: '1' },
-        {
-          level: {
-            $regex: /^(1|الفرقة\s*الأولى|المستوى\s*الأول|first|level\s*1)/i,
-          },
-        },
-      ],
-    };
-
-    if (dto?.studentCodes && dto.studentCodes.length > 0) {
-      const cleanCodes = dto.studentCodes.map((c) => String(c).trim());
-      filter.studentCode = { $in: cleanCodes };
-    }
-
-    if (dto?.department) {
-      filter.department = String(dto.department).trim();
-    }
-
-    const students = await this.studentProfileModel.find(filter).lean();
-    if (students.length === 0) {
-      return {
-        totalEligible: 0,
-        registeredCount: 0,
-        skippedCount: 0,
-        academicYear: targetYear,
-        semester: targetSemester,
-        message: 'لا يوجد طلاب مؤهلين للتسجيل التلقائي في المستوى الأول',
-        results: [],
-      };
-    }
-
-    // 3. Fetch all active level 1 courses
-    const allCourses = await this.courseModel
-      .find({
-        isActive: { $ne: false },
-        $or: [
-          { level: '1' },
-          { academicLevel: '1' },
-          { 'curricula.academicLevel': '1' },
-        ],
-      })
+    const studentCodes = [
+      ...new Set(dto.studentCodes.map((code) => code.trim()).filter(Boolean)),
+    ];
+    if (!studentCodes.length)
+      throw new BadRequestException('Select at least one student');
+    const students = await this.studentProfileModel
+      .find({ studentCode: { $in: studentCodes } })
+      .select(
+        'userId studentCode level department enrollmentStatus officialEnrollmentStatus',
+      )
       .lean();
-
-    let registeredCount = 0;
-    let skippedCount = 0;
-    const results: Array<{
-      studentCode: string;
-      studentName: string;
-      coursesCount: number;
-      courseCodes: string[];
-      status: 'registered' | 'updated' | 'skipped' | 'no_courses';
-      notes?: string;
-    }> = [];
-
-    // Pre-fetch all existing registrations in a single query
-    const studentUserIds = students
-      .map((s) => s.userId)
-      .filter((id) => Boolean(id));
-
-    const existingRegistrations = await this.registrationModel
-      .find({
-        studentId: { $in: studentUserIds },
-        academicYear: targetYear,
-        semester: targetSemester,
-      })
-      .lean();
-
-    const existingMap = new Map<
-      string,
-      (typeof existingRegistrations)[number]
-    >();
-    for (const reg of existingRegistrations) {
-      if (reg.studentId) {
-        existingMap.set(reg.studentId.toString(), reg);
+    const studentsByCode = new Map(
+      students.map((student) => [student.studentCode, student]),
+    );
+    const studentIds = students.flatMap((student) =>
+      student.userId ? [student.userId] : [],
+    );
+    const [registrations, profiles, courses] = await Promise.all([
+      this.registrationModel
+        .find({
+          studentId: { $in: studentIds },
+          academicYear: dto.academicYear,
+          semester: dto.semester,
+        })
+        .select('studentId')
+        .lean(),
+      this.academicProfileModel
+        .find({ studentId: { $in: studentIds } })
+        .select('studentId completedCourses')
+        .lean(),
+      this.courseModel.find({ isActive: { $ne: false } }).lean(),
+    ]);
+    const registeredIds = new Set(
+      registrations.map((item) => String(item.studentId)),
+    );
+    const completedById = new Map(
+      profiles.map((item) => [
+        String(item.studentId),
+        new Set(normalizeCourseCodes(item.completedCourses)),
+      ]),
+    );
+    const candidates = studentCodes.map((studentCode) => {
+      const student = studentsByCode.get(studentCode);
+      if (
+        !student?.userId ||
+        student.enrollmentStatus !== 'active' ||
+        !/^(?:1|١|level[\s_-]*1|first(?:[\s_-]*year)?|(?:المستوى|الفرقة)\s*(?:الأول|الاول|الأولى|الاولى))$/iu.test(
+          student.level?.trim() ?? '',
+        ) ||
+        !canFinalizeEnrollment(student)
+      ) {
+        return { studentCode, status: 'ineligible' as const };
       }
-    }
-
-    const actorObjectId =
-      actorId && Types.ObjectId.isValid(actorId)
-        ? new Types.ObjectId(actorId)
-        : undefined;
-
-    // Cache eligible courses by student department
-    const deptCourseCache = new Map<
-      string,
-      {
-        eligibleCourses: typeof allCourses;
-        courseCodes: string[];
-        totalCreditHours: number;
-      }
-    >();
-
-    const getCoursesForStudent = (sDeptRaw?: string) => {
-      const sDeptKey = (sDeptRaw || '').trim().toLowerCase();
-      const cached = deptCourseCache.get(sDeptKey);
-      if (cached) return cached;
-
-      const eligibleCourses = allCourses.filter((c) => {
-        const cSemester = normalizeSemester(c.semester);
-        const offeredTerms = (c.offeredTerms || []).map((t) =>
-          normalizeSemester(t),
-        );
-        const semesterMatches =
-          cSemester === targetSemester || offeredTerms.includes(targetSemester);
-        if (!semesterMatches) return false;
-
-        // Skip electives for automated first year registration
-        if (c.type === 'elective') return false;
-
-        // Department matching
-        const cDept = (c.department || '').trim().toLowerCase();
-        const sDept = sDeptKey;
-        const isCourseGeneral =
-          !cDept ||
-          cDept === 'عام' ||
-          cDept === 'general' ||
-          cDept === 'all' ||
-          cDept === 'الكل' ||
-          cDept === 'شعبة عامة';
-        const isStudentGeneral =
-          !sDept ||
-          sDept === 'عام' ||
-          sDept === 'general' ||
-          sDept === 'all' ||
-          sDept === 'الكل' ||
-          sDept === 'شعبة عامة';
-
-        if (
-          !isCourseGeneral &&
-          !isStudentGeneral &&
-          !cDept.includes(sDept) &&
-          !sDept.includes(cDept)
-        ) {
-          return false;
-        }
-
-        return true;
-      });
-
-      const courseCodes = eligibleCourses.map((c) => c.code);
-      const totalCreditHours = eligibleCourses.reduce(
-        (sum, c) => sum + (c.creditHours || 3),
-        0,
+      if (registeredIds.has(String(student.userId)))
+        return { studentCode, status: 'existing' as const };
+      const completed =
+        completedById.get(String(student.userId)) ?? new Set<string>();
+      const eligibleCourses = coursesForDepartment(
+        courses,
+        student.department,
+      ).filter(
+        (course) =>
+          course.academicLevel === '1' &&
+          isCourseOfferedForTerm(course, dto.semester) &&
+          !completed.has(course.code.toUpperCase()) &&
+          hasPassedPrerequisites(course, completed),
       );
+      if (eligibleCourses.length === 0)
+        return { studentCode, status: 'no_courses' as const };
+      return {
+        studentCode,
+        status: 'eligible' as const,
+        studentId: student.userId,
+        eligibleCourses,
+      };
+    });
+    return candidates;
+  }
 
-      const entry = { eligibleCourses, courseCodes, totalCreditHours };
-      deptCourseCache.set(sDeptKey, entry);
-      return entry;
-    };
-
-    const registrationOps: Parameters<
-      Model<CourseRegistrationDocument>['bulkWrite']
-    >[0] = [];
-    const academicProfileOps: Parameters<
-      Model<StudentAcademicProfileDocument>['bulkWrite']
-    >[0] = [];
-    const now = new Date();
-
-    for (const student of students) {
-      const studentCode = student.studentCode;
-      const studentName = student.fullName || student.fullNameAr || 'طالب';
-
-      const { eligibleCourses, courseCodes, totalCreditHours } =
-        getCoursesForStudent(student.department);
-
-      if (eligibleCourses.length === 0) {
-        skippedCount++;
-        results.push({
-          studentCode,
-          studentName,
-          coursesCount: 0,
-          courseCodes: [],
-          status: 'no_courses',
-          notes: `لا توجد مقررات للفرقة الأولى في الفصل ${targetSemester}`,
-        });
-        continue;
-      }
-
-      const existing = student.userId
-        ? existingMap.get(student.userId.toString())
-        : undefined;
-
-      if (existing && existing.status === 'approved' && !dto?.forceOverwrite) {
-        skippedCount++;
-        results.push({
-          studentCode,
-          studentName,
-          coursesCount: existing.courses?.length || 0,
-          courseCodes: existing.courses || [],
-          status: 'skipped',
-          notes: 'مسجل بالفعل ومؤكد',
-        });
-        continue;
-      }
-
-      if (existing) {
-        registrationOps.push({
-          updateOne: {
-            filter: { _id: existing._id },
-            update: {
-              $set: {
-                courses: courseCodes,
-                totalCreditHours,
-                source: 'system',
-                status: 'approved',
-                approvedAt: now,
-                approvedBy: actorObjectId,
-                advisorNotes:
-                  'تسجيل تلقائي لطلاب المستوى الأول (Automated First-Year Registration)',
-                printableFormUrl: `/api/registrations/${existing._id.toString()}/print`,
-              },
-            },
-          },
-        });
-
-        registeredCount++;
-        results.push({
-          studentCode,
-          studentName,
-          coursesCount: courseCodes.length,
-          courseCodes,
-          status: 'updated',
-        });
-      } else {
-        const newId = new Types.ObjectId();
-        registrationOps.push({
-          insertOne: {
-            document: {
-              _id: newId,
-              studentId: student.userId,
-              courses: courseCodes,
-              totalCreditHours,
-              source: 'system',
-              status: 'approved',
-              academicYear: targetYear,
-              semester: targetSemester,
-              approvedAt: now,
-              approvedBy: actorObjectId,
-              advisorNotes:
-                'تسجيل تلقائي لطلاب المستوى الأول (Automated First-Year Registration)',
-              editCount: 0,
-              printableFormUrl: `/api/registrations/${newId.toString()}/print`,
-            },
-          },
-        });
-
-        registeredCount++;
-        results.push({
-          studentCode,
-          studentName,
-          coursesCount: courseCodes.length,
-          courseCodes,
-          status: 'registered',
-        });
-      }
-
-      if (student.userId) {
-        academicProfileOps.push({
-          updateOne: {
-            filter: { studentId: student.userId },
-            update: {
-              $set: {
-                academicLevel: '1',
-                semester: targetSemester,
-              },
-              $setOnInsert: {
-                gpa: 0,
-                completedCourses: [],
-                failedCourses: [],
-                lowGradeCourses: [],
-                academicWarnings: 0,
-                isGraduatingThisYear: false,
-                approvedICCourseCompletions: [],
-              },
-            },
-            upsert: true,
-          },
-        });
-      }
-    }
-
-    // Execute bulk writes in chunks of 500 to optimize throughput and keep DB connection healthy
-    const BATCH_SIZE = 500;
-    const maxOps = Math.max(registrationOps.length, academicProfileOps.length);
-    for (let i = 0; i < maxOps; i += BATCH_SIZE) {
-      const regBatch = registrationOps.slice(i, i + BATCH_SIZE);
-      const profileBatch = academicProfileOps.slice(i, i + BATCH_SIZE);
-      await Promise.all([
-        regBatch.length > 0
-          ? this.registrationModel.bulkWrite(regBatch, {
-              ordered: false,
-            })
-          : Promise.resolve(),
-        profileBatch.length > 0
-          ? this.academicProfileModel.bulkWrite(profileBatch, {
-              ordered: false,
-            })
-          : Promise.resolve(),
-      ]);
-    }
-
-    let message = '';
-    if (registeredCount > 0) {
-      message = `تم التسجيل التلقائي بنجاح لـ ${registeredCount} طالب من أصل ${students.length}${
-        skippedCount > 0 ? ` (تم تخطي ${skippedCount} مسجلين مسبقاً)` : ''
-      }`;
-    } else if (skippedCount > 0) {
-      message = `جميع الطلاب (${skippedCount}) مسجلون بالفعل في ${targetYear} (${targetSemester}). يرجى تفعيل خيار إعادة التسجيل لتحديث مقرراتهم.`;
-    } else {
-      message = `لم يتم العثور على مقررات مطابقة للفرقة الأولى في الفصل ${targetSemester}`;
-    }
-
+  async levelOneRegistrationOptions(dto: LevelOneRegistrationScopeDto) {
+    const candidates = await this.prepareLevelOneRegistration(dto);
+    const eligible = candidates.filter((item) => item.status === 'eligible');
+    const courseCodesByStudent = eligible
+      .slice(1)
+      .map(
+        (item) => new Set(item.eligibleCourses.map((course) => course.code)),
+      );
+    const courses = (eligible[0]?.eligibleCourses ?? [])
+      .filter((course) =>
+        courseCodesByStudent.every((codes) => codes.has(course.code)),
+      )
+      .map(({ code, name, nameAr, nameEn, creditHours }) => ({
+        code,
+        name,
+        nameAr,
+        nameEn,
+        creditHours,
+      }))
+      .sort((a, b) => a.code.localeCompare(b.code));
     return {
-      totalEligible: students.length,
-      registeredCount,
-      skippedCount,
-      academicYear: targetYear,
-      semester: targetSemester,
-      message,
-      results,
+      courses,
+      students: candidates.map(({ studentCode, status }) => ({
+        studentCode,
+        status,
+      })),
     };
   }
 
-  /**
-   * Student Registration Roster for Admin:
-   * Returns all students with their registration status for the active term.
-   */
+  async registerLevelOne(dto: RegisterLevelOneDto, actorId: string) {
+    const courseCodes = normalizeCourseCodes(dto.courseCodes);
+    if (!courseCodes.length)
+      throw new BadRequestException('Select at least one course');
+    const candidates = await this.prepareLevelOneRegistration(dto);
+    const limits = getRegistrationSelectionLimits(dto.semester);
+    const approvedBy = new Types.ObjectId(actorId);
+    const approvedAt = new Date();
+    const results: Array<{ studentCode: string; status: string }> = [];
+    for (let offset = 0; offset < candidates.length; offset += 20) {
+      const batch = await Promise.all(
+        candidates.slice(offset, offset + 20).map(async (item) => {
+          const { studentCode, status } = item;
+          if (status !== 'eligible') return { studentCode, status };
+
+          const selected = item.eligibleCourses.filter((course) =>
+            courseCodes.includes(course.code.toUpperCase()),
+          );
+          if (selected.length !== courseCodes.length)
+            return { studentCode, status: 'invalid_courses' };
+          const totalCreditHours = selected.reduce(
+            (sum, course) => sum + (course.creditHours ?? 0),
+            0,
+          );
+          if (
+            totalCreditHours > limits.maxCreditHours ||
+            selected.length > limits.maxCourses
+          )
+            return { studentCode, status: 'limits_exceeded' };
+          const id = new Types.ObjectId();
+          try {
+            await this.registrationModel.create({
+              _id: id,
+              studentId: item.studentId,
+              academicYear: dto.academicYear,
+              semester: dto.semester,
+              courses: courseCodes,
+              totalCreditHours,
+              source: 'advisor',
+              status: 'approved',
+              approvedBy,
+              approvedAt,
+              printableFormUrl: `/api/registrations/${id.toString()}/print`,
+            });
+          } catch (error) {
+            if ((error as { code?: number }).code === 11000)
+              return { studentCode, status: 'existing' };
+            throw error;
+          }
+          return { studentCode, status: 'registered' };
+        }),
+      );
+      results.push(...batch);
+    }
+    return { results };
+  }
+
   async getStudentRegistrationRoster(query: QueryRegistrationDto) {
     const { page, limit, skip } = buildPaginationOptions(query);
 

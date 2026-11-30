@@ -62,8 +62,10 @@ interface Outbox {
   delivered?: boolean;
   attempts: number;
   createdAt: Date;
+  academic?: boolean;
+  notify?: boolean;
 }
-interface ReleasePreview {
+export interface ReleasePreview {
   scope: ReleaseScope;
   marks: Mark[];
   results: Release['results'];
@@ -544,16 +546,27 @@ export class ControlReleaseStore {
       };
       await this.releases.insertOne(release, { session });
     }
-    if (
-      preview.activeReleaseId !== String(release._id) &&
-      release.marks.length
-    ) {
+    if (preview.activeReleaseId !== String(release._id)) {
       const allowedNoticeSet = notifyStudentIds
         ? new Set(notifyStudentIds)
         : null;
-      const students = [
-        ...new Set(release.marks.map((m) => String(m.studentId))),
-      ].filter((id) => !allowedNoticeSet || allowedNoticeSet.has(id));
+      const notices = new Set(
+        release.marks
+          .map((mark) => String(mark.studentId))
+          .filter((id) => !allowedNoticeSet || allowedNoticeSet.has(id)),
+      );
+      const academic = new Set<string>();
+      if (sheet.component === 'final') {
+        const previous = preview.activeReleaseId
+          ? await this.releases.findOne(
+              { _id: new Types.ObjectId(preview.activeReleaseId) },
+              { session, projection: { results: 1 } },
+            )
+          : null;
+        for (const result of [...release.results, ...(previous?.results ?? [])])
+          academic.add(String(result.studentId));
+      }
+      const students = [...new Set([...notices, ...academic])];
       if (students.length > 0) {
         await this.db.collection<Outbox>('control_release_outbox').insertMany(
           students.map((id) => ({
@@ -563,6 +576,8 @@ export class ControlReleaseStore {
             releaseId: release._id,
             attempts: 0,
             createdAt: new Date(),
+            academic: academic.has(id),
+            notify: notices.has(id),
           })),
           { session },
         );
@@ -647,24 +662,36 @@ export class ControlReleaseStore {
         { _id: pointer.releaseId },
         { session },
       );
-      if (release)
+      const students = release
+        ? [
+            ...new Set(
+              [...release.marks, ...release.results].map((item) =>
+                String(item.studentId),
+              ),
+            ),
+          ]
+        : [];
+      if (release && students.length)
         await this.db.collection<Outbox>('control_release_outbox').insertMany(
-          [...new Set(release.marks.map((m) => String(m.studentId)))].map(
-            (id) => ({
-              _id: new Types.ObjectId(),
-              studentId: new Types.ObjectId(id),
-              actorId: release.actorId,
-              releaseId: release._id,
-              attempts: 0,
-              createdAt: new Date(),
-            }),
-          ),
+          students.map((id) => ({
+            _id: new Types.ObjectId(),
+            studentId: new Types.ObjectId(id),
+            actorId: release.actorId,
+            releaseId: release._id,
+            attempts: 0,
+            createdAt: new Date(),
+            academic: release.scope.component === 'final',
+          })),
           { session },
         );
     }
   }
 
-  async studentMarks(studentId: Types.ObjectId, session?: ClientSession) {
+  async studentMarks(
+    studentId: Types.ObjectId,
+    session?: ClientSession,
+    previews: ReleasePreview[] = [],
+  ) {
     const history = await this.releases
       .find({ 'marks.studentId': studentId }, { session })
       .limit(1001)
@@ -680,7 +707,24 @@ export class ControlReleaseStore {
       )
       .toArray();
     const active = new Set(pointers.map((p) => String(p.releaseId)));
-    const releases = history.filter((r) => active.has(String(r._id)));
+    const scopeKey = (scope: ReleaseScope) =>
+      `${String(scope.courseId)}|${scope.academicYear}|${scope.semester}|${scope.component}`;
+    const replacements = new Set(
+      previews.map((preview) => scopeKey(preview.scope)),
+    );
+    const releases = [
+      ...history
+        .filter(
+          (release) =>
+            active.has(String(release._id)) &&
+            !replacements.has(scopeKey(release.scope)),
+        )
+        .map((release) => ({ ...release, projectionId: String(release._id) })),
+      ...previews.map((preview) => ({
+        ...preview,
+        projectionId: preview.digest,
+      })),
+    ];
     const selected = new Map<
       string,
       Mark & {
@@ -735,7 +779,7 @@ export class ControlReleaseStore {
           {
             ...mark,
             isPublished: true,
-            releaseId: String(release._id),
+            releaseId: release.projectionId,
             ...(mark.examType === 'final' && outcome
               ? { officialResult: outcome }
               : {}),
@@ -782,6 +826,13 @@ export class ControlReleaseStore {
       .toArray();
     for (const job of pending) {
       try {
+        if (job.notify === false) {
+          await outbox.updateOne(
+            { _id: job._id },
+            { $set: { delivered: true }, $inc: { attempts: 1 } },
+          );
+          continue;
+        }
         const profile = await this.db
           .collection<StudentProfile>('student_profiles')
           .findOne({ userId: job.studentId });

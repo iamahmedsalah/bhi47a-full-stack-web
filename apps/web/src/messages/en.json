@@ -917,6 +917,35 @@
       "configureBudget": "Set AI_MONTHLY_TOKEN_BUDGET in the API environment to calculate available tokens. Gemini does not provide an API-key remaining-token balance."
     }
   },
+  "levelOneRegistration": {
+    "title": "Register Level 1 courses",
+    "description": "Choose courses for the {count} selected students, then review and confirm.",
+    "semester": "Semester",
+    "first": "First semester",
+    "second": "Second semester",
+    "summer": "Summer semester",
+    "limit": "Select up to 500 students at a time.",
+    "loading": "Loading eligible courses…",
+    "loadError": "Could not load eligible courses.",
+    "noCommonCourses": "There are no eligible courses shared by the selected students.",
+    "courses": "Choose courses",
+    "review": "Review selection",
+    "confirm": "Confirm registration",
+    "back": "Edit selection",
+    "close": "Close",
+    "saving": "Saving registrations…",
+    "saveError": "Could not finish saving. Review the selection and try again.",
+    "outcomes": "Student registration outcomes",
+    "statuses": {
+      "eligible": "Eligible",
+      "ineligible": "Inactive or outside Level 1",
+      "existing": "Skipped — already has a registration for this term",
+      "no_courses": "Skipped — no eligible courses",
+      "registered": "Registered",
+      "invalid_courses": "Skipped — selected courses are unavailable",
+      "limits_exceeded": "Skipped — registration limit exceeded"
+    }
+  },
   "staff": {
     "pageTitle": "Staff Management",
     "pageDescription": "Create staff accounts, manage access, reset passwords, and deactivate accounts safely.",
@@ -1189,6 +1218,7 @@
         "registration_read": "View registrations",
         "registration_write": "Edit registrations",
         "registration_proxy": "Register on behalf of students",
+        "registration_level_one_register": "Register Level 1 courses",
         "advising_read": "View advising cases",
         "advising_write": "Manage advising cases",
         "advising_override_prerequisites": "Override prerequisites",
@@ -2289,6 +2319,15 @@
     "states": {"present":"Present","absent":"Absent","banned":"Banned","excused":"Excused","withheld":"Withheld","incomplete":"Incomplete — IC"}
   },
   "controlRelease": {
+    "studentPreview": {
+      "title": "Preview as student",
+      "description": "Enter the code of a student included in the approved release.",
+      "studentCode": "Student code",
+      "show": "Show result",
+      "loading": "Loading student preview…",
+      "error": "Could not load the preview.",
+      "simulatedWindow": "The results window is closed. This preview shows how the result would appear when the window opens under the current visibility settings."
+    },
     "historicalImportToggle": "Import previous years — admin only",
     "historicalImportHelp": "For previous academic years, download the Excel template and use one row per student and course with coursework, midterm and final columns, plus year and semester. Default maxima are 20 / 30 / 50; optional maximum and status columns apply to each component separately. Leave unavailable components blank; zero is a real mark. The older one-row-per-component format is also supported. Existing grades and Control sheets are protected, identical retries are safe, and imported marks stay hidden.",
     "step1": "1. Review and approve the sheet",

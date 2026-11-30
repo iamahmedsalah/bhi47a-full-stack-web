@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   ArrayNotEmpty,
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsEnum,
@@ -13,7 +14,9 @@ import {
   IsDateString,
   Matches,
   Max,
+  MaxLength,
   Min,
+  MinLength,
 } from 'class-validator';
 import {
   COURSE_LEVEL_VALUES,
@@ -449,41 +452,28 @@ export class AdminProxyRegistrationDto {
   courseCodes!: string[];
 }
 
-export class AutoRegisterFirstYearDto {
-  @ApiPropertyOptional({
-    type: [String],
-    description:
-      'Optional list of student codes to register. If omitted, all eligible Level 1 students will be processed.',
-  })
-  @IsOptional()
+export class LevelOneRegistrationScopeDto {
   @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(500)
   @IsString({ each: true })
-  studentCodes?: string[];
+  @MinLength(1, { each: true })
+  @MaxLength(64, { each: true })
+  studentCodes!: string[];
 
-  @ApiPropertyOptional({ example: '2026-2027' })
-  @IsOptional()
-  @IsString()
   @Matches(/^\d{4}-\d{4}$/)
-  academicYear?: string;
+  academicYear!: string;
 
-  @ApiPropertyOptional({
-    enum: ['first', 'second', 'summer'],
-    example: 'first',
-  })
-  @IsOptional()
-  @IsEnum(['first', 'second', 'summer'])
-  semester?: 'first' | 'second' | 'summer';
+  @IsIn(SEMESTER_VALUES)
+  semester!: Semester;
+}
 
-  @ApiPropertyOptional({ description: 'Optional department filter' })
-  @IsOptional()
-  @IsString()
-  department?: string;
-
-  @ApiPropertyOptional({
-    default: false,
-    description: 'Overwrite existing registrations if any',
-  })
-  @IsOptional()
-  @IsBoolean()
-  forceOverwrite?: boolean;
+export class RegisterLevelOneDto extends LevelOneRegistrationScopeDto {
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  @MinLength(1, { each: true })
+  @MaxLength(50, { each: true })
+  courseCodes!: string[];
 }

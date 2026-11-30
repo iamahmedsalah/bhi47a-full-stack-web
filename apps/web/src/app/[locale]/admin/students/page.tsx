@@ -11,7 +11,7 @@ import { Download, Plus, UploadCloud, Users, Loader2, BookOpenCheck, KeyRound, A
 import { COURSE_LEVEL_VALUES, ENROLLMENT_STATUS_VALUES, PERMISSIONS } from '@student-portal/shared';
 import { toast } from 'sonner';
 
-import api, { getApiErrorMessage } from '@/lib/api';
+import { getApiErrorMessage } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/providers/auth-provider';
 import { PermissionGuard } from '@/components/ui/permission-guard';
@@ -75,10 +75,9 @@ import { StudentTuitionManagement } from '@/features/students/components/student
 import { Button } from '@/components/ui/button';
 import { CreditCard } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { LevelOneRegistrationDialog } from '@/features/registration/components/level-one-registration-dialog';
 import { PasswordRequirementDialog } from '@/features/students/components/password-requirement-dialog';
 import { FilterBar } from '@/components/ui/filter-bar';
-import { AcademicYearSelect } from '@/components/ui/academic-year-select';
 import { PageSkeletonLoader } from '@/components/ui/page-suspense-fallback';
 import { PageTitleBanner } from '@/components/ui/page-title-banner';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -169,6 +168,7 @@ function StudentsPageContent() {
   };
 
   const isAdmin = user?.role === 'admin';
+  const canRegisterLevelOne = isAdmin || user?.permissions?.includes(PERMISSIONS.REGISTRATION_LEVEL_ONE_REGISTER);
   const canWriteStudents = isAdmin || Boolean(user?.permissions?.includes('students.write'));
   const canResetPassword = isAdmin || Boolean(user?.permissions?.includes('students.reset_password'));
   const canUploadStudents = isAdmin || Boolean(user?.permissions?.includes('uploads.import'));
@@ -195,11 +195,7 @@ function StudentsPageContent() {
   const [isTogglingMustChange, setIsTogglingMustChange] = useState(false);
 
   const [isExporting, setIsExporting] = useState(false);
-  const [isAutoRegistering, setIsAutoRegistering] = useState(false);
-  const [isAutoRegisterModalOpen, setIsAutoRegisterModalOpen] = useState(false);
-  const [autoRegYear, setAutoRegYear] = useState('');
-  const [autoRegSemester, setAutoRegSemester] = useState<'first' | 'second'>('first');
-  const [autoRegOverwrite, setAutoRegOverwrite] = useState(false);
+  const [isLevelOneRegistrationOpen, setIsLevelOneRegistrationOpen] = useState(false);
   const [isBulkMustChangeOpen, setIsBulkMustChangeOpen] = useState(false);
   const searchParams = useSearchParams();
   const searchTab = searchParams?.get('tab');
@@ -249,56 +245,6 @@ function StudentsPageContent() {
       } catch {}
     }
   }, [searchTab]);
-
-  const handleAutoRegisterFirstYear = async () => {
-    if (!autoRegYear) return;
-    setIsAutoRegistering(true);
-    setIsAutoRegisterModalOpen(false);
-
-    const toastId = toast.loading(
-      locale === 'ar'
-        ? 'جاري التسجيل التلقائي لطلاب المستوى الأول في الخلفية...'
-        : 'Auto-registering Level 1 students in the background...',
-    );
-
-    try {
-      const selectedStudents = selectedStudentsList;
-      const payload: Record<string, unknown> = {
-        academicYear: autoRegYear,
-        semester: autoRegSemester,
-        forceOverwrite: autoRegOverwrite,
-      };
-
-      if (selectedStudents.length > 0) {
-        payload.studentCodes = selectedStudents.map((s) => s.studentCode);
-      }
-
-      const res = await api.post(
-        '/admin/registrations/auto-register-first-year',
-        payload,
-      );
-      toast.success(
-        res.data?.message ||
-          (locale === 'ar'
-            ? 'تم التسجيل التلقائي لطلاب المستوى الأول بنجاح'
-            : 'Level 1 students automatically registered'),
-        { id: toastId },
-      );
-      invalidateStudents();
-    } catch (error) {
-      toast.error(
-        getApiErrorMessage(
-          error,
-          locale === 'ar'
-            ? 'فشل التسجيل التلقائي للفرقة الأولى'
-            : 'Failed to auto-register Level 1 students',
-        ),
-        { id: toastId },
-      );
-    } finally {
-      setIsAutoRegistering(false);
-    }
-  };
 
   const studentsQuery = useQuery({
     queryKey: studentKeys.list({ page, limit, search, level, department, enrollmentStatus: status, sortBy, sortOrder: sortOrder as 'asc' | 'desc' }),
@@ -581,24 +527,16 @@ function StudentsPageContent() {
           </Button>
         )}
 
-        {canWriteStudents && (
+        {canRegisterLevelOne && (
           <Button
             variant="outline"
             size="sm"
-            disabled={isAutoRegistering}
-            onClick={() => setIsAutoRegisterModalOpen(true)}
-            className="h-9 rounded-squircle border-primary/40 bg-card/60 px-3 text-xs font-medium text-primary hover:bg-primary/10"
+            disabled={selectedKeys.length === 0 || selectedStudentsList.length !== selectedKeys.length}
+            onClick={() => setIsLevelOneRegistrationOpen(true)}
+            className="h-9 rounded-squircle px-3 text-xs"
           >
-            {isAutoRegistering ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <BookOpenCheck className="h-3.5 w-3.5" />
-            )}
-            <span>
-              {locale === 'ar'
-                ? 'تسجيل المستوى الأول'
-                : 'Auto-Register Level 1'}
-            </span>
+            <BookOpenCheck className="h-3.5 w-3.5" />
+            {locale === 'ar' ? '????? ?????? ??????? ?????' : 'Register Level 1 courses'}
           </Button>
         )}
 
@@ -1044,142 +982,17 @@ function StudentsPageContent() {
         }}
       />
 
-      {/* Auto-Register First Year Dialog */}
-      <Dialog open={isAutoRegisterModalOpen} onOpenChange={setIsAutoRegisterModalOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader className="text-start sm:text-start rtl:sm:text-right">
-            <DialogTitle className="flex items-center gap-2">
-              <BookOpenCheck className="h-5 w-5 text-primary" />
-              {locale === 'ar' ? 'التسجيل التلقائي لمقررات المستوى الأول' : 'Auto-Register Level 1 Courses'}
-            </DialogTitle>
-            <DialogDescription className="text-start">
-              {locale === 'ar'
-                ? 'تسجيل طلاب المستوى الأول النشطين في المقررات الإجبارية للفصل الدراسي المحدد بشكل آلي وفق اللائحة.'
-                : 'Batch enroll active Level 1 students into mandatory semester courses automatically.'}
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 py-2">
-            <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground">
-              {selectedKeys.length > 0 ? (
-                <span>
-                  {locale === 'ar'
-                    ? `النطاق: سيتم تسجيل ${selectedKeys.length} طالب محدد فقط.`
-                    : `Scope: Only ${selectedKeys.length} selected student(s) will be processed.`}
-                </span>
-              ) : (
-                <span>
-                  {locale === 'ar'
-                    ? `النطاق: سيتم فحص وتسجيل جميع طلاب المستوى الأول النشطين المسجلين في النظام (${total} طالب).`
-                    : `Scope: All active Level 1 students in the registry (${total}) will be processed.`}
-                </span>
-              )}
-            </div>
-
-            <AcademicYearSelect
-              value={autoRegYear}
-              onChange={setAutoRegYear}
-              defaultToCurrent
-            />
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-foreground">
-                {locale === 'ar' ? 'الفصل الدراسي' : 'Semester'}
-              </label>
-              <Select
-                value={autoRegSemester}
-                onValueChange={(val) => setAutoRegSemester(val as 'first' | 'second')}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="first">
-                    {locale === 'ar' ? 'الفصل الدراسي الأول (First Semester)' : 'First Semester'}
-                  </SelectItem>
-                  <SelectItem value="second">
-                    {locale === 'ar' ? 'الفصل الدراسي الثاني (Second Semester)' : 'Second Semester'}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="pt-1">
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={() => setAutoRegOverwrite(!autoRegOverwrite)}
-                onKeyDown={(e) => {
-                  if (e.key === ' ' || e.key === 'Enter') {
-                    e.preventDefault();
-                    setAutoRegOverwrite(!autoRegOverwrite);
-                  }
-                }}
-                className="flex items-center justify-between gap-3 cursor-pointer rounded-xl border border-border/70 bg-card/60 p-3 hover:bg-card transition-colors select-none"
-              >
-                <div className="space-y-0.5">
-                  <span className="font-semibold text-xs text-foreground block">
-                    {locale === 'ar'
-                      ? 'إعادة تسجيل الطلاب المسجلين مسبقاً (تحديث المقررات)'
-                      : 'Overwrite already registered students'}
-                  </span>
-                  <p className="text-[11px] text-muted-foreground">
-                    {locale === 'ar'
-                      ? 'في حال تفعيله، سيتم تحديث مقررات أي طالب مسجل بالفعل بدلاً من تخطيه.'
-                      : 'When enabled, existing registrations will be updated instead of skipped.'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={autoRegOverwrite}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setAutoRegOverwrite(!autoRegOverwrite);
-                  }}
-                  className={cn(
-                    'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/50',
-                    autoRegOverwrite ? 'bg-teal-500' : 'bg-muted-foreground/30',
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'pointer-events-none block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform',
-                      autoRegOverwrite
-                        ? 'translate-x-4 rtl:-translate-x-4'
-                        : 'translate-x-0.5 rtl:-translate-x-0.5',
-                    )}
-                  />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <DialogFooter className="flex-row-reverse sm:flex-row rtl:sm:justify-start gap-2 pt-2">
-            <Button
-              type="button"
-              disabled={isAutoRegistering || !autoRegYear}
-              onClick={handleAutoRegisterFirstYear}
-              className="gap-2"
-            >
-              {isAutoRegistering ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <BookOpenCheck className="h-4 w-4" />
-              )}
-              {locale === 'ar' ? 'بدء التسجيل التلقائي' : 'Start Auto-Registration'}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={isAutoRegistering}
-              onClick={() => setIsAutoRegisterModalOpen(false)}
-            >
-              {tCommon('cancel')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {canRegisterLevelOne && isLevelOneRegistrationOpen && (
+        <LevelOneRegistrationDialog
+          studentCodes={selectedStudentsList.map((student) => student.studentCode)}
+          onClose={() => setIsLevelOneRegistrationOpen(false)}
+          onRegistered={() => {
+            invalidateStudents();
+            void queryClient.invalidateQueries({ queryKey: ['advising', 'registrations'] });
+            void queryClient.invalidateQueries({ queryKey: ['advising', 'roster'] });
+          }}
+        />
+      )}
 
       {isBulkMustChangeOpen && mustChangeSummaryQuery.data && <PasswordRequirementDialog
         summary={mustChangeSummaryQuery.data}
