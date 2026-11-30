@@ -1,6 +1,6 @@
 'use client';
 
-import { curriculumDepartmentLabel } from "@student-portal/shared";
+import { curriculumDepartmentLabel, SEMESTER_VALUES } from "@student-portal/shared";
 
 import React from 'react';
 import { useTranslations } from 'next-intl';
@@ -91,10 +91,12 @@ function SensitiveNationalId({
   value?: string;
   canView: boolean;
 }) {
+  const t = useTranslations('students');
+  const common = useTranslations('common');
   if (!canView || !value) {
     return (
       <span className="rounded-squircle border border-border/70 bg-surface/50 px-2.5 py-1 text-xs font-semibold text-muted-foreground">
-        Restricted
+        {t('restricted')}
       </span>
     );
   }
@@ -104,8 +106,8 @@ function SensitiveNationalId({
       <span className="font-mono text-sm font-medium text-foreground">{value}</span>
       <CopyButton
         value={value}
-        label="Copy"
-        successMessage="National ID copied"
+        label={common('copy')}
+        successMessage={common('copied')}
         className="rounded-squircle px-2 py-1"
       />
     </div>
@@ -164,6 +166,7 @@ export function StudentTable({
   tCommon,
 }: StudentTableProps) {
   const tCodes = useTranslations('studentCodes');
+  const tSemesters = useTranslations('courseTimetable.semesters');
   const router = useRouter();
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
@@ -261,7 +264,9 @@ export function StudentTable({
       className: 'min-w-[140px] text-start',
       render: (student) => (
         <TableCell className="min-w-[140px] py-2.5 px-3 text-xs">
-          <div className="font-semibold text-foreground">Level {student.level} · {student.academicYear}</div>
+          <div className="font-semibold text-foreground">
+            {t('level')} <bdi>{student.level}</bdi> · <bdi>{student.academicYear}</bdi>
+          </div>
           <div className="mt-0.5 text-muted-foreground">
             {[curriculumDepartmentLabel(student.department, locale), student.group, student.section].filter(Boolean).join(' · ') || '—'}
           </div>
@@ -300,6 +305,7 @@ export function StudentTable({
       className: 'min-w-[110px] text-start',
       render: (student) => {
         const summary = student.registrationSummary;
+        const semester = SEMESTER_VALUES.find((value) => value === summary?.semester);
         const registered = summary?.status === 'approved';
         return (
           <TableCell className="min-w-[110px] py-2.5 px-3">
@@ -313,7 +319,7 @@ export function StudentTable({
                 variant={registered ? 'success' : 'warning'}
               />
               <span className="mt-0.5 block text-[11px] text-muted-foreground">
-                {summary?.academicYear ?? '—'} · {summary?.semester ?? '—'}
+                <bdi>{summary?.academicYear ?? '—'}</bdi> · {semester ? tSemesters(semester) : '—'}
               </span>
             </button>
           </TableCell>

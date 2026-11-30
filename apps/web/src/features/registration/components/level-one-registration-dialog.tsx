@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
+import { X } from "lucide-react";
 import { type Semester, SEMESTER_VALUES } from "@student-portal/shared";
 import { AcademicYearSelect } from "@/components/ui/academic-year-select";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -23,6 +25,19 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import api, { getApiErrorMessage } from "@/lib/api";
+import {
+  listStudents,
+  studentKeys,
+  type Student,
+} from "@/features/students/api";
+import { getStudentDisplayNames } from "@/features/students/student-name";
+import { useDebouncedSearch } from "@/hooks/use-debounced-search";
+
+type SelectedStudent = Pick<
+  Student,
+  "studentCode" | "fullName" | "fullNameAr" | "fullNameEn"
+>;
+const MAX_STUDENTS = 500;
 
 type StudentStatus =
   | "eligible"
@@ -50,26 +65,50 @@ interface RegistrationOptions {
 }
 
 export function LevelOneRegistrationDialog({
-  studentCodes,
+  initialStudents,
   onClose,
   onRegistered,
 }: {
-  studentCodes: string[];
+  initialStudents: SelectedStudent[];
   onClose: () => void;
   onRegistered: () => void;
 }) {
-  const ar = useLocale() === "ar";
+  const locale = useLocale();
+  const ar = locale === "ar";
   const t = useTranslations("levelOneRegistration");
   const common = useTranslations("common");
   const [academicYear, setYear] = useState("");
   const [semester, setSemester] = useState<Semester>("first");
   const [courseCodes, setCourseCodes] = useState<string[]>([]);
   const [reviewing, setReviewing] = useState(false);
+  const [selectedStudents, setSelectedStudents] = useState(initialStudents);
+  const [search, setSearch] = useState("");
+  const [searchDraft, updateSearch] = useDebouncedSearch(search, setSearch);
+  const studentCodes = selectedStudents.map((student) => student.studentCode);
+  const showSearch = Boolean(searchDraft.trim()) && !reviewing;
+  const searchReady = showSearch && searchDraft.trim() === search.trim();
+  const searchParams = {
+    search: search.trim(),
+    level: "1",
+    enrollmentStatus: "active",
+    limit: 10,
+  };
+  const students = useQuery({
+    queryKey: studentKeys.list(searchParams),
+    enabled: searchReady && selectedStudents.length < MAX_STUDENTS,
+    queryFn: () => listStudents(searchParams),
+  });
+  const availableStudents =
+    students.data?.items.filter(
+      (student) => !studentCodes.includes(student.studentCode),
+    ) ?? [];
   const scope = { studentCodes, academicYear, semester };
   const options = useQuery({
     queryKey: ["level-one-registration-options", scope],
     enabled: Boolean(
-      academicYear && studentCodes.length && studentCodes.length <= 500,
+      academicYear &&
+      studentCodes.length &&
+      studentCodes.length <= MAX_STUDENTS,
     ),
     retry: false,
     queryFn: async () =>
@@ -112,6 +151,11 @@ export function LevelOneRegistrationDialog({
     registration.reset();
   }
 
+  function changeStudents(students: SelectedStudent[]) {
+    editScope();
+    setSelectedStudents(students);
+  }
+
   return (
     <Dialog
       open
@@ -122,13 +166,119 @@ export function LevelOneRegistrationDialog({
       <DialogContent flush dir={ar ? "rtl" : "ltr"} className="max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("title")}</DialogTitle>
-          <DialogDescription>
-            {t("description", { count: studentCodes.length })}
-          </DialogDescription>
+          <DialogDescription>{t("description")}</DialogDescription>
         </DialogHeader>
         <DialogBody>
           {!completed && (
             <>
+              {!reviewing && (
+                <div className="space-y-2">
+                  <Label htmlFor="level-one-students">
+                    {t("searchStudents")}
+                  </Label>
+                  <Input
+                    id="level-one-students"
+                    value={searchDraft}
+                    onChange={(event) => updateSearch(event.target.value)}
+                    placeholder={t("searchPlaceholder")}
+                    disabled={studentCodes.length >= MAX_STUDENTS}
+                    dir="auto"
+                  />
+                  {showSearch && studentCodes.length < MAX_STUDENTS && (
+                    <>
+                      {(!searchReady || students.isFetching) && (
+                        <p role="status">{common("loading")}</p>
+                      )}
+                      {searchReady && students.isError && (
+                        <p role="alert" className="text-destructive">
+                          {t("searchError")}
+                        </p>
+                      )}
+                      {searchReady &&
+                        students.isSuccess &&
+                        (availableStudents.length > 0 ? (
+                          <ul
+                            className="space-y-1"
+                            aria-label={t("searchResults")}
+                          >
+                            {availableStudents.map((student) => (
+                              <li key={student.studentCode}>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  className="min-h-11 w-full justify-start"
+                                  onClick={() => {
+                                    changeStudents([
+                                      ...selectedStudents,
+                                      student,
+                                    ]);
+                                    updateSearch("", true);
+                                  }}
+                                >
+                                  <bdi>
+                                    {
+                                      getStudentDisplayNames(locale, student)
+                                        .primary
+                                    }
+                                  </bdi>
+                                  <bdi className="text-muted-foreground">
+                                    {student.studentCode}
+                                  </bdi>
+                                </Button>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p role="status">{t("noStudents")}</p>
+                        ))}
+                    </>
+                  )}
+                  <p className="text-sm font-medium">
+                    {t("selectedStudents", { count: studentCodes.length })}
+                  </p>
+                  {selectedStudents.length > 0 && (
+                    <ul className="max-h-40 space-y-1 overflow-y-auto">
+                      {selectedStudents.map((student) => (
+                        <li
+                          key={student.studentCode}
+                          className="flex items-center justify-between gap-2 text-sm"
+                        >
+                          <span className="min-w-0 break-words">
+                            <bdi>
+                              {getStudentDisplayNames(locale, student).primary}
+                            </bdi>{" "}
+                            <bdi className="text-muted-foreground">
+                              {student.studentCode}
+                            </bdi>
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={t("removeStudent", {
+                              code: student.studentCode,
+                            })}
+                            onClick={() =>
+                              changeStudents(
+                                selectedStudents.filter(
+                                  (selected) =>
+                                    selected.studentCode !==
+                                    student.studentCode,
+                                ),
+                              )
+                            }
+                          >
+                            <X className="size-4" />
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {studentCodes.length >= MAX_STUDENTS && (
+                    <p role="status">{t("limit")}</p>
+                  )}
+                </div>
+              )}
               <div className="grid gap-3 sm:grid-cols-2">
                 <AcademicYearSelect
                   value={academicYear}
@@ -162,7 +312,6 @@ export function LevelOneRegistrationDialog({
                   </Select>
                 </div>
               </div>
-              {studentCodes.length > 500 && <p role="alert">{t("limit")}</p>}
               {options.isFetching && <p role="status">{t("loading")}</p>}
               {options.isError && (
                 <p role="alert" className="text-destructive">

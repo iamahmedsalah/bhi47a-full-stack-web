@@ -124,6 +124,7 @@ const studentImportColumns = [
 
 function StudentsPageContent() {
   const t = useTranslations('students');
+  const tLevelOne = useTranslations('levelOneRegistration');
   const tAdmission = useTranslations('admissionWorkflow');
   const tCommon = useTranslations('common');
   const params = useParams();
@@ -168,7 +169,9 @@ function StudentsPageContent() {
   };
 
   const isAdmin = user?.role === 'admin';
-  const canRegisterLevelOne = isAdmin || user?.permissions?.includes(PERMISSIONS.REGISTRATION_LEVEL_ONE_REGISTER);
+  const canRegisterLevelOne = isAdmin || (
+    user?.role === 'staff' && user.permissions?.includes(PERMISSIONS.REGISTRATION_LEVEL_ONE_REGISTER)
+  );
   const canWriteStudents = isAdmin || Boolean(user?.permissions?.includes('students.write'));
   const canResetPassword = isAdmin || Boolean(user?.permissions?.includes('students.reset_password'));
   const canUploadStudents = isAdmin || Boolean(user?.permissions?.includes('uploads.import'));
@@ -531,12 +534,11 @@ function StudentsPageContent() {
           <Button
             variant="outline"
             size="sm"
-            disabled={selectedKeys.length === 0 || selectedStudentsList.length !== selectedKeys.length}
             onClick={() => setIsLevelOneRegistrationOpen(true)}
             className="h-9 rounded-squircle px-3 text-xs"
           >
             <BookOpenCheck className="h-3.5 w-3.5" />
-            {locale === 'ar' ? '????? ?????? ??????? ?????' : 'Register Level 1 courses'}
+            {tLevelOne('title')}
           </Button>
         )}
 
@@ -984,7 +986,7 @@ function StudentsPageContent() {
 
       {canRegisterLevelOne && isLevelOneRegistrationOpen && (
         <LevelOneRegistrationDialog
-          studentCodes={selectedStudentsList.map((student) => student.studentCode)}
+          initialStudents={selectedStudentsList}
           onClose={() => setIsLevelOneRegistrationOpen(false)}
           onRegistered={() => {
             invalidateStudents();

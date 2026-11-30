@@ -19,7 +19,11 @@ await write('auth.ts', `
   const params = new URLSearchParams(location.search);
   export const useAuth = () => ({ user: {
     _id: 'synthetic', role: params.get('role') || 'student', name: 'Synthetic',
-    mustChangePassword: false, permissions: params.has('delete') ? ['attendance.delete'] : [],
+    mustChangePassword: false, permissions: [
+      ...(params.has('delete') ? ['attendance.delete'] : []),
+      ...(location.pathname.endsWith('/students') ? ['students.read'] : []),
+      ...(params.has('levelOne') ? ['registration.level_one.register'] : []),
+    ],
   } });
 `);
 await write('image.tsx', `import React from 'react';export default function Image({fill,priority,unoptimized,...props}){return <img {...props}/>;}`);
@@ -39,12 +43,14 @@ await write('api.ts', `
   export const getApiErrorMessage = e => e.message || 'Error';
   export const getApiErrorDetails = e => e;
   export default { request, get: (url, config) => request({ url, ...config }),
+    post: (url, data) => request({ url, data, method: 'POST' }),
     delete: (url, config) => request({ url, ...config, method: 'DELETE' }) };
 `);
 await write('api-client.ts', `import api from './api';export const apiGet=async(url,config)=>(await api.get(url,config)).data;export const apiPost=async(url,body)=>{const response=await fetch('/fixture'+url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const result=await response.json();if(!response.ok)throw new Error(result.message);return result.data};export const apiPatch=apiPost;export const apiDelete=apiPost;`);
 await write('entry.tsx', `
   import React from 'react';import {createRoot} from 'react-dom/client';import {NextIntlClientProvider} from 'next-intl';
   import Attendance from '@/app/[locale]/admin/attendance/page';
+  import Students from '@/app/[locale]/admin/students/page';
   import Courses from '@/app/[locale]/dashboard/courses/page';
   import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
   import Dashboard from '@/app/[locale]/dashboard/page';import Quizzes from '@/app/[locale]/dashboard/quizzes/page';
@@ -58,7 +64,7 @@ await write('entry.tsx', `
     React.useEffect(()=>{const t=setInterval(()=>tick(n=>n+1),30);return()=>clearInterval(t)},[]);
     return <>{view==='search'?<><FilterBar search={search} onSearchChange={setSearch} searchPlaceholder="Search fixture"/><button onClick={()=>setSearch('external')}>External reset</button><output>{search}</output></>:view==='home'?<Dashboard/>:view==='quizzes'?<Quizzes/>:<PasswordRequirementDialog summary={{totalStudents:8020,mustChangeCount:83,allEnabled:false,anyEnabled:true}} isAr={locale==='ar'} busy={false} onClose={()=>{}} onSave={async enabled=>{window.saved=enabled}}/>}</>;
   }
-  const content = location.pathname.endsWith('/attendance') ? <Attendance/> : location.pathname.endsWith('/courses') ? <Courses/> : <App/>;
+  const content = location.pathname.endsWith('/students') ? <Students/> : location.pathname.endsWith('/attendance') ? <Attendance/> : location.pathname.endsWith('/courses') ? <Courses/> : <App/>;
   createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}><MaterialUploadProvider locale={locale}>{content}</MaterialUploadProvider></QueryClientProvider></NextIntlClientProvider>);
 `);
 await new Promise((resolve, reject) => webpack({
@@ -96,6 +102,14 @@ let attendanceSessionStatus = 'CLOSED';
 let attendanceQrReads = 0;
 let attendanceClosesBeforeQr = false;
 const attendanceDeletes = [];
+const levelOneStudent = {
+  _id: 'first-year-fixture', studentCode: '26090001', fullName: 'Synthetic learner',
+  fullNameAr: 'طالب تجريبي', level: '1', academicYear: '2026-2027',
+  enrollmentStatus: 'active', nationalId: '00000000000000',
+  registrationSummary: { academicYear: '2026-2027', semester: 'first', status: 'not_registered' },
+};
+const registrations = [];
+const registrationOptions = [];
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/attendance/sessions/session-fixture/live') {
@@ -149,6 +163,30 @@ const server = http.createServer(async (req, res) => {
       }
     }
     else if (endpoint === '/students/me/syllabi') data = { registeredCourses:[fixtureCourse],availableLevelCourses:[fixtureCourse, { _id:'second-fixture', code:'414', name:'Statistics', nameAr:'الإحصاء', level:'3' }] };
+    else if (endpoint === '/admin/students') {
+      const search = url.searchParams.get('search');
+      const isStudentLookup = url.searchParams.get('limit') === '10';
+      if (isStudentLookup) {
+        assert.ok(search);
+        assert.equal(url.searchParams.get('level'), '1');
+        assert.equal(url.searchParams.get('enrollmentStatus'), 'active');
+      }
+      const items = !isStudentLookup || levelOneStudent.studentCode.includes(search) ? [levelOneStudent] : [];
+      data = { items, total: items.length, page: 1, totalPages: 1 };
+    } else if (endpoint === '/admin/academic-years/options') {
+      data = { items: ['2026-2027'], currentYear: '2026-2027' };
+    } else if (endpoint === '/admin/registrations/level-one/options' || endpoint === '/admin/registrations/level-one') {
+      let body = '';for await (const chunk of req) body += chunk;
+      const selection = JSON.parse(body);
+      if (endpoint.endsWith('/options')) {
+        registrationOptions.push(selection);
+        data = { courses: [{ code: 'SYNTH101', name: 'Synthetic course', nameAr: 'مقرر تجريبي', creditHours: 3 }],
+          students: [{ studentCode: levelOneStudent.studentCode, status: 'eligible' }] };
+      } else {
+        registrations.push(selection);
+        data = { results: [{ studentCode: levelOneStudent.studentCode, status: 'registered' }] };
+      }
+    }
     else if (endpoint === '/admin/students-must-change-password-codes') data = {items:requiredCodes,total:requiredCodes.length,totalPages:1};
     else if (endpoint === '/admin/students-password-requirement' && req.method === 'POST') {
       let body = '';for await (const chunk of req) body += chunk;
@@ -171,6 +209,51 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 try {
   browser = await chromium.launch({headless:true});
+  for (const [locale, account] of [['ar', 'admin'], ['en', 'staff&levelOne=1'], ['ar', 'staff']]) {
+    const messages = JSON.parse(await fs.readFile(path.join(web, 'src/messages', `${locale}.json`), 'utf8'));
+    const t = messages.levelOneRegistration;
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const start = registrations.length;
+    const optionsBefore = registrationOptions.length;
+    await page.goto(`http://127.0.0.1:${server.address().port}/${locale}/admin/students?role=${account}`);
+    await page.getByText(levelOneStudent.studentCode, { exact: true }).first().waitFor();
+    const trigger = page.getByRole('button', { name: t.title, exact: true });
+    if (account === 'staff') {
+      assert.equal(await trigger.count(), 0);
+    } else {
+      if (locale === 'ar') {
+        await page.getByRole('button', { name: messages.common.copy, exact: true }).first().waitFor();
+        await page.getByText(messages.courseTimetable.semesters.first, { exact: false }).first().waitFor();
+      }
+      await trigger.click();
+      const dialog = page.getByRole('dialog', { name: t.title });
+      const review = dialog.getByRole('button', { name: t.review, exact: true });
+      assert.equal(await review.isEnabled(), false);
+      assert.equal(registrationOptions.length, optionsBefore, 'opening an empty dialog does not request course options');
+      const search = dialog.getByRole('textbox', { name: t.searchStudents });
+      await search.fill(levelOneStudent.studentCode);
+      const suggestion = dialog.getByRole('list', { name: t.searchResults }).getByRole('button');
+      await suggestion.click();
+      await dialog.getByRole('checkbox', { name: /SYNTH101/ }).waitFor();
+      assert.deepEqual(registrationOptions.at(-1)?.studentCodes, [levelOneStudent.studentCode]);
+      await dialog.getByRole('button', { name: t.removeStudent.replace('{code}', levelOneStudent.studentCode) }).click();
+      assert.equal(await review.isEnabled(), false);
+      await search.fill(levelOneStudent.studentCode);
+      await suggestion.click();
+      await dialog.getByRole('checkbox', { name: /SYNTH101/ }).click();
+      await review.click();
+      assert.equal(registrations.length, start, 'review does not register students');
+      await dialog.getByRole('button', { name: t.confirm, exact: true }).click();
+      await dialog.getByText(t.statuses.registered, { exact: false }).waitFor();
+      assert.deepEqual(registrations.at(-1), {
+        studentCodes: [levelOneStudent.studentCode], courseCodes: ['SYNTH101'], academicYear: '2026-2027', semester: 'first',
+      });
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
   for (const locale of ['en','ar']) {
     requiredCodes = ['20260001', '20260002'];studentUpdates.length = 0;
     const page = await browser.newPage();const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});

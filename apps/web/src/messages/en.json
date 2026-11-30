@@ -544,6 +544,7 @@
   },
   "students": {
     "title": "Students Management",
+    "restricted": "Restricted",
     "subtitle": "Manage student identities, academic placement, exam seats, imports, and exports.",
     "doctorSubtitle": "Students registered in your assigned courses.",
     "addStudent": "Add Student",
@@ -919,7 +920,14 @@
   },
   "levelOneRegistration": {
     "title": "Register Level 1 courses",
-    "description": "Choose courses for the {count} selected students, then review and confirm.",
+    "description": "Choose the students, semester, and courses, then review and confirm.",
+    "searchStudents": "Find Level 1 students",
+    "searchPlaceholder": "Search by student name or code",
+    "searchResults": "Student search results",
+    "searchError": "Could not search for students. Try again.",
+    "noStudents": "No available students match your search.",
+    "selectedStudents": "Selected students ({count})",
+    "removeStudent": "Remove student {code} from the selection",
     "semester": "Semester",
     "first": "First semester",
     "second": "Second semester",
