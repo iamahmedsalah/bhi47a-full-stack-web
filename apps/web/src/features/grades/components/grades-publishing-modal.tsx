@@ -1,12 +1,19 @@
 "use client";
 
 import { HelpNote } from "@/components/ui/help-note";
-import { useState, useEffect } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   Eye,
   EyeOff,
-  Info,
+  CircleCheck,
+  ClipboardCheck,
+  LockKeyhole,
   Trash2,
   CalendarClock,
   GraduationCap,
@@ -29,7 +36,9 @@ import { getApiErrorMessage } from "@/lib/api";
 import { cairoDateTimeToIso, toCairoDateTimeLocal } from "@/lib/cairo-time";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogDescription,
@@ -44,12 +53,15 @@ import {
   SelectContent,
   SelectItem,
 } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   getGradesSettings,
   updateGradesSettings,
   type GradesSettingsData,
 } from "../api";
 import { ControlReleasePanel } from "./control-release-panel";
+
+const gradesSettingsKey = ["grades-settings"] as const;
 
 export function GradesPublishingModal({
   open,
@@ -64,15 +76,54 @@ export function GradesPublishingModal({
   const canManage =
     user?.role === "admin" ||
     Boolean(user?.permissions?.includes("grades.visibility.manage"));
+  const canPublish =
+    user?.role === "admin" ||
+    Boolean(user?.permissions?.includes("grades.publish"));
+  if (!canManage) return null;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        flush
+        dir={isAr ? "rtl" : "ltr"}
+        className="max-h-[90dvh] max-w-3xl bg-background motion-reduce:animate-none"
+      >
+        <GradesPublishingWorkspace
+          open={open}
+          isAr={isAr}
+          canPublish={canPublish}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function GradesPublishingWorkspace({
+  open,
+  isAr,
+  canPublish,
+}: {
+  open: boolean;
+  isAr: boolean;
+  canPublish: boolean;
+}) {
+  const id = useId();
   const client = useQueryClient();
   const query = useQuery({
-    queryKey: ["grades-settings"],
+    queryKey: gradesSettingsKey,
     queryFn: getGradesSettings,
-    enabled: open && canManage,
+    enabled: open,
   });
-  const [openAt, setOpenAt] = useState("");
-  const [closeAt, setCloseAt] = useState("");
-  const [previous, setPrevious] = useState<GradesSettingsData>();
+  const [selectedTab, setTab] = useState("general");
+  const tab =
+    !canPublish && selectedTab === "releases" ? "general" : selectedTab;
+  const [releasesVisited, setReleasesVisited] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [scheduleDraft, setScheduleDraft] = useState<{
+    openAt: string;
+    closeAt: string;
+  }>();
+  const [scheduleError, setScheduleError] = useState("");
   const [courseCode, setCourseCode] = useState("");
   const [studentCode, setStudentCode] = useState("");
   const [examType, setExamType] = useState("midterm");
@@ -82,11 +133,6 @@ export function GradesPublishingModal({
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [open]);
-  if (query.data && previous !== query.data) {
-    setPrevious(query.data);
-    setOpenAt(toCairoDateTimeLocal(query.data.gradesOpenAt ?? undefined));
-    setCloseAt(toCairoDateTimeLocal(query.data.gradesCloseAt ?? undefined));
-  }
   const tr = (ar: string, en: string) => (isAr ? ar : en);
   const labels: Record<string, string> = {
     all: tr("كل المكوّنات", "All components"),
@@ -98,10 +144,15 @@ export function GradesPublishingModal({
     oral: tr("الشفوي", "Oral"),
   };
   const mutation = useMutation({
+    mutationKey: gradesSettingsKey,
     mutationFn: (patch: Partial<GradesSettingsData>) =>
       updateGradesSettings(patch),
-    onSuccess: (data) => {
-      client.setQueryData(["grades-settings"], data);
+    onSuccess: (data, patch) => {
+      client.setQueryData(gradesSettingsKey, data);
+      if ("gradesOpenAt" in patch || "gradesCloseAt" in patch) {
+        setScheduleDraft(undefined);
+        setScheduleError("");
+      }
       void client.invalidateQueries({ queryKey: ["student-results"] });
       void client.invalidateQueries({ queryKey: ["student-results-status"] });
       toast.success(tr("تم حفظ إتاحة النتائج", "Results visibility saved"));
@@ -114,9 +165,14 @@ export function GradesPublishingModal({
         ),
       ),
   });
-  if (!canManage) return null;
   const settings = query.data;
-  const busy = mutation.isPending;
+  const openAt =
+    scheduleDraft?.openAt ??
+    toCairoDateTimeLocal(settings?.gradesOpenAt ?? undefined);
+  const closeAt =
+    scheduleDraft?.closeAt ??
+    toCairoDateTimeLocal(settings?.gradesCloseAt ?? undefined);
+  const busy = useIsMutating({ mutationKey: gradesSettingsKey }) > 0;
   const levels = settings?.gradesPublishedLevels ?? ["1", "2", "3", "4"];
   const types = (
     settings?.gradesPublishedExamTypes ?? STUDENT_RESULT_EXAM_TYPES
@@ -127,6 +183,8 @@ export function GradesPublishingModal({
   );
   const section =
     "min-w-0 space-y-4 rounded-2xl border border-border/70 bg-card/70 p-4 sm:p-5";
+  const tabPanel =
+    "mt-0 min-w-0 space-y-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150";
   const saveWindow = () => {
     const start = openAt ? cairoDateTimeToIso(openAt) : null;
     const end = closeAt ? cairoDateTimeToIso(closeAt) : null;
@@ -135,7 +193,7 @@ export function GradesPublishingModal({
       (closeAt && !end) ||
       (start && end && end <= start)
     ) {
-      toast.error(
+      setScheduleError(
         tr(
           "أدخل مواعيد صحيحة بتوقيت القاهرة، والإغلاق بعد الفتح",
           "Enter valid Cairo times; closing must follow opening",
@@ -143,6 +201,7 @@ export function GradesPublishingModal({
       );
       return;
     }
+    setScheduleError("");
     mutation.mutate({ gradesOpenAt: start, gradesCloseAt: end });
   };
   const setRule = (isVisible: boolean) => {
@@ -166,70 +225,149 @@ export function GradesPublishingModal({
     );
     mutation.mutate({ gradesVisibilityRules: [...rest, rule] });
   };
-  const blocked = !settings?.gradesSystemOpen
-    ? tr(
-        "المفتاح العام مغلق: جميع النتائج محجوبة",
-        "Master switch is off: all results are hidden",
-      )
+  const windowState = !settings?.gradesSystemOpen
+    ? "hidden"
     : settings.gradesOpenAt && now < Date.parse(settings.gradesOpenAt)
-      ? tr("موعد الفتح لم يأتِ بعد", "The opening time has not arrived")
+      ? "scheduled"
       : settings.gradesCloseAt && now >= Date.parse(settings.gradesCloseAt)
-        ? tr("انتهت نافذة عرض النتائج", "The viewing window has ended")
-        : tr(
-            "نافذة العرض مفتوحة؛ تطبّق المستويات والمكوّنات والاستثناءات أدناه",
-            "Viewing window is open; levels, components and overrides below apply",
-          );
+        ? "ended"
+        : "open";
+  const status = {
+    hidden: tr(
+      "المفتاح العام مغلق، وجميع النتائج محجوبة",
+      "Master switch is off: all results are hidden",
+    ),
+    scheduled: tr("موعد الفتح لم يأتِ بعد", "The opening time has not arrived"),
+    ended: tr("انتهت نافذة عرض النتائج", "The viewing window has ended"),
+    open: tr(
+      "نافذة العرض مفتوحة حسب نطاق العرض والاستثناءات",
+      "Viewing window is open for allowed levels, components and overrides",
+    ),
+  }[windowState];
+  const windowOpen = windowState === "open";
+  const StatusIcon = windowOpen
+    ? CircleCheck
+    : windowState === "hidden"
+      ? LockKeyhole
+      : CalendarClock;
+  const tabs = [
+    {
+      id: "general",
+      label: tr("الإتاحة العامة", "General visibility"),
+      Icon: Globe,
+    },
+    { id: "schedule", label: tr("الجدولة", "Schedule"), Icon: CalendarClock },
+    { id: "scope", label: tr("نطاق العرض", "Viewing scope"), Icon: Layers },
+    {
+      id: "overrides",
+      label: tr("الاستثناءات", "Overrides"),
+      Icon: SlidersHorizontal,
+    },
+    ...(canPublish
+      ? [
+          {
+            id: "releases",
+            label: tr("إصدارات الكنترول", "Control releases"),
+            Icon: ClipboardCheck,
+          },
+        ]
+      : []),
+  ];
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        dir={isAr ? "rtl" : "ltr"}
-        className="w-[calc(100%-2rem)] max-w-3xl max-h-[90vh] overflow-y-auto bg-background p-4 sm:p-6"
+    <Tabs
+      dir={isAr ? "rtl" : "ltr"}
+      value={tab}
+      activationMode="manual"
+      className="flex min-h-0 flex-col"
+      onValueChange={(value) => {
+        setTab(value);
+        if (value === "releases") setReleasesVisited(true);
+        bodyRef.current?.scrollTo({ top: 0 });
+      }}
+    >
+      <DialogHeader className="px-4 pt-4 pb-3 text-start sm:px-6">
+        <DialogTitle className="flex items-center gap-2 pe-9 text-lg leading-snug sm:text-xl">
+          <span className="shrink-0 rounded-xl border border-primary/25 bg-primary/10 p-2 text-primary">
+            <SlidersHorizontal aria-hidden="true" className="size-5" />
+          </span>
+          {tr("إتاحة النتائج ونشرها", "Results visibility and publication")}
+        </DialogTitle>
+        <DialogDescription>
+          {canPublish
+            ? tr(
+                "اضبط عرض النتائج للطلاب وراجع إصدارات الكنترول.",
+                "Manage student access to results and review Control releases.",
+              )
+            : tr(
+                "اضبط مواعيد عرض النتائج وحدد من يمكنه الاطلاع عليها.",
+                "Set viewing times and choose who can see the results.",
+              )}
+        </DialogDescription>
+        {settings && (
+          <p
+            role="status"
+            className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-sm ${
+              windowOpen
+                ? "border-emerald-500/30 bg-emerald-500/10"
+                : "border-amber-500/30 bg-amber-500/10"
+            }`}
+          >
+            <StatusIcon
+              aria-hidden="true"
+              className={`size-4 shrink-0 ${windowOpen ? "text-emerald-500" : "text-amber-500"}`}
+            />
+            {status}
+          </p>
+        )}
+        <TabsList
+          aria-label={tr(
+            "إعدادات إتاحة النتائج",
+            "Results visibility settings",
+          )}
+          className={`grid h-auto w-full grid-cols-2 gap-1 rounded-xl border border-border/70 bg-card/80 ${
+            canPublish ? "sm:grid-cols-5" : "sm:grid-cols-4"
+          }`}
+        >
+          {tabs.map(({ id, label, Icon }) => (
+            <TabsTrigger
+              key={id}
+              value={id}
+              className={`min-h-10 min-w-0 gap-1.5 whitespace-normal rounded-lg border border-transparent px-2 text-xs leading-snug data-[state=active]:border-primary/30 data-[state=active]:bg-primary/15 data-[state=active]:text-primary motion-reduce:transition-none ${
+                id === "releases" ? "col-span-2 sm:col-span-1" : ""
+              }`}
+            >
+              <Icon aria-hidden="true" className="size-4 shrink-0" />
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </DialogHeader>
+      <div
+        ref={bodyRef}
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6"
       >
-        <DialogHeader className="text-start">
-          <DialogTitle className="flex items-center gap-3 text-xl">
-            <span className="rounded-xl border border-cyan-400/20 bg-cyan-400/10 p-2.5 text-cyan-400">
-              <SlidersHorizontal className="h-6 w-6" />
-            </span>
-            {tr("إتاحة النتائج ونشرها", "Results visibility and publication")}
-          </DialogTitle>
-          <DialogDescription>
-            {tr(
-              "إتاحة الطلاب منفصلة عن اعتماد ونشر درجات الكنترول",
-              "Student visibility is separate from Control approval and publication",
-            )}
-          </DialogDescription>
-        </DialogHeader>
-        {query.isPending ? (
-          <p role="status">{tr("جارٍ التحميل…", "Loading…")}</p>
-        ) : query.isError ? (
-          <div role="alert">
-            <p>{tr("تعذر تحميل الإعدادات", "Unable to load settings")}</p>
-            <Button onClick={() => void query.refetch()}>
-              {tr("إعادة المحاولة", "Retry")}
-            </Button>
-          </div>
-        ) : (
-          settings && (
-            <div className="min-w-0 space-y-4">
-              <p
-                role="status"
-                className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm leading-6"
-              >
-                <Info className="h-5 w-5 shrink-0" />
-                {blocked}
-              </p>
-              <HelpNote
-                title={tr("قواعد ظهور النتائج", "Result visibility rules")}
-              >
-                <p className="flex items-start gap-2 rounded-xl border border-violet-400/20 bg-violet-400/5 p-3 text-sm leading-6 text-muted-foreground">
-                  <ShieldCheck className="h-5 w-5 shrink-0 text-violet-400" />
-                  {tr(
-                    "تظهر النتائج المعتمدة والمنشورة فقط. الإتاحة لا تعتمد المسودات. إغلاق المفتاح العام أو انتهاء الموعد يحجب الجميع، حتى الاستثناءات.",
-                    "Only approved, published results can appear. Visibility does not approve drafts. The master switch and closing deadline override every exception.",
-                  )}
+        {tab !== "releases" && !settings && (
+          <TabsContent value={tab} className={tabPanel}>
+            {query.isError ? (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-destructive/30 p-4">
+                <p role="alert">
+                  {tr("تعذر تحميل الإعدادات", "Unable to load settings")}
                 </p>
-              </HelpNote>
-              <section className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-xl border border-cyan-400/20 bg-cyan-400/5 p-4">
+                <Button variant="outline" onClick={() => void query.refetch()}>
+                  {tr("إعادة المحاولة", "Retry")}
+                </Button>
+              </div>
+            ) : (
+              <p role="status" className="text-sm text-muted-foreground">
+                {tr("جارٍ تحميل الإعدادات…", "Loading settings…")}
+              </p>
+            )}
+          </TabsContent>
+        )}
+        {settings && (
+          <>
+            <TabsContent value="general" className={tabPanel}>
+              <section className="flex min-w-0 flex-col items-start justify-between gap-4 rounded-xl border border-cyan-400/20 bg-cyan-400/5 p-4 sm:flex-row sm:items-center">
                 <div className="min-w-0 flex-1 space-y-1">
                   <h3 className="flex items-center gap-2 font-bold">
                     <Globe className="h-5 w-5 text-cyan-400" />
@@ -256,6 +394,19 @@ export function GradesPublishingModal({
                     : tr("فتح عرض النتائج", "Open results viewing")}
                 </Button>
               </section>
+              <HelpNote
+                title={tr("قواعد ظهور النتائج", "Result visibility rules")}
+              >
+                <p className="flex items-start gap-2 rounded-xl border border-violet-400/20 bg-violet-400/5 p-3 text-sm leading-6 text-muted-foreground">
+                  <ShieldCheck className="h-5 w-5 shrink-0 text-violet-400" />
+                  {tr(
+                    "تظهر النتائج المعتمدة والمنشورة فقط. الإتاحة لا تعتمد المسودات. إغلاق المفتاح العام أو انتهاء الموعد يحجب الجميع، حتى الاستثناءات.",
+                    "Only approved, published results can appear. Visibility does not approve drafts. The master switch and closing deadline override every exception.",
+                  )}
+                </p>
+              </HelpNote>
+            </TabsContent>
+            <TabsContent value="schedule" className={tabPanel}>
               <section className={section}>
                 <h3 className="flex items-center gap-2 font-bold">
                   <CalendarClock className="h-5 w-5 text-cyan-400" />
@@ -265,21 +416,31 @@ export function GradesPublishingModal({
                   )}
                 </h3>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <label>
-                    {tr("موعد الفتح", "Opening time")}
+                  <div className="min-w-0 space-y-1.5">
+                    <label htmlFor={`${id}-opening`}>
+                      {tr("موعد الفتح", "Opening time")}
+                    </label>
                     <DateTimePicker
+                      id={`${id}-opening`}
                       locale={isAr ? "ar" : "en"}
                       timeZone="Africa/Cairo"
                       disabled={busy}
                       className="w-full min-w-0"
                       placeholder={tr("اختر موعد الفتح", "Choose opening time")}
                       value={openAt}
-                      onChange={setOpenAt}
+                      isError={Boolean(scheduleError)}
+                      onChange={(value) => {
+                        setScheduleDraft({ openAt: value, closeAt });
+                        setScheduleError("");
+                      }}
                     />
-                  </label>
-                  <label>
-                    {tr("موعد الإغلاق", "Closing time")}
+                  </div>
+                  <div className="min-w-0 space-y-1.5">
+                    <label htmlFor={`${id}-closing`}>
+                      {tr("موعد الإغلاق", "Closing time")}
+                    </label>
                     <DateTimePicker
+                      id={`${id}-closing`}
                       locale={isAr ? "ar" : "en"}
                       timeZone="Africa/Cairo"
                       disabled={busy}
@@ -289,10 +450,19 @@ export function GradesPublishingModal({
                         "Choose closing time",
                       )}
                       value={closeAt}
-                      onChange={setCloseAt}
+                      isError={Boolean(scheduleError)}
+                      onChange={(value) => {
+                        setScheduleDraft({ openAt, closeAt: value });
+                        setScheduleError("");
+                      }}
                     />
-                  </label>
+                  </div>
                 </div>
+                {scheduleError && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {scheduleError}
+                  </p>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <Button disabled={busy} onClick={saveWindow}>
                     <Save className="h-4 w-4" />
@@ -313,6 +483,8 @@ export function GradesPublishingModal({
                   </Button>
                 </div>
               </section>
+            </TabsContent>
+            <TabsContent value="scope" className={tabPanel}>
               <section className={section}>
                 <h3 className="flex items-center gap-2 font-bold">
                   <GraduationCap className="h-5 w-5 text-cyan-400" />
@@ -473,6 +645,8 @@ export function GradesPublishingModal({
                   ))}
                 </div>
               </section>
+            </TabsContent>
+            <TabsContent value="overrides" className={tabPanel}>
               <section className={section}>
                 <h3 className="flex items-center gap-2 font-bold">
                   <SlidersHorizontal className="h-5 w-5 text-cyan-400" />
@@ -534,6 +708,14 @@ export function GradesPublishingModal({
                     {tr("حجب المطابق", "Hide matching results")}
                   </Button>
                 </div>
+                {rules.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    {tr(
+                      "لا توجد استثناءات مضافة.",
+                      "No overrides have been added.",
+                    )}
+                  </p>
+                )}
                 {rules.map((rule, index) => (
                   <div
                     key={index}
@@ -564,34 +746,40 @@ export function GradesPublishingModal({
                   </div>
                 ))}
               </section>
-              <div className="space-y-3">
-                <HelpNote
-                  title={tr(
-                    "الاعتماد والنشر خطوتان منفصلتان",
-                    "Approval and publication are separate",
-                  )}
-                >
-                  <p className="flex gap-2 rounded-xl border border-sky-400/20 bg-sky-400/5 p-3 text-sm text-muted-foreground">
-                    <BookOpen className="h-5 w-5 shrink-0 text-sky-400" />
-                    {tr(
-                      "معتمد في الكنترول يعني أن المراجعة اكتملت. لإظهاره للطالب: عاين الإصدار وفعّله، ثم تأكد أن المستوى والمكوّن متاحان أعلاه.",
-                      "Approved in Control means review is complete. To show it: preview and activate the release, then allow its level and component above.",
-                    )}
-                  </p>
-                </HelpNote>
-                <ControlReleasePanel locale={isAr ? "ar" : "en"} />
-              </div>
-            </div>
-          )
+            </TabsContent>
+          </>
         )}
-        <Button
-          className="justify-self-start px-8"
-          variant="outline"
-          onClick={() => onOpenChange(false)}
-        >
-          {tr("إغلاق", "Close")}
-        </Button>
-      </DialogContent>
-    </Dialog>
+        {canPublish && releasesVisited && (
+          <TabsContent
+            value="releases"
+            forceMount
+            className={`${tabPanel} data-[state=inactive]:hidden`}
+          >
+            <HelpNote
+              title={tr(
+                "الاعتماد والنشر خطوتان منفصلتان",
+                "Approval and publication are separate",
+              )}
+            >
+              <p className="flex gap-2 rounded-xl border border-sky-400/20 bg-sky-400/5 p-3 text-sm text-muted-foreground">
+                <BookOpen className="h-5 w-5 shrink-0 text-sky-400" />
+                {tr(
+                  "بعد اعتماد الكشف، عاين الإصدار وانشره. راجع تبويب نطاق العرض للتأكد من إتاحة المستوى والمكوّن للطلاب.",
+                  "After approving the sheet, preview and publish the release. Check Viewing scope to allow the level and component for students.",
+                )}
+              </p>
+            </HelpNote>
+            <ControlReleasePanel locale={isAr ? "ar" : "en"} />
+          </TabsContent>
+        )}
+      </div>
+      <DialogFooter className="px-4 sm:px-6">
+        <DialogClose asChild>
+          <Button variant="outline" className="px-8">
+            {tr("إغلاق", "Close")}
+          </Button>
+        </DialogClose>
+      </DialogFooter>
+    </Tabs>
   );
 }

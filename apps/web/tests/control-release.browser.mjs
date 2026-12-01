@@ -18,12 +18,12 @@ const messages = Object.fromEntries(await Promise.all(['ar','en'].map(async loca
 await fs.mkdir(output,{recursive:true});
 const write = (name, value) => fs.writeFile(path.join(output,name),value);
 await write('loader.cjs',`const ts=require(${JSON.stringify(requireWeb.resolve('typescript'))});module.exports=function(source){return ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText};`);
-await write('auth.ts',`export const useAuth=()=>{const role=new URLSearchParams(location.search).get('role');return {user:{_id:'fixture-admin',role:role?'staff':'admin',permissions:role==='visibility'?['grades.visibility.manage']:role==='editor'?['grades.write']:role==='publisher'?['grades.publish']:[]}}};`);
+await write('auth.ts',`export const useAuth=()=>{const role=new URLSearchParams(location.search).get('role');return {user:{_id:'fixture-admin',role:role?'staff':'admin',permissions:role==='visibility'?['grades.visibility.manage']:role==='editor'?['grades.write']:role==='publisher'?['grades.publish']:role==='results-manager'?['grades.visibility.manage','grades.publish']:[]}}};`);
 // Render the real panel outside Next while retaining observable navigation.
 await write('navigation.ts',`window.__controlNavigations=[];const router={push:url=>window.__controlNavigations.push(url)};export const useSearchParams=()=>new URLSearchParams(location.search);export const useRouter=()=>router;export const useParams=()=>({locale:location.pathname.includes('/ar/')?'ar':'en'});`);
-await write('api.ts',`const call=async(method,url,body)=>{const response=await fetch(url,{method,...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});const envelope=await response.json();if(!response.ok)throw new Error(envelope.message);return envelope;};export const getApiErrorMessage=e=>e.message;export default {get:u=>call('GET',u),post:(u,b)=>call('POST',u,b),patch:(u,b)=>call('PATCH',u,b)};`);
+await write('api.ts',`const call=async(method,url,body)=>{const response=await fetch(url,{method,...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});const envelope=await response.json();if(!response.ok)throw Object.assign(new Error(envelope.message),{isAxiosError:true,response:{status:response.status}});return envelope;};export const getApiErrorMessage=e=>e.message;export default {get:u=>call('GET',u),post:(u,b)=>call('POST',u,b),patch:(u,b)=>call('PATCH',u,b)};`);
 const local = relative => path.join(web,relative).replaceAll('\\','/');
-await write('entry.tsx',`import React from 'react';import{createRoot}from'react-dom/client';import{QueryClient,QueryClientProvider}from'@tanstack/react-query';import{NextIntlClientProvider}from'next-intl';import{Toaster}from'sonner';import{GradeFormDialog}from'${local('src/features/grades/components/grade-form-dialog.tsx')}';import{ControlReleasePanel}from'${local('src/features/grades/components/control-release-panel.tsx')}';import{GradesPublishingModal}from'${local('src/features/grades/components/grades-publishing-modal.tsx')}';import Results from '${local('src/app/[locale]/dashboard/results/page.tsx')}';import ar from'${local('src/messages/ar.json')}';import en from'${local('src/messages/en.json')}';const locale=location.pathname.includes('/ar/')?'ar':'en';const view=new URLSearchParams(location.search).get('view');document.documentElement.dir=locale==='ar'?'rtl':'ltr';const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}><main className="max-w-6xl mx-auto p-6"><span data-testid="fixture-ready"/>{view==='form'?<GradeFormDialog open onOpenChange={()=>{}} isEditing courses={[]} onSubmit={async()=>{}} isSubmitting={false}/>:view==='visibility'?<GradesPublishingModal open onOpenChange={()=>{}} isAr={locale==='ar'}/>:view==='student'?<Results/>:<ControlReleasePanel locale={locale}/>}</main><Toaster/></QueryClientProvider></NextIntlClientProvider>);`);
+await write('entry.tsx',`import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{QueryClient,QueryClientProvider}from'@tanstack/react-query';import{NextIntlClientProvider}from'next-intl';import{Toaster}from'sonner';import{GradeFormDialog}from'${local('src/features/grades/components/grade-form-dialog.tsx')}';import{ControlReleasePanel}from'${local('src/features/grades/components/control-release-panel.tsx')}';import{GradesPublishingModal}from'${local('src/features/grades/components/grades-publishing-modal.tsx')}';import Results from '${local('src/app/[locale]/dashboard/results/page.tsx')}';import ar from'${local('src/messages/ar.json')}';import en from'${local('src/messages/en.json')}';const locale=location.pathname.includes('/ar/')?'ar':'en';const view=new URLSearchParams(location.search).get('view');document.documentElement.dir=locale==='ar'?'rtl':'ltr';const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});function VisibilityFixture(){const [open,setOpen]=useState(true);return <><button onClick={()=>setOpen(true)}>Reopen visibility settings</button><ControlReleasePanel locale={locale}/><GradesPublishingModal open={open} onOpenChange={setOpen} isAr={locale==='ar'}/></>;}createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}><main className="max-w-6xl mx-auto p-6"><span data-testid="fixture-ready"/>{view==='form'?<GradeFormDialog open onOpenChange={()=>{}} isEditing courses={[]} onSubmit={async()=>{}} isSubmitting={false}/>:view==='visibility'?<VisibilityFixture/>:view==='student'?<Results/>:<ControlReleasePanel locale={locale}/>}</main><Toaster/></QueryClientProvider></NextIntlClientProvider>);`);
 await new Promise((resolve,reject)=>webpack({mode:'development',devtool:false,context:web,entry:path.join(output,'entry.tsx'),output:{path:output,filename:'app.js',publicPath:'/'},module:{rules:[{test:/\.tsx?$/,exclude:/node_modules/,use:path.join(output,'loader.cjs')}]},resolve:{extensions:['.tsx','.ts','.js','.jsx'],modules:[path.join(web,'node_modules'),'node_modules'],alias:{'next/navigation':path.join(output,'navigation.ts'),'@/lib/api':path.join(output,'api.ts'),'@/providers/auth-provider':path.join(output,'auth.ts'),'@':path.join(web,'src')}}},(error,stats)=>error||stats.hasErrors()?reject(error||new Error(stats.toString({all:false,errors:true}))):resolve()));
 const css=await requireWeb('postcss')([requireWeb('@tailwindcss/postcss')({base:web})]).process(await fs.readFile(path.join(web,'src/app/globals.css'),'utf8'),{from:path.join(web,'src/app/globals.css')});
 await write('styles.css',css.css);
@@ -31,6 +31,7 @@ const courseId='100000000000000000000001';
 const sheetId='200000000000000000000001';
 let policy={version:0,rules:{passPercentage:50,finalMinimumPercentage:0,retake:'latest'}};
 let activations=0, withdrawals=0, resets=0, resetConflict=true, active=false, stale=true;
+let policyReads=0, historyReads=0, historyUnavailable=true;
 let settings={gradesSystemOpen:false,gradesLevelBasis:'student',gradesOpenAt:'2026-11-13T08:00:00Z',gradesCloseAt:'2026-11-14T08:00:00Z',gradesPublishedLevels:['1'],gradesPublishedExamTypes:['final'],gradesVisibilityRules:[]};
 const visibilityWrites=[];
 let studentCloseAt;
@@ -66,7 +67,7 @@ const server=http.createServer(async(req,res)=>{
       const body=chunks.length?JSON.parse(Buffer.concat(chunks).toString()):{};
       if(url.pathname.endsWith('/control-course/reset')){assert.equal(body.courseCode,'SYNTH101');assert.equal(body.confirmation,'SYNTH101');assert.equal(body.academicYear,'2026-2027');assert.equal(body.semester,'first');assert.equal(body.reason,'Synthetic cleanup');if(resetConflict){resetConflict=false;return send({code:'CONTROL_RESET_BUSY',message:'Reset processing is busy. Retry shortly.'},409);}resets++;active=false;return send({cleared:3});}
       if(url.pathname.endsWith('/settings')){if(req.method==='PATCH'){visibilityWrites.push(body);settings={...settings,...body};}return send(settings);}
-      if(url.pathname.includes('/control-policy/')){if(req.method==='PATCH'){policy={version:policy.version+1,rules:{passPercentage:body.passPercentage,finalMinimumPercentage:body.finalMinimumPercentage,retake:body.retake}};}return send(policy);}
+      if(url.pathname.includes('/control-policy/')){if(req.method==='PATCH'){policy={version:policy.version+1,rules:{passPercentage:body.passPercentage,finalMinimumPercentage:body.finalMinimumPercentage,retake:body.retake}};}else{policyReads++;}return send(policy);}
       if(url.pathname.endsWith('/release-preview'))return send({sheets:[{sheetId,courseCode:'SYNTH101',component:body.examType,students:1,activeReleaseId:active?'release-1':null}],releaseDigests:{[sheetId]:stale?'old-digest':'new-digest'}});
       if(url.pathname.endsWith('/release-preview/student')){
         assert.equal(body.releaseDigests[sheetId],'new-digest');
@@ -83,7 +84,11 @@ const server=http.createServer(async(req,res)=>{
         if(body.isPublished){assert.equal(body.releaseDigests[sheetId],'new-digest');activations++;active=true;}else{withdrawals++;active=false;}
         return send({count:1});
       }
-      if(url.pathname.includes('/control-release-history/'))return send({releases:active?[{_id:'release-1',createdAt:'2026-11-06T12:00:00Z',digest:'new-digest'}]:[],activeReleaseId:active?'release-1':null,pendingJobs:0});
+      if(url.pathname.includes('/control-release-history/')){
+        historyReads++;
+        if(historyUnavailable){historyUnavailable=false;return send({message:'Unable to load release history'},503);}
+        return send({releases:active?[{_id:'release-1',createdAt:'2026-11-06T12:00:00Z',digest:'new-digest'}]:[],activeReleaseId:active?'release-1':null,pendingJobs:0});
+      }
     }
     if(url.pathname.endsWith('.js')||url.pathname.endsWith('.css')){res.setHeader('Content-Type',url.pathname.endsWith('.js')?'text/javascript':'text/css');return res.end(await fs.readFile(path.join(output,path.basename(url.pathname))));}
     res.setHeader('Content-Type','text/html');res.end('<!doctype html><html class="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/styles.css"><body><div id="root"></div><script src="/app.js"></script></body></html>');
@@ -98,6 +103,11 @@ try{
   page=await browser.newPage({viewport:{width:1440,height:950}});
   page.on('pageerror',e=>{errors.push(e.message);console.error('Control release browser runtime error:',e.message);});
   const select=async(label,value)=>{await page.getByRole('button',{name:label,exact:true}).click();await page.getByRole('option',{name:value,exact:true}).click();};
+  const showTool=async(scope,labels,tool)=>{
+    await scope.getByRole('button',{name:labels.tools}).click();
+    await page.getByRole('menuitem',{name:tool,exact:true}).click();
+    await scope.getByRole('button',{name:`${labels.tools} ${tool}`,exact:true}).waitFor();
+  };
   const en=messages.en.controlRelease;
   await page.goto(`${base}/en/admin/grades?releaseCourse=${courseId}&releaseComponent=midterm&releaseYear=2026-2027&releaseSemester=first`);
   await page.getByRole('button',{name:en.component,exact:true}).filter({hasText:en.midterm}).waitFor();
@@ -107,13 +117,17 @@ try{
   await page.getByRole('button',{name:en.openSheet,exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.__controlNavigations),['/en/admin/control/synth101-final']);
   assert.equal(await page.getByRole('button',{name:en.activate,exact:true}).isEnabled(),false);
-  await page.getByRole('button',{name:en.policy,exact:true}).click();
+  assert.equal(policyReads,0);
+  assert.equal(historyReads,0);
+  await showTool(page,en,en.policy);
   await page.getByLabel(en.pass,{exact:true}).fill('55');
   await page.getByRole('button',{name:en.savePolicy,exact:true}).click();
   await page.getByText(en.saved,{exact:true}).waitFor();assert.equal(policy.rules.passPercentage,55);
+  await page.getByRole('button',{name:en.publicationTool,exact:true}).click();
   await page.getByRole('button',{name:en.preview,exact:true}).click();
   await page.getByRole('button',{name:en.activate,exact:true}).click();
   await page.getByText('Release preview changed; preview again',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:en.activate,exact:true}).isEnabled(),false);
   await page.getByRole('button',{name:en.preview,exact:true}).click();
   await page.getByRole('button',{name:en.studentPreview.title,exact:true}).click();
   const studentPreview=page.getByRole('dialog',{name:en.studentPreview.title});
@@ -129,8 +143,12 @@ try{
   await studentPreview.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:en.activate,exact:true}).click();
   await page.getByText(en.activated,{exact:true}).waitFor();assert.equal(activations,1);
-  await page.getByRole('button',{name:en.history,exact:true}).click();await page.getByText(en.active,{exact:true}).waitFor();
+  await showTool(page,en,en.history);
+  await page.getByRole('alert').getByText('Unable to load release history',{exact:true}).waitFor();
+  await page.getByRole('button',{name:en.retryTool,exact:true}).click();
+  await page.getByText(en.active,{exact:true}).waitFor();
   await page.locator('main > section').screenshot({path:path.join(output,'english-release.png')});
+  await showTool(page,en,en.withdrawTool);
   await page.getByRole('button',{name:en.withdraw,exact:true}).click();assert.equal(withdrawals,0);await page.getByRole('button',{name:en.confirmWithdraw,exact:true}).click();await page.getByText(en.withdrawn,{exact:true}).waitFor();assert.equal(withdrawals,1);
   const ar=messages.ar.controlRelease;
   await page.goto(`${base}/ar/admin/grades`);await select(ar.course,'SYNTH101 — SYNTH101');
@@ -149,21 +167,63 @@ try{
   await arPreview.getByText('3.30 / 4.00',{exact:true}).waitFor();
   assert.equal(await arPreview.getAttribute('dir'),'rtl');
   assert.ok(await arPreview.evaluate(node=>node.scrollWidth<=node.clientWidth+2),'student preview must fit mobile width');
+  await arPreview.getByRole('button',{name:'Close',exact:true}).click();
+  await select(ar.component,ar.midterm);
+  assert.equal(await page.getByRole('button',{name:ar.activate,exact:true}).isEnabled(),false,'changing component must invalidate the preview');
   for(const locale of ['en','ar']){
     const ar=locale==='ar';
     const text=(en,arabic)=>ar?arabic:en;
-    settings={gradesSystemOpen:false,gradesLevelBasis:'student',gradesOpenAt:'2026-11-13T08:00:00Z',gradesCloseAt:'2026-11-14T08:00:00Z',gradesPublishedLevels:['1'],gradesPublishedExamTypes:['final'],gradesVisibilityRules:[]};
+    settings={gradesSystemOpen:false,gradesLevelBasis:'student',gradesOpenAt:'2025-11-13T08:00:00Z',gradesCloseAt:'2025-11-14T08:00:00Z',gradesPublishedLevels:['1'],gradesPublishedExamTypes:['final'],gradesVisibilityRules:[]};
     await page.setViewportSize({width:1440,height:1100});
     await page.goto(`${base}/${locale}/admin/grades?view=visibility`);
     const dialog=page.getByRole('dialog');
-    await dialog.getByText(text('Master switch is off: all results are hidden','المفتاح العام مغلق: جميع النتائج محجوبة'),{exact:true}).waitFor();
+    const general=dialog.getByRole('tab',{name:text('General visibility','الإتاحة العامة'),exact:true});
+    const schedule=dialog.getByRole('tab',{name:text('Schedule','الجدولة'),exact:true});
+    const scope=dialog.getByRole('tab',{name:text('Viewing scope','نطاق العرض'),exact:true});
+    const overrides=dialog.getByRole('tab',{name:text('Overrides','الاستثناءات'),exact:true});
+    const releases=dialog.getByRole('tab',{name:text('Control releases','إصدارات الكنترول'),exact:true});
+    const opening=dialog.getByRole('button',{name:text('Opening time','موعد الفتح'),exact:true});
+    await dialog.getByText(text('Master switch is off: all results are hidden','المفتاح العام مغلق، وجميع النتائج محجوبة'),{exact:true}).waitFor();
+    assert.equal(await general.getAttribute('aria-selected'),'true');
+    await general.focus();
+    await page.keyboard.press(ar?'ArrowLeft':'ArrowRight');
+    await page.waitForFunction(id=>document.activeElement?.id===id,await schedule.getAttribute('id'));
+    await page.keyboard.press('Enter');
+    assert.equal(await schedule.getAttribute('aria-selected'),'true');
+    await dialog.screenshot({path:path.join(output,`visibility-${locale}-schedule-desktop.png`)});
+    await opening.click();
+    await page.getByRole('button',{name:'HH',exact:true}).click();
+    await page.getByRole('option',{name:'11',exact:true}).click();
+    await page.getByRole('button',{name:text('Done','تم'),exact:true}).click();
+    assert.match(await opening.innerText(),/11:00/);
+    const writesBeforeTabSwitch=visibilityWrites.length;
+    await scope.click();
     await dialog.getByRole('button',{name:text('Coursework and instructor quizzes','أعمال السنة والكويزات'),exact:true}).click();
     await dialog.getByText(text('Choose midterm or final visibility. Coursework is always hidden from students and counts toward the official total. Instructors control quiz visibility.','اختر إظهار الميدترم أو النهائي. أعمال السنة مخفية عن الطالب دائمًا وتُحتسب في المجموع الرسمي. إتاحة الكويزات من اختصاص دكتور المقرر.'),{exact:true}).waitFor();
     assert.ok(await dialog.evaluate(node=>node.getBoundingClientRect().width<=768),'desktop visibility modal should be at most 768px wide');
     assert.equal(await dialog.getByRole('button',{name:new RegExp(ar?'^(الاختبارات القصيرة|العملي|الشفوي|أعمال السنة) —':'^(Quizzes|Practical|Oral|Coursework) —')}).count(),0);
+    assert.equal(visibilityWrites.length,writesBeforeTabSwitch,'changing tabs must not save settings');
+    await general.click();
     await dialog.getByRole('button',{name:text('Open results viewing','فتح عرض النتائج'),exact:true}).click();
     await dialog.getByRole('button',{name:text('Hide all results','حجب كل النتائج'),exact:true}).waitFor();
     assert.equal(settings.gradesSystemOpen,true);
+    await dialog.getByText(text('The viewing window has ended','انتهت نافذة عرض النتائج'),{exact:true}).waitFor();
+    await schedule.click();
+    assert.match(await opening.innerText(),/11:00/,'unsaved schedule must survive tab changes and unrelated settings writes');
+    await Promise.all([
+      page.waitForResponse(response=>response.url().endsWith('/grades/settings')&&response.request().method()==='PATCH'),
+      dialog.getByRole('button',{name:text('Save schedule','حفظ المواعيد'),exact:true}).click(),
+    ]);
+    assert.equal(settings.gradesOpenAt,'2025-11-13T09:00:00.000Z');
+    assert.equal(settings.gradesCloseAt,'2025-11-14T08:00:00.000Z');
+    await opening.click();
+    await page.getByRole('button',{name:text('Set to Now','تعيين الآن'),exact:true}).click();
+    await page.getByRole('button',{name:text('Done','تم'),exact:true}).click();
+    const writesBeforeInvalidSchedule=visibilityWrites.length;
+    await dialog.getByRole('button',{name:text('Save schedule','حفظ المواعيد'),exact:true}).click();
+    await dialog.getByText(text('Enter valid Cairo times; closing must follow opening','أدخل مواعيد صحيحة بتوقيت القاهرة، والإغلاق بعد الفتح'),{exact:true}).waitFor();
+    assert.equal(visibilityWrites.length,writesBeforeInvalidSchedule);
+    await scope.click();
     await dialog.getByRole('button',{name:text('Level visibility basis','أساس إتاحة المستوى'),exact:true}).click();
     await page.getByRole('option',{name:text('By course level','حسب مستوى المقرر'),exact:true}).click();
     await dialog.getByRole('button',{name:text('Level visibility example','مثال على إتاحة المستويات'),exact:true}).click();
@@ -174,21 +234,45 @@ try{
     assert.ok(settings.gradesPublishedExamTypes.includes('midterm'));
     await dialog.getByRole('button',{name:text('Midterm — Visible','الميدترم — متاح'),exact:true}).click();
     await dialog.getByRole('button',{name:text('Midterm — Hidden','الميدترم — محجوب'),exact:true}).waitFor();
+    await overrides.click();
     await dialog.getByRole('textbox',{name:text('Course code','كود المقرر'),exact:true}).fill('synth101');
     await dialog.getByRole('textbox',{name:text('Student code','كود الطالب'),exact:true}).fill('260001');
     await dialog.getByRole('button',{name:text('Show matching results','إظهار المطابق'),exact:true}).click();
     await dialog.getByRole('button',{name:text('Remove override 1','حذف الاستثناء 1'),exact:true}).waitFor();
     assert.deepEqual(settings.gradesVisibilityRules,[{courseCode:'SYNTH101',studentCode:'260001',examType:'midterm',isVisible:true}]);
+    await schedule.click();
     await dialog.getByRole('button',{name:text('Clear schedule','إلغاء المواعيد'),exact:true}).click();
-    await page.waitForFunction(()=>[...document.querySelectorAll('[role=dialog]')].length>0);
-    await dialog.getByText(text('Viewing window is open; levels, components and overrides below apply','نافذة العرض مفتوحة؛ تطبّق المستويات والمكوّنات والاستثناءات أدناه'),{exact:true}).waitFor();
+    await dialog.getByText(text('Viewing window is open for allowed levels, components and overrides','نافذة العرض مفتوحة حسب نطاق العرض والاستثناءات'),{exact:true}).waitFor();
     assert.equal(settings.gradesOpenAt,null);assert.equal(settings.gradesCloseAt,null);
     assert.equal(activations,1,'visibility settings must not approve or activate Control drafts');
-    await dialog.evaluate(node=>{node.scrollTop=0;});
+    await general.click();
     await dialog.screenshot({path:path.join(output,`visibility-${locale}-desktop.png`)});
     await page.setViewportSize({width:390,height:844});
     assert.ok(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth+2),'visibility controls must fit mobile width');
     await dialog.screenshot({path:path.join(output,`visibility-${locale}-mobile.png`)});
+    await releases.click();
+    const releaseLabels=messages[locale].controlRelease;
+    await dialog.getByRole('button',{name:releaseLabels.course,exact:true}).click();
+    await page.getByRole('option',{name:text('SYNTH101 — Synthetic course','SYNTH101 — SYNTH101'),exact:true}).click();
+    await showTool(dialog,releaseLabels,releaseLabels.history);
+    await dialog.getByRole('heading',{name:releaseLabels.history,exact:true}).waitFor();
+    await general.click();
+    await releases.click();
+    await dialog.getByRole('heading',{name:releaseLabels.history,exact:true}).waitFor();
+    assert.ok(await dialog.getByRole('tabpanel').evaluate(node=>node.scrollWidth<=node.clientWidth+2),'embedded releases must fit mobile width');
+    await dialog.screenshot({path:path.join(output,`visibility-${locale}-release-mobile.png`)});
+    await schedule.click();
+    await opening.click();
+    await page.getByRole('button',{name:text('Set to Now','تعيين الآن'),exact:true}).click();
+    await page.getByRole('button',{name:text('Done','تم'),exact:true}).click();
+    assert.notEqual((await opening.innerText()).trim(),text('Choose opening time','اختر موعد الفتح'));
+    await dialog.getByRole('button',{name:text('Close','إغلاق'),exact:true}).last().click();
+    await dialog.waitFor({state:'hidden'});
+    await page.getByRole('button',{name:'Reopen visibility settings',exact:true}).click();
+    await general.waitFor();
+    assert.equal(await general.getAttribute('aria-selected'),'true');
+    await schedule.click();
+    assert.equal((await opening.innerText()).trim(),text('Choose opening time','اختر موعد الفتح'));
   }
   await page.goto(`${base}/en/admin/grades?view=visibility&role=editor`);
   await page.getByTestId('fixture-ready').waitFor({state:'attached'});
@@ -196,6 +280,12 @@ try{
   await page.goto(`${base}/en/admin/grades?view=visibility&role=visibility`);
   await page.getByRole('dialog').waitFor();
   assert.equal(await page.getByRole('button',{name:en.activate,exact:true}).count(),0,'visibility permission must not grant publication');
+  assert.equal(await page.getByRole('tab',{name:'Control releases',exact:true}).count(),0);
+  await page.goto(`${base}/en/admin/grades?view=visibility&role=results-manager`);
+  await page.getByRole('tab',{name:'Control releases',exact:true}).click();
+  await page.getByRole('dialog').getByRole('button',{name:en.tools,exact:true}).click();
+  await page.getByRole('menuitem',{name:en.history,exact:true}).waitFor();
+  assert.equal(await page.getByRole('menuitem',{name:en.policy,exact:true}).count(),0,'policy remains admin-only');
   studentCloseAt=new Date(Date.now()+8000).toISOString();
   await page.setViewportSize({width:1440,height:1100});
   await page.goto(`${base}/en/dashboard/results?view=student`);

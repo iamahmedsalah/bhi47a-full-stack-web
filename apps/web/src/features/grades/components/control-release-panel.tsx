@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
+import * as Menu from "@radix-ui/react-dropdown-menu";
+import { isAxiosError } from "axios";
 import {
   ClipboardCheck,
   Eye,
@@ -9,6 +11,11 @@ import {
   History as HistoryIcon,
   BookOpen,
   ShieldCheck,
+  Check,
+  ChevronDown,
+  ListChecks,
+  RotateCw,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -33,7 +40,10 @@ import {
 } from "@/components/ui/data-table-shell";
 import { TableCell } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
-import { AcademicYearSelect, useAcademicYearOptions } from "@/components/ui/academic-year-select";
+import {
+  AcademicYearSelect,
+  useAcademicYearOptions,
+} from "@/components/ui/academic-year-select";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -46,6 +56,8 @@ import { listControlCourses } from "@/features/control/api";
 import { publishGradesBulk } from "../api";
 import type { Semester } from "@student-portal/shared";
 import { StudentReleasePreviewDialog } from "./student-release-preview-dialog";
+
+type ReleaseTool = "publication" | "withdraw" | "policy" | "history";
 
 interface Preview {
   sheets: Array<{
@@ -79,6 +91,7 @@ interface History {
 /** Publication stays on Grades. A visible preview is bound to the activation request. */
 export function ControlReleasePanel({ locale }: { locale: string }) {
   const router = useRouter();
+  const id = useId();
   const searchParams = useSearchParams();
   const t = useTranslations("controlRelease");
   const queryClient = useQueryClient();
@@ -86,11 +99,16 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
   const canPublish =
     user?.role === "admin" ||
     Boolean(user?.permissions?.includes("grades.publish"));
+  const isAdmin = user?.role === "admin";
   const years = useAcademicYearOptions();
-  const [selectedYear, setYear] = useState(searchParams.get("releaseYear") ?? "");
+  const [selectedYear, setYear] = useState(
+    searchParams.get("releaseYear") ?? "",
+  );
   const [selectedSemester, setSemester] = useState<Semester | undefined>(() => {
     const value = searchParams.get("releaseSemester");
-    return value === "first" || value === "second" || value === "summer" ? value : undefined;
+    return value === "first" || value === "second" || value === "summer"
+      ? value
+      : undefined;
   });
   const year = selectedYear || years.data?.currentYear || "";
   const semester = selectedSemester ?? years.data?.currentSemester ?? "first";
@@ -101,10 +119,15 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
     const value = searchParams.get("releaseComponent");
     return value === "midterm" || value === "coursework" ? value : "final";
   });
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const [previewState, setPreview] = useState<{
+    scopeKey: string;
+    data: Preview;
+  } | null>(null);
   const [studentPreviewOpen, setStudentPreviewOpen] = useState(false);
-  const [policy, setPolicy] = useState<Policy | null>(null);
-  const [history, setHistory] = useState<History | null>(null);
+  const [selectedTool, setSelectedTool] = useState<ReleaseTool>("publication");
+  const tool =
+    !isAdmin && selectedTool === "policy" ? "publication" : selectedTool;
+  const [policyDraft, setPolicyDraft] = useState<Policy | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirmWithdrawal, setConfirmWithdrawal] = useState(false);
@@ -112,6 +135,41 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
   const [resetCode, setResetCode] = useState("");
   const [resetReason, setResetReason] = useState("");
   const [resetError, setResetError] = useState("");
+  const courses = useQuery({
+    queryKey: ["release-courses", year, semester],
+    queryFn: () => listControlCourses({ academicYear: year, semester }),
+    enabled: canPublish && /^\d{4}-\d{4}$/.test(year),
+    staleTime: 30_000,
+  });
+  const course = courses.data?.items.find((c) => c.courseId === courseId);
+  const selectedComp = course?.components.find((c) => c.key === component);
+  const sheetId = selectedComp?.sheetId;
+  const sheetSlug = selectedComp?.slug || sheetId;
+  const canUseReleaseScope = Boolean(
+    sheetId || (courseId === "all" && /^\d{4}-\d{4}$/.test(year)),
+  );
+  const policyQuery = useQuery({
+    queryKey: ["control-release-policy", sheetId],
+    queryFn: async () =>
+      (await api.get<Policy>(`/admin/grades/control-policy/${sheetId}`)).data,
+    enabled: canPublish && isAdmin && tool === "policy" && Boolean(sheetId),
+    retry: false,
+  });
+  const historyQuery = useQuery({
+    queryKey: ["control-release-history", sheetId],
+    queryFn: async () =>
+      (
+        await api.get<History>(
+          `/admin/grades/control-release-history/${sheetId}`,
+        )
+      ).data,
+    enabled: canPublish && tool === "history" && Boolean(sheetId),
+    retry: false,
+  });
+  const policy = policyDraft ?? policyQuery.data;
+  const history = historyQuery.data;
+  const toolQuery =
+    tool === "policy" ? policyQuery : tool === "history" ? historyQuery : null;
   const historyColumns = useMemo<ColumnDef<History["releases"][number]>[]>(
     () => [
       {
@@ -167,27 +225,25 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
     ],
     [locale, history?.activeReleaseId, t],
   );
-  const courses = useQuery({
-    queryKey: ["release-courses", year, semester],
-    queryFn: () => listControlCourses({ academicYear: year, semester }),
-    enabled: canPublish && /^\d{4}-\d{4}$/.test(year),
-    staleTime: 30_000,
-  });
-  const course = courses.data?.items.find((c) => c.courseId === courseId);
-  const selectedComp = course?.components.find((c) => c.key === component);
-  const sheetId = selectedComp?.sheetId;
-  const sheetSlug = selectedComp?.slug || sheetId;
   const scope = {
     academicYear: year,
     semester,
     courseCode: course?.code,
     examType: component,
   };
+  const scopeKey = JSON.stringify([
+    year,
+    semester,
+    courseId,
+    component,
+    sheetId,
+  ]);
+  const preview =
+    previewState?.scopeKey === scopeKey ? previewState.data : null;
   const reset = () => {
     setPreview(null);
     setStudentPreviewOpen(false);
-    setPolicy(null);
-    setHistory(null);
+    setPolicyDraft(null);
     setError("");
   };
   const run = async (work: () => Promise<void>) => {
@@ -201,11 +257,32 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
       setBusy(false);
     }
   };
+  const invalidatePublication = () => {
+    for (const queryKey of [
+      ["release-courses"],
+      ["control-release-history"],
+      ["control", "dashboard"],
+      ["student-results"],
+      ["admin-grades"],
+    ]) {
+      void queryClient.invalidateQueries({ queryKey });
+    }
+  };
   if (!canPublish) return null;
+  const tools = [
+    { id: "withdraw", label: t("withdrawTool"), Icon: Undo2 },
+    ...(isAdmin
+      ? [{ id: "policy", label: t("policy"), Icon: ShieldCheck } as const]
+      : []),
+    { id: "history", label: t("history"), Icon: HistoryIcon },
+  ] as const;
+  const activeTool = tools.find(({ id }) => id === tool);
+  const toolPanel =
+    "min-w-0 space-y-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150";
   return (
     <section
       dir={locale === "ar" ? "rtl" : "ltr"}
-      className="rounded-2xl border border-border bg-card p-5 space-y-4"
+      className="min-w-0 space-y-4 rounded-2xl border border-border bg-card p-4 sm:p-5"
     >
       <h3 className="flex items-center gap-2 font-bold">
         <ClipboardCheck className="h-5 w-5 text-cyan-400" />
@@ -242,7 +319,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
           )}
         </ol>
       </HelpNote>
-      <div className="grid items-end gap-2 sm:grid-cols-4 [&_input]:h-9 [&_button[aria-haspopup=listbox]]:h-9">
+      <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4 [&_input]:h-9 [&_button[aria-haspopup=listbox]]:h-9">
         <AcademicYearSelect
           label={t("year")}
           value={year}
@@ -252,86 +329,113 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
             reset();
           }}
         />
-        <Select
-          value={semester}
-          disabled={busy}
-          onValueChange={(v) => {
-            setSemester(v as Semester);
-            reset();
-          }}
-        >
-          <SelectTrigger aria-label={t("term")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent dir={locale === "ar" ? "rtl" : "ltr"}>
-            {["first", "second", "summer"].map((v) => (
-              <SelectItem key={v} value={v}>
-                {t(v)}
+        <div className="min-w-0 space-y-1.5">
+          <Label htmlFor={`${id}-term`}>{t("term")}</Label>
+          <Select
+            value={semester}
+            disabled={busy}
+            onValueChange={(v) => {
+              setSemester(v as Semester);
+              reset();
+            }}
+          >
+            <SelectTrigger id={`${id}-term`} aria-label={t("term")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent dir={locale === "ar" ? "rtl" : "ltr"}>
+              {["first", "second", "summer"].map((v) => (
+                <SelectItem key={v} value={v}>
+                  {t(v)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="min-w-0 space-y-1.5">
+          <Label htmlFor={`${id}-course`}>{t("course")}</Label>
+          <Select
+            value={courseId}
+            disabled={busy}
+            onValueChange={(v) => {
+              setCourseId(v);
+              reset();
+            }}
+          >
+            <SelectTrigger id={`${id}-course`} aria-label={t("course")}>
+              <SelectValue placeholder={t("course")} />
+            </SelectTrigger>
+            <SelectContent dir={locale === "ar" ? "rtl" : "ltr"}>
+              <SelectItem value="all">
+                {locale === "ar"
+                  ? "كل المقررات في العام والفصل المحددين"
+                  : "All courses in this year and term"}
               </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={courseId}
-          disabled={busy}
-          onValueChange={(v) => {
-            setCourseId(v);
-            reset();
-          }}
-        >
-          <SelectTrigger aria-label={t("course")}>
-            <SelectValue placeholder={t("course")} />
-          </SelectTrigger>
-          <SelectContent dir={locale === "ar" ? "rtl" : "ltr"}>
-            <SelectItem value="all">
-              {locale === "ar"
-                ? "كل المقررات في العام والفصل المحددين"
-                : "All courses in this year and term"}
-            </SelectItem>
-            {courses.data?.items.map((c) => (
-              <SelectItem key={c.courseId} value={c.courseId}>
-                {c.code} —{" "}
-                {locale === "ar" ? c.nameAr || c.name : c.nameEn || c.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={component}
-          disabled={busy}
-          onValueChange={(v) => {
-            setComponent(v);
-            reset();
-          }}
-        >
-          <SelectTrigger aria-label={t("component")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent dir={locale === "ar" ? "rtl" : "ltr"}>
-            {["midterm", "coursework", "final"].map((v) => (
-              <SelectItem key={v} value={v}>
-                {t(v)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+              {courses.data?.items.map((c) => (
+                <SelectItem key={c.courseId} value={c.courseId}>
+                  {c.code} —{" "}
+                  {locale === "ar" ? c.nameAr || c.name : c.nameEn || c.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="min-w-0 space-y-1.5">
+          <Label htmlFor={`${id}-component`}>{t("component")}</Label>
+          <Select
+            value={component}
+            disabled={busy}
+            onValueChange={(v) => {
+              setComponent(v);
+              reset();
+            }}
+          >
+            <SelectTrigger id={`${id}-component`} aria-label={t("component")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent dir={locale === "ar" ? "rtl" : "ltr"}>
+              {["midterm", "coursework", "final"].map((v) => (
+                <SelectItem key={v} value={v}>
+                  {t(v)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
-      {user?.role === "admin" && course && (
-        <Button
-          variant="outline"
-          className="border-destructive/40 text-destructive"
-          disabled={busy}
-          onClick={() => {
-            setResetCode("");
-            setResetReason("");
-            setResetError("");
-            setResetOpen(true);
-          }}
-        >
-          {locale === "ar"
-            ? `تصفير كنترول المقرر ${course.code}`
-            : `Reset Control for course ${course.code}`}
-        </Button>
+      {(sheetSlug || (isAdmin && course)) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {sheetSlug && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() =>
+                router.push(`/${locale}/admin/control/${sheetSlug}`)
+              }
+            >
+              <BookOpen aria-hidden="true" />
+              {t("openSheet")}
+            </Button>
+          )}
+          {isAdmin && course && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="ms-auto border-destructive/40 text-destructive"
+              disabled={busy}
+              onClick={() => {
+                setResetCode("");
+                setResetReason("");
+                setResetError("");
+                setResetOpen(true);
+              }}
+            >
+              {locale === "ar"
+                ? `تصفير كنترول المقرر ${course.code}`
+                : `Reset Control for course ${course.code}`}
+            </Button>
+          )}
+        </div>
       )}
       <Dialog
         open={resetOpen}
@@ -419,6 +523,8 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                     "admin-grades",
                     "student-results",
                     "student-profile",
+                    "control-release-policy",
+                    "control-release-history",
                   ])
                     void queryClient.invalidateQueries({ queryKey: [key] });
                   toast.success(
@@ -443,6 +549,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
       </Dialog>
       {course && (
         <div
+          role="group"
           className="grid gap-2 sm:grid-cols-3"
           aria-label={
             locale === "ar"
@@ -456,6 +563,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
               variant={component === item.key ? "default" : "outline"}
               className="h-auto min-h-10 justify-start whitespace-normal px-3 py-2 text-start text-xs"
               disabled={busy}
+              aria-pressed={component === item.key}
               onClick={() => {
                 setComponent(item.key);
                 reset();
@@ -483,329 +591,435 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
           ))}
         </div>
       )}
-      {component !== "final" && (
-        <p className="rounded-xl border border-amber-400/30 bg-amber-400/5 p-3 text-xs leading-6">
-          {locale === "ar"
-            ? "أنت تنشر هذا المكوّن فقط. لإظهار النهائي والمجموع والتقدير الرسمي، اختر «النهائي ونتيجة المقرر» ثم عاين وانشر نسخته المعتمدة."
-            : "You are publishing only this component. To show the final mark, official total and course grade, select Final and course result, then preview and publish its approved release."}
-        </p>
-      )}
       {courses.error && <p role="alert">{getApiErrorMessage(courses.error)}</p>}
       {course && !sheetId && <p className="text-sm">{t("openFirst")}</p>}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          disabled={!canPublish || (!sheetId && courseId !== "all") || busy}
-          onClick={() =>
-            void run(async () => {
-              const res = await api.post<Preview>(
-                "/admin/grades/release-preview",
-                { ...scope, isPublished: true },
-              );
-              setPreview(res.data);
-            })
-          }
-        >
-          {t("preview")}
-          <Eye className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="outline"
-          disabled={!canPublish || !preview?.sheets.length || busy}
-          onClick={() =>
-            void run(async () => {
-              await publishGradesBulk({
-                ...scope,
-                isPublished: true,
-                releaseDigests: preview!.releaseDigests,
-              });
-              setPreview(null);
-              toast.success(t("activated"));
-              void queryClient.invalidateQueries({
-                queryKey: ["release-courses"],
-              });
-              void queryClient.invalidateQueries({ queryKey: ["control", "dashboard"] });
-              void queryClient.invalidateQueries({
-                queryKey: ["student-results"],
-              });
-              void queryClient.invalidateQueries({
-                queryKey: ["admin-grades"],
-              });
-            })
-          }
-        >
-          {t("activate")}
-          <Send className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="outline"
-          disabled={!canPublish || (!sheetId && courseId !== "all") || busy}
-          onClick={() => setConfirmWithdrawal(true)}
-        >
-          {t("withdraw")}
-          <Undo2 className="h-4 w-4" />
-        </Button>
-        {user?.role === "admin" && (
-          <Button
-            variant="outline"
-            disabled={!sheetId || busy}
-            onClick={() =>
-              void run(async () => {
-                const res = await api.get<Policy>(
-                  `/admin/grades/control-policy/${sheetId}`,
-                );
-                setPolicy(res.data);
-              })
-            }
-          >
-            {t("policy")}
-            <ShieldCheck className="h-4 w-4" />
-          </Button>
-        )}
-        {sheetId && (
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                const res = await api.get<History>(
-                  `/admin/grades/control-release-history/${sheetId}`,
-                );
-                setHistory(res.data);
-              })
-            }
-          >
-            {t("history")}
-            <HistoryIcon className="h-4 w-4" />
-          </Button>
-        )}
-        {sheetId && (
-          <Button
-            variant="outline"
-            onClick={() => {
-              router.push(`/${locale}/admin/control/${sheetSlug}`);
-            }}
-          >
-            {t("openSheet")}
-            <BookOpen className="h-4 w-4" />
-          </Button>
-        )}
-      </div>
-      <HelpNote
-        title={
-          locale === "ar"
-            ? "إرشادات التصحيح والسحب ومهلة الاتصال"
-            : "Correction, withdrawal and timeout guidance"
-        }
+      <nav
+        aria-label={t("title")}
+        className="flex flex-wrap gap-2 border-b border-border/70 pb-3"
       >
-        <p className="text-xs leading-6 text-muted-foreground">
-          {t("actionHelp")}
-        </p>
-        <p className="text-xs leading-6 text-muted-foreground">
-          {locale === "ar"
-            ? "إذا انتهى طلب النشر بمهلة اتصال (504)، حدّث سجل الإصدارات أولًا للتحقق من النسخة المفعّلة؛ قد يكون الحفظ اكتمل رغم انقطاع الرد. لا تسحب النسخة لمجرد ظهور المهام المنتظرة."
-            : "If publication times out (504), refresh release history first to check the active snapshot: the commit may have succeeded before the response was lost. Pending jobs alone do not require withdrawal."}
-        </p>
-      </HelpNote>
-      <ConfirmDialog
-        dir={locale === "ar" ? "rtl" : "ltr"}
-        open={confirmWithdrawal}
-        onOpenChange={setConfirmWithdrawal}
-        title={t("withdraw")}
-        description={t("withdrawHelp")}
-        confirmLabel={t("confirmWithdraw")}
-        cancelLabel={locale === "ar" ? "إلغاء" : "Cancel"}
-        disabled={busy}
-        onConfirm={() =>
-          run(async () => {
-            await publishGradesBulk({ ...scope, isPublished: false });
-            setPreview(null);
-            setConfirmWithdrawal(false);
-            toast.success(t("withdrawn"));
-            void queryClient.invalidateQueries({ queryKey: ["admin-grades"] });
-            void queryClient.invalidateQueries({ queryKey: ["control", "dashboard"] });
-          })
-        }
-      />
-      {history && (
-        <div className="rounded-xl border p-3 text-sm space-y-2">
-          <HelpNote
-            title={
-              locale === "ar"
-                ? "كيف تقرأ سجل الإصدارات والمهام؟"
-                : "How to read releases and pending jobs"
-            }
-          >
-            <p className="text-xs leading-6 text-muted-foreground">
-              {locale === "ar"
-                ? "هذا سجل آخر 50 نسخة منشورة للمكوّن المحدد. «مفعّل» هي النسخة التي يقرأها الطالب عند السماح بعرضها. المهام المتبقية لتحديث السجل الأكاديمي وإرسال الإشعارات؛ لا يلزم سحب النسخة لتعديل الدرجات: أعد فتح كشف الكنترول، صحّح واعتمد ثم انشر نسخة بديلة، وتبقى السابقة ظاهرة حتى تفعيل البديل."
-                : "This lists the latest 50 published snapshots for the selected component. Active is the snapshot students read when viewing is allowed. Pending jobs update academic records and notifications. To correct marks, reopen Control, edit, approve and publish a replacement; the previous snapshot stays visible until replacement. Withdrawal is not required for corrections."}
+        <Button
+          variant={tool === "publication" ? "default" : "outline"}
+          aria-current={tool === "publication" ? "page" : undefined}
+          aria-controls={`${id}-tool`}
+          disabled={busy}
+          onClick={() => {
+            setSelectedTool("publication");
+            setError("");
+          }}
+        >
+          <Send aria-hidden="true" />
+          {t("publicationTool")}
+        </Button>
+        <Menu.Root dir={locale === "ar" ? "rtl" : "ltr"}>
+          <Menu.Trigger asChild>
+            <Button
+              variant={activeTool ? "secondary" : "outline"}
+              className="min-w-0 max-w-full"
+              disabled={busy}
+            >
+              <SlidersHorizontal aria-hidden="true" />
+              <span>{t("tools")}</span>
+              {activeTool && (
+                <span className="truncate border-s ps-2">
+                  {activeTool.label}
+                </span>
+              )}
+              <ChevronDown aria-hidden="true" />
+            </Button>
+          </Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Content
+              align="start"
+              sideOffset={6}
+              className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-56 overflow-y-auto rounded-xl border bg-popover p-1.5 shadow-lg motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150"
+            >
+              {tools.map(({ id, label, Icon }) => (
+                <Menu.Item
+                  key={id}
+                  onSelect={() => {
+                    setSelectedTool(id);
+                    setError("");
+                  }}
+                  aria-current={tool === id ? "page" : undefined}
+                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-sm outline-none data-[highlighted]:bg-primary/10 data-[highlighted]:text-primary"
+                >
+                  <Icon aria-hidden="true" className="size-4 shrink-0" />
+                  <span className="flex-1">{label}</span>
+                  {tool === id && (
+                    <Check aria-hidden="true" className="size-4 text-primary" />
+                  )}
+                </Menu.Item>
+              ))}
+            </Menu.Content>
+          </Menu.Portal>
+        </Menu.Root>
+      </nav>
+      <div
+        id={`${id}-tool`}
+        key={tool}
+        role="region"
+        aria-label={activeTool?.label ?? t("publicationTool")}
+        className={toolPanel}
+      >
+        {tool === "publication" && (
+          <div className="space-y-3">
+            {component !== "final" && (
+              <p className="rounded-xl border border-amber-400/30 bg-amber-400/5 p-3 text-xs leading-6">
+                {locale === "ar"
+                  ? "لنشر النتيجة الرسمية والمجموع والتقدير، اختر «النهائي ونتيجة المقرر» ثم عاين وانشر النسخة المعتمدة."
+                  : "To publish the official result, total and course grade, select Final and course result, then preview and publish the approved release."}
+              </p>
+            )}
+            {!canUseReleaseScope && !course && (
+              <p className="text-sm text-muted-foreground">
+                {t("selectScope")}
+              </p>
+            )}
+            <div className="space-y-3 rounded-xl border bg-background/45 p-3 sm:p-4">
+              <Button
+                variant={preview?.sheets.length ? "outline" : "default"}
+                className="h-auto min-h-10 whitespace-normal"
+                disabled={!canUseReleaseScope || busy}
+                onClick={() =>
+                  void run(async () => {
+                    setPreview(null);
+                    const res = await api.post<Preview>(
+                      "/admin/grades/release-preview",
+                      {
+                        ...scope,
+                        isPublished: true,
+                      },
+                    );
+                    setPreview({ scopeKey, data: res.data });
+                  })
+                }
+              >
+                <Eye aria-hidden="true" />
+                {t("preview")}
+              </Button>
+              {preview && (
+                <div
+                  role="status"
+                  className="space-y-2 rounded-xl border p-3 text-sm"
+                >
+                  {preview.sheets.length ? (
+                    <>
+                      <ul className="space-y-1">
+                        {preview.sheets.map((sheet) => (
+                          <li key={sheet.sheetId}>
+                            <bdi>{sheet.courseCode}</bdi> · {t(sheet.component)}{" "}
+                            · {t("students", { count: sheet.students })} ·{" "}
+                            {sheet.activeReleaseId
+                              ? t("replacement")
+                              : t("newRelease")}
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="text-xs text-muted-foreground">
+                        {t("windowNote")}
+                      </p>
+                    </>
+                  ) : (
+                    <p>{t("previewEmpty")}</p>
+                  )}
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {Boolean(preview?.sheets.length) && (
+                  <Button
+                    variant="outline"
+                    className="h-auto min-h-10 whitespace-normal"
+                    disabled={busy}
+                    onClick={() => setStudentPreviewOpen(true)}
+                  >
+                    <Eye aria-hidden="true" />
+                    {t("studentPreview.title")}
+                  </Button>
+                )}
+                <Button
+                  className="h-auto min-h-10 whitespace-normal"
+                  variant={preview?.sheets.length ? "default" : "outline"}
+                  disabled={!preview?.sheets.length || busy}
+                  onClick={() => {
+                    if (!preview?.sheets.length) return;
+                    void run(async () => {
+                      try {
+                        await publishGradesBulk({
+                          ...scope,
+                          isPublished: true,
+                          releaseDigests: preview.releaseDigests,
+                        });
+                      } catch (err) {
+                        if (isAxiosError(err) && err.response?.status === 409)
+                          setPreview(null);
+                        throw err;
+                      }
+                      setPreview(null);
+                      toast.success(t("activated"));
+                      invalidatePublication();
+                    });
+                  }}
+                >
+                  <Send aria-hidden="true" />
+                  {t("activate")}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+        {tool === "withdraw" && (
+          <div className="space-y-3 rounded-xl border border-destructive/25 bg-destructive/5 p-3 sm:p-4">
+            <h4 className="font-semibold">{t("withdrawTool")}</h4>
+            <p className="text-sm leading-6 text-muted-foreground">
+              {t("withdrawHelp")}
             </p>
-          </HelpNote>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                const response = await api.get<History>(
-                  `/admin/grades/control-release-history/${sheetId}`,
-                );
-                setHistory(response.data);
-              })
-            }
-          >
-            {locale === "ar"
-              ? "تحديث سجل النشر والمهام"
-              : "Refresh releases and jobs"}
-          </Button>
-          <p>{t("pendingJobs", { count: history.pendingJobs })}</p>
-          {history.pendingJobs > 0 && (
-            <p className="flex items-start gap-2 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-xs leading-6 text-muted-foreground">
-              <HistoryIcon className="h-4 w-4 shrink-0 text-amber-400" />
-              {locale === "ar"
-                ? "هذه مهام تسوية السجل الأكاديمي والإشعارات. ظهور الميدترم للطالب يعتمد على الإصدار المفعّل وإعدادات الإتاحة أعلاه، ولا يتطلب اكتمال درجات النهائي."
-                : "These jobs reconcile academic records and notifications. Midterm viewing depends on an active release and visibility settings above; it does not require final marks."}
-            </p>
-          )}
-          {history.pendingJobs > 0 && user?.role === "admin" && (
+            {!canUseReleaseScope && (
+              <p className="text-sm">{t("selectScope")}</p>
+            )}
             <Button
               variant="outline"
+              className="h-auto min-h-10 whitespace-normal border-destructive/40 text-destructive"
+              disabled={!canUseReleaseScope || busy}
+              onClick={() => setConfirmWithdrawal(true)}
+            >
+              <Undo2 aria-hidden="true" />
+              {t("withdraw")}
+            </Button>
+            <ConfirmDialog
+              dir={locale === "ar" ? "rtl" : "ltr"}
+              open={confirmWithdrawal}
+              onOpenChange={setConfirmWithdrawal}
+              title={t("withdraw")}
+              description={t("withdrawHelp")}
+              confirmLabel={t("confirmWithdraw")}
+              cancelLabel={locale === "ar" ? "إلغاء" : "Cancel"}
               disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  await api.post("/admin/grades/control-jobs/retry");
-                  const res = await api.get<History>(
-                    `/admin/grades/control-release-history/${sheetId}`,
-                  );
-                  setHistory(res.data);
+              onConfirm={() =>
+                run(async () => {
+                  await publishGradesBulk({ ...scope, isPublished: false });
+                  setPreview(null);
+                  setConfirmWithdrawal(false);
+                  toast.success(t("withdrawn"));
+                  invalidatePublication();
+                })
+              }
+            />
+          </div>
+        )}
+        {toolQuery &&
+          (!sheetId ? (
+            <p className="text-sm text-muted-foreground">{t("selectSheet")}</p>
+          ) : toolQuery.isPending ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {t("loadingTool")}
+            </p>
+          ) : (
+            toolQuery.error && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-destructive/30 p-3">
+                <p role="alert" className="text-sm text-destructive">
+                  {getApiErrorMessage(toolQuery.error)}
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={toolQuery.isFetching}
+                  onClick={() => void toolQuery.refetch()}
+                >
+                  {t("retryTool")}
+                </Button>
+              </div>
+            )
+          ))}
+        {tool === "history" && sheetId && history && (
+          <div className="rounded-xl border p-3 text-sm space-y-2">
+            <h4 className="flex items-center gap-2 font-semibold">
+              <ListChecks aria-hidden="true" className="size-4 text-primary" />
+              {t("history")}
+            </h4>
+            <HelpNote
+              title={
+                locale === "ar"
+                  ? "كيف تقرأ سجل الإصدارات والمهام؟"
+                  : "How to read releases and pending jobs"
+              }
+            >
+              <p className="text-xs leading-6 text-muted-foreground">
+                {locale === "ar"
+                  ? "هذا سجل آخر 50 نسخة منشورة للمكوّن المحدد. «مفعّل» هي النسخة التي يقرأها الطالب عند السماح بعرضها. المهام المتبقية لتحديث السجل الأكاديمي وإرسال الإشعارات؛ لا يلزم سحب النسخة لتعديل الدرجات: أعد فتح كشف الكنترول، صحّح واعتمد ثم انشر نسخة بديلة، وتبقى السابقة ظاهرة حتى تفعيل البديل."
+                  : "This lists the latest 50 published snapshots for the selected component. Active is the snapshot students read when viewing is allowed. Pending jobs update academic records and notifications. To correct marks, reopen Control, edit, approve and publish a replacement; the previous snapshot stays visible until replacement. Withdrawal is not required for corrections."}
+              </p>
+            </HelpNote>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy || historyQuery.isFetching}
+              onClick={() => void historyQuery.refetch()}
+            >
+              <RotateCw aria-hidden="true" />
+              {locale === "ar"
+                ? "تحديث سجل النشر والمهام"
+                : "Refresh releases and jobs"}
+            </Button>
+            <p>{t("pendingJobs", { count: history.pendingJobs })}</p>
+            {history.pendingJobs > 0 && (
+              <p className="flex items-start gap-2 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-xs leading-6 text-muted-foreground">
+                <HistoryIcon className="h-4 w-4 shrink-0 text-amber-400" />
+                {locale === "ar"
+                  ? "هذه مهام تسوية السجل الأكاديمي والإشعارات. يمكن للطالب عرض نتيجة الميدترم قبل اكتمال النهائي إذا كان الإصدار مفعّلًا وعرضه متاحًا."
+                  : "These jobs reconcile academic records and send notifications. Students can view midterm results before final marks are complete when the midterm release is active and viewing is allowed."}
+              </p>
+            )}
+            {history.pendingJobs > 0 && isAdmin && (
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await api.post("/admin/grades/control-jobs/retry");
+                    await historyQuery.refetch();
+                  })
+                }
+              >
+                {t("retryJobs")}
+              </Button>
+            )}
+            <DataTableShell
+              columns={historyColumns}
+              data={history.releases}
+              keyExtractor={(row) => row._id}
+              emptyMessage={
+                locale === "ar"
+                  ? "لا توجد نسخ منشورة لهذا المكوّن بعد"
+                  : "No published snapshots for this component yet"
+              }
+            />
+          </div>
+        )}
+        {tool === "policy" && sheetId && policy && (
+          <div className="rounded-xl border p-3 grid gap-3 sm:grid-cols-3">
+            <h4 className="flex items-center gap-2 font-semibold sm:col-span-3">
+              <ShieldCheck aria-hidden="true" className="size-4 text-primary" />
+              {t("policy")}
+            </h4>
+            <Label>
+              {t("pass")}
+              <Input
+                type="number"
+                disabled={busy}
+                min={0}
+                max={100}
+                value={policy.rules.passPercentage}
+                onChange={(e) =>
+                  setPolicyDraft({
+                    ...policy,
+                    rules: {
+                      ...policy.rules,
+                      passPercentage: Number(e.target.value),
+                    },
+                  })
+                }
+              />
+            </Label>
+            <Label>
+              {t("finalMinimum")}
+              <Input
+                type="number"
+                disabled={busy}
+                min={0}
+                max={100}
+                value={policy.rules.finalMinimumPercentage}
+                onChange={(e) =>
+                  setPolicyDraft({
+                    ...policy,
+                    rules: {
+                      ...policy.rules,
+                      finalMinimumPercentage: Number(e.target.value),
+                    },
+                  })
+                }
+              />
+            </Label>
+            <Select
+              value="best"
+              disabled={busy}
+              onValueChange={(v) =>
+                setPolicyDraft({
+                  ...policy,
+                  rules: { ...policy.rules, retake: v as "latest" | "best" },
                 })
               }
             >
-              {t("retryJobs")}
+              <SelectTrigger aria-label={t("retake")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent dir={locale === "ar" ? "rtl" : "ltr"}>
+                <SelectItem value="best">{t("best")}</SelectItem>
+              </SelectContent>
+            </Select>
+            <HelpNote
+              className="sm:col-span-3"
+              title={
+                locale === "ar" ? "حدود سياسة النتيجة" : "Result policy rules"
+              }
+            >
+              {t("policyNote")}
+            </HelpNote>
+            <Button
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  const res = await api.patch<Policy>(
+                    `/admin/grades/control-policy/${sheetId}`,
+                    { ...policy.rules, version: policy.version },
+                  );
+                  queryClient.setQueryData(
+                    ["control-release-policy", sheetId],
+                    res.data,
+                  );
+                  setPolicyDraft(null);
+                  setPreview(null);
+                  toast.success(t("saved"));
+                })
+              }
+            >
+              {t("savePolicy")}
             </Button>
-          )}
-          <DataTableShell
-            columns={historyColumns}
-            data={history.releases}
-            keyExtractor={(row) => row._id}
-            emptyMessage={
-              locale === "ar"
-                ? "لا توجد نسخ منشورة لهذا المكوّن بعد"
-                : "No published snapshots for this component yet"
-            }
-          />
-        </div>
+          </div>
+        )}
+        {error && (
+          <p
+            role="alert"
+            className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
+          >
+            {error}
+          </p>
+        )}
+      </div>
+      {(tool === "publication" || tool === "withdraw") && (
+        <HelpNote
+          title={
+            locale === "ar"
+              ? "إرشادات التصحيح والسحب ومهلة الاتصال"
+              : "Correction, withdrawal and timeout guidance"
+          }
+        >
+          <p className="text-xs leading-6 text-muted-foreground">
+            {t("actionHelp")}
+          </p>
+          <p className="text-xs leading-6 text-muted-foreground">
+            {locale === "ar"
+              ? "إذا انتهى طلب النشر بمهلة اتصال (504)، حدّث سجل الإصدارات أولًا للتحقق من النسخة المفعّلة؛ قد يكون الحفظ اكتمل رغم انقطاع الرد. لا تسحب النسخة لمجرد ظهور المهام المنتظرة."
+              : "If publication times out (504), refresh release history first to check the active snapshot: the commit may have succeeded before the response was lost. Pending jobs alone do not require withdrawal."}
+          </p>
+        </HelpNote>
       )}
-      {preview && (
-        <div role="status" className="rounded-xl border p-3 text-sm space-y-1">
-          {preview.sheets.map((s) => (
-            <p key={s.sheetId}>
-              <bdi>{s.courseCode}</bdi> · {t(s.component)} ·{" "}
-              {t("students", { count: s.students })} ·{" "}
-              {s.activeReleaseId ? t("replacement") : t("newRelease")}
-            </p>
-          ))}
-          <p>{t("windowNote")}</p>
-        </div>
-      )}
-      {Boolean(preview?.sheets.length) && (
-        <Button variant="outline" onClick={() => setStudentPreviewOpen(true)} disabled={busy}>
-          <Eye className="h-4 w-4" />
-          {t("studentPreview.title")}
-        </Button>
-      )}
-      {preview && studentPreviewOpen && (
+      {tool === "publication" && preview && studentPreviewOpen && (
         <StudentReleasePreviewDialog
           locale={locale === "ar" ? "ar" : "en"}
           scope={scope}
           releaseDigests={preview.releaseDigests}
           onClose={() => setStudentPreviewOpen(false)}
         />
-      )}
-      {policy && (
-        <div className="rounded-xl border p-3 grid gap-3 sm:grid-cols-3">
-          <Label>
-            {t("pass")}
-            <Input
-              type="number"
-              min={0}
-              max={100}
-              value={policy.rules.passPercentage}
-              onChange={(e) =>
-                setPolicy({
-                  ...policy,
-                  rules: {
-                    ...policy.rules,
-                    passPercentage: Number(e.target.value),
-                  },
-                })
-              }
-            />
-          </Label>
-          <Label>
-            {t("finalMinimum")}
-            <Input
-              type="number"
-              min={0}
-              max={100}
-              value={policy.rules.finalMinimumPercentage}
-              onChange={(e) =>
-                setPolicy({
-                  ...policy,
-                  rules: {
-                    ...policy.rules,
-                    finalMinimumPercentage: Number(e.target.value),
-                  },
-                })
-              }
-            />
-          </Label>
-          <Select
-            value="best"
-            onValueChange={(v) =>
-              setPolicy({
-                ...policy,
-                rules: { ...policy.rules, retake: v as "latest" | "best" },
-              })
-            }
-          >
-            <SelectTrigger aria-label={t("retake")}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent dir={locale === "ar" ? "rtl" : "ltr"}>
-              <SelectItem value="best">{t("best")}</SelectItem>
-            </SelectContent>
-          </Select>
-          <HelpNote
-            className="sm:col-span-3"
-            title={
-              locale === "ar" ? "حدود سياسة النتيجة" : "Result policy rules"
-            }
-          >
-            {t("policyNote")}
-          </HelpNote>
-          <Button
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                const res = await api.patch<Policy>(
-                  `/admin/grades/control-policy/${sheetId}`,
-                  { ...policy.rules, version: policy.version },
-                );
-                setPolicy(res.data);
-                setPreview(null);
-                toast.success(t("saved"));
-              })
-            }
-          >
-            {t("savePolicy")}
-          </Button>
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
       )}
     </section>
   );
