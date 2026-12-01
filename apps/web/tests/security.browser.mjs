@@ -116,10 +116,11 @@ await fs.writeFile(
   import {PasskeySettings} from '${path.join(web, "src/components/auth/passkey-settings.tsx").replaceAll("\\", "/")}';
   import SettingsPage from '${path.join(web, "src/app/[locale]/admin/settings/page.tsx").replaceAll("\\", "/")}';
   import StudentLoginPage from '${path.join(web, "src/app/[locale]/login/student/page.tsx").replaceAll("\\", "/")}';
+  import {LanguageProvider} from '${path.join(web, "src/providers/language-provider.tsx").replaceAll("\\", "/")}';
   const locale = new URLSearchParams(location.search).get('locale') || 'en';
   const view = new URLSearchParams(location.search).get('view');
   document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr';
-  createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale === 'ar' ? ar : en} timeZone="Africa/Cairo"><QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><main className="mx-auto max-w-375 p-4 sm:p-6">{view === 'settings' ? <SettingsPage/> : view === 'student-login' ? <StudentLoginPage/> : <div className="space-y-5"><PasskeySettings/><div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]"><SessionManager/><PasskeyManager/></div></div>}</main></QueryClientProvider></NextIntlClientProvider>);`,
+  createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale === 'ar' ? ar : en} timeZone="Africa/Cairo"><QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><main className="mx-auto max-w-375 p-4 sm:p-6">{view === 'settings' ? <SettingsPage/> : view === 'student-login' ? <LanguageProvider><StudentLoginPage/></LanguageProvider> : <div className="space-y-5"><PasskeySettings/><div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]"><SessionManager/><PasskeyManager/></div></div>}</main></QueryClientProvider></NextIntlClientProvider>);`,
 );
 await new Promise((resolve, reject) =>
   webpack(
@@ -369,12 +370,12 @@ try {
       : route.abort(),
   );
   const base = `http://127.0.0.1:${server.address().port}`;
-  const assertReadable = async (label) => {
-    const issues = await page.evaluate(() => {
+  const assertReadable = async (label, scope = page.locator("body")) => {
+    const issues = await scope.evaluate((root) => {
       const issues = [];
       if (document.documentElement.scrollWidth > innerWidth)
         issues.push("page overflow");
-      for (const button of document.querySelectorAll("button")) {
+      for (const button of root.querySelectorAll("button")) {
         const rect = button.getBoundingClientRect();
         if (!rect.width || !rect.height || !button.innerText.trim()) continue;
         if (
@@ -792,15 +793,35 @@ try {
         { times: 1 },
       );
       await page.goto(`${base}/?view=student-login&locale=${locale}`);
-      await page
-        .getByRole("heading", { name: eta ? fallback : customTitle, exact: true })
-        .waitFor();
+      const headline = page.getByRole("heading", {
+        name: eta ? fallback : customTitle,
+        exact: true,
+      });
+      await headline.waitFor();
       if (eta) {
-        await page.getByText(locale === "ar" ? "ساعة" : "Hours", { exact: true }).waitFor();
+        const timer = page.getByRole("timer");
+        await timer.getByText(locale === "ar" ? "ساعة" : "Hours", { exact: true }).waitFor();
+        const date = page.locator("time").filter({ has: page.locator("bdi") });
+        assert.equal(await date.getAttribute("datetime"), eta);
+        const dateBox = await date.boundingBox();
+        const timerBox = await timer.boundingBox();
+        assert.ok(dateBox && timerBox);
+        assert.ok(
+          Math.abs(dateBox.x + dateBox.width / 2 - timerBox.x - timerBox.width / 2) < 2,
+          "the Cairo date sits above the center of the countdown",
+        );
+        const ring = timer.locator("circle[stroke-dashoffset]");
+        const initialOffset = await ring.getAttribute("stroke-dashoffset");
+        await timer
+          .locator(`circle[stroke-dashoffset]:not([stroke-dashoffset="${initialOffset}"])`)
+          .waitFor();
       } else {
         assert.equal(await page.getByText(fallback, { exact: true }).count(), 0);
       }
-      await assertReadable(`${locale} student maintenance`);
+      await assertReadable(
+        `${locale} student maintenance`,
+        page.getByRole("status").filter({ has: headline }),
+      );
     }
   }
   assert.deepEqual(errors, []);

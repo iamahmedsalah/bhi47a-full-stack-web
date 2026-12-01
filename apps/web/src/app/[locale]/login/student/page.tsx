@@ -30,6 +30,7 @@ import { toast } from "sonner";
 import { formatLockoutDuration, normalizeAuthErrorMessage } from "@/lib/auth-toast";
 import {
   ArrowRight,
+  CalendarClock,
   UserCircle,
   Loader2,
   Clock,
@@ -541,7 +542,7 @@ function StudentLoginContent() {
                       </span>
                     </span>
 
-                    <h2 className="wrap-anywhere text-base sm:text-lg font-extrabold text-foreground leading-snug">
+                    <h2 className="mx-auto max-w-[34ch] wrap-anywhere text-sm leading-relaxed font-semibold text-foreground sm:text-lg sm:font-bold">
                       {customTitle ||
                         (locale === "ar"
                           ? "جاري العمل على صيانة النظام في الوقت الحالي"
@@ -558,55 +559,104 @@ function StudentLoginContent() {
                   </div>
 
                   {validEta && formattedCairoEta && (
-                    <div className="rounded-xl border border-border/65 bg-secondary/20 p-3.5 sm:p-4 space-y-3 text-start">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-muted-foreground">
+                    <div className="space-y-3 rounded-xl border border-border/65 bg-secondary/20 p-3 text-center sm:p-4">
+                      <div className="grid justify-items-center gap-1.5">
+                        <span className="text-xs font-medium text-muted-foreground">
                           {locale === "ar"
-                            ? "الوقت التقريبي لعودة النظام:"
-                            : "Approximate return time:"}
+                            ? "الوقت التقريبي لعودة النظام"
+                            : "Approximate return time"}
                         </span>
-                        <span className="rounded-md border border-border/75 bg-card px-2.5 py-1 font-mono text-xs font-bold text-primary">
-                          <bdi>{formattedCairoEta}</bdi>
-                        </span>
+                        <time
+                          dateTime={validEta.toISOString()}
+                          className="inline-flex max-w-full items-center justify-center gap-1.5 rounded-squircle border border-primary/25 bg-primary/5 px-2.5 py-1.5 text-xs font-semibold text-primary"
+                        >
+                          <CalendarClock
+                            aria-hidden="true"
+                            className="size-3.5 shrink-0"
+                          />
+                          <bdi className="wrap-anywhere">{formattedCairoEta}</bdi>
+                        </time>
                       </div>
 
                       {remainingSec > 0 ? (
                         <div
-                          className="grid grid-cols-3 gap-2 text-center"
+                          role="timer"
+                          aria-live="off"
+                          className="grid grid-cols-3 gap-1.5 sm:gap-2"
                           dir="ltr"
                         >
-                          <div className="rounded-md border border-border/65 bg-card/85 py-2.5 px-2">
-                            <div className="font-mono text-lg sm:text-xl font-extrabold tabular-nums text-primary">
-                              {String(hours).padStart(2, "0")}
+                          {[
+                            {
+                              unit: "hours",
+                              value: hours,
+                              label: locale === "ar" ? "ساعة" : "Hours",
+                            },
+                            {
+                              unit: "minutes",
+                              value: minutes,
+                              label: locale === "ar" ? "دقيقة" : "Minutes",
+                            },
+                            {
+                              unit: "seconds",
+                              value: seconds,
+                              label: locale === "ar" ? "ثانية" : "Seconds",
+                            },
+                          ].map(({ unit, value, label }) => (
+                            <div
+                              key={unit}
+                              className="min-w-0 rounded-squircle border border-border/65 bg-card/85 px-1 py-2"
+                            >
+                              <div className="wrap-anywhere font-mono text-base leading-tight font-semibold tabular-nums text-primary sm:text-xl">
+                                {String(value).padStart(2, "0")}
+                              </div>
+                              <div
+                                className="mt-1 flex items-center justify-center gap-1 text-[11px] text-muted-foreground"
+                                dir={locale === "ar" ? "rtl" : "ltr"}
+                              >
+                                {unit === "seconds" && (
+                                  <svg
+                                    aria-hidden="true"
+                                    viewBox="0 0 16 16"
+                                    className="size-3 shrink-0 text-primary"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="1.5"
+                                  >
+                                    <circle
+                                      cx="8"
+                                      cy="8"
+                                      r="6"
+                                      className="opacity-25"
+                                    />
+                                    <circle
+                                      cx="8"
+                                      cy="8"
+                                      r="6"
+                                      pathLength="60"
+                                      transform="rotate(-90 8 8)"
+                                      strokeLinecap="round"
+                                      strokeDasharray="60"
+                                      strokeDashoffset={60 - seconds}
+                                      className={
+                                        seconds === 59
+                                          ? undefined
+                                          : "motion-safe:transition-[stroke-dashoffset] motion-safe:duration-300"
+                                      }
+                                    />
+                                  </svg>
+                                )}
+                                {label}
+                              </div>
                             </div>
-                            <div className="text-[11px] text-muted-foreground mt-0.5">
-                              {locale === "ar" ? "ساعة" : "Hours"}
-                            </div>
-                          </div>
-                          <div className="rounded-md border border-border/65 bg-card/85 py-2.5 px-2">
-                            <div className="font-mono text-lg sm:text-xl font-extrabold tabular-nums text-primary">
-                              {String(minutes).padStart(2, "0")}
-                            </div>
-                            <div className="text-[11px] text-muted-foreground mt-0.5">
-                              {locale === "ar" ? "دقيقة" : "Minutes"}
-                            </div>
-                          </div>
-                          <div className="rounded-md border border-border/65 bg-card/85 py-2.5 px-2">
-                            <div className="font-mono text-lg sm:text-xl font-extrabold tabular-nums text-primary">
-                              {String(seconds).padStart(2, "0")}
-                            </div>
-                            <div className="text-[11px] text-muted-foreground mt-0.5">
-                              {locale === "ar" ? "ثانية" : "Seconds"}
-                            </div>
-                          </div>
+                          ))}
                         </div>
-                      ) : (
+                      ) : maintenanceNowMs > 0 ? (
                         <p className="text-xs font-semibold text-amber-300 text-center pt-1">
                           {locale === "ar"
                             ? "شارفت أعمال الصيانة على الانتهاء، سيتم إعادة فتح البوابة خلال لحظات."
                             : "Maintenance is wrapping up — student access will reopen shortly."}
                         </p>
-                      )}
+                      ) : null}
                     </div>
                   )}
 
@@ -623,7 +673,7 @@ function StudentLoginContent() {
                   >
                     <RefreshCw
                       className={`size-4 shrink-0 ${
-                        loginStatusQuery.isFetching ? "animate-spin" : ""
+                        loginStatusQuery.isFetching ? "motion-safe:animate-spin" : ""
                       }`}
                     />
                     <span>
