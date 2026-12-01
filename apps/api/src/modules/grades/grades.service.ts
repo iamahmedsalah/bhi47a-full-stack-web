@@ -37,6 +37,7 @@ import {
   QueryGradeDto,
   PublishGradesDto,
   PreviewStudentReleaseDto,
+  PreviewPublishedStudentResultsDto,
   UpdateGradesSettingsDto,
   ResetControlCourseDto,
 } from './dto/grade.dto';
@@ -74,6 +75,7 @@ import {
 import { coursesForDepartment } from '../courses/utils/course-curriculum.util';
 import { ControlAccessService } from '../control/services/control-access.service';
 import { isConsecutiveAcademicYear } from '../registrations/utils/academic-year.util';
+import type { CourseRegistration } from '../registrations/schemas/course-registration.schema';
 
 import {
   shouldRunStartupTasks,
@@ -1298,6 +1300,104 @@ export class GradesService implements OnModuleInit {
       simulatedWindow: simulateOpenWindow,
       grades,
       academic,
+    };
+  }
+
+  async previewPublishedStudentResults(
+    dto: PreviewPublishedStudentResultsDto,
+    user: AuthenticatedUser,
+  ): Promise<StudentReleasePreview & { scoped: boolean }> {
+    if (!this.controlAccess) throw new ForbiddenException();
+    this.controlAccess.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_VIEW);
+    if (!isConsecutiveAcademicYear(dto.academicYear))
+      throw new BadRequestException('Invalid academic year');
+
+    const allowedIds = await this.controlAccess.listScopedCourseIds(
+      user,
+      dto.academicYear,
+      dto.semester,
+    );
+    if (allowedIds?.length === 0) throw new ForbiddenException();
+    const student = await this.userModel
+      .findOne({ studentCode: dto.studentCode, role: 'student' })
+      .select('_id name nameAr studentCode')
+      .lean();
+    if (!student) throw new NotFoundException('Student not found');
+
+    if (allowedIds) {
+      const courses = await this.courseModel
+        .find({ _id: { $in: allowedIds } })
+        .select('code -_id')
+        .lean();
+      const registration = await this.gradeModel.db
+        .collection<CourseRegistration>('course_registrations')
+        .findOne(
+          {
+            studentId: student._id,
+            academicYear: dto.academicYear,
+            semester: dto.semester,
+            status: 'approved',
+            courses: { $in: courses.map((course) => course.code) },
+          },
+          { projection: { _id: 1 } },
+        );
+      if (!registration) throw new NotFoundException('Student not found');
+    }
+
+    const studentId = String(student._id);
+    const status = await this.getStudentResultsStatus(studentId);
+    const scoped = allowedIds !== null;
+    const allowed = new Set(allowedIds?.map(String));
+    const grades = status.isOpen
+      ? (
+          await this.loadStudentResultRows(
+            studentId,
+            [],
+            scoped ? dto : undefined,
+          )
+        ).filter((grade) => !scoped || allowed.has(String(grade.courseId)))
+      : [];
+    let academic: StudentReleasePreview['academic'] = {
+      level: status.studentLevel,
+    };
+    if (
+      !scoped &&
+      grades.some(
+        (grade) => grade.examType === 'final' && grade.officialResult?.official,
+      )
+    ) {
+      const [progress, profile] = await Promise.all([
+        this.studentAcademicProfileModel
+          .findOne({ studentId: student._id })
+          .lean(),
+        this.studentProfileModel
+          .findOne({ userId: student._id })
+          .select('gpa academicWarnings')
+          .lean<
+            (Pick<StudentProfile, 'academicWarnings'> & { gpa?: number }) | null
+          >(),
+      ]);
+      academic = {
+        level: status.studentLevel,
+        gpa: progress?.gpa ?? profile?.gpa ?? 0,
+        completedCreditHours:
+          progress?.completedCreditHours ??
+          (progress?.completedCourses?.length ?? 0) * 3,
+        academicWarnings:
+          progress?.academicWarnings ?? profile?.academicWarnings ?? 0,
+      };
+    }
+    return {
+      student: {
+        name: student.name,
+        nameAr: student.nameAr,
+        code: dto.studentCode,
+      },
+      status,
+      simulatedWindow: false,
+      grades,
+      academic,
+      scoped,
     };
   }
 

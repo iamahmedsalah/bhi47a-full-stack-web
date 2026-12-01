@@ -39,6 +39,7 @@ const publishedBatch=new Set();
 let lastApproved=false;
 let policy={version:0,rules:{passPercentage:50,finalMinimumPercentage:0,retake:'latest'}};
 let activations=0, withdrawals=0, resets=0, resetConflict=true, active=false, stale=true;
+let publishedPreviewWindowOpen=true;
 let policyReads=0, historyReads=0, historyUnavailable=true;
 let settings={gradesSystemOpen:false,gradesLevelBasis:'student',gradesOpenAt:'2026-11-13T08:00:00Z',gradesCloseAt:'2026-11-14T08:00:00Z',gradesPublishedLevels:['1'],gradesPublishedExamTypes:['final'],gradesVisibilityRules:[]};
 const visibilityWrites=[];
@@ -105,6 +106,19 @@ const server=http.createServer(async(req,res)=>{
               officialResult:{official:true,total:80,totalMax:100,passed:true,gradePoints:3.3,letterGrade:'B+'}},
           ]});
       }
+      if(url.pathname.endsWith('/published/student-preview')){
+        assert.deepEqual(Object.keys(body).sort(),['academicYear','semester','studentCode']);
+        assert.equal(body.studentCode,'260001');
+        return send({
+          student:{name:'Synthetic Student',nameAr:'طالب تجريبي',code:'260001'},
+          status:{isOpen:publishedPreviewWindowOpen,reason:publishedPreviewWindowOpen?undefined:'ended',studentLevel:'1',isLevelPublished:true,visibleExamTypes:['midterm']},
+          simulatedWindow:false,academic:{level:'1'},scoped:false,
+          grades:active&&publishedPreviewWindowOpen?[{
+            _id:'live-midterm',courseCode:'SYNTH101',courseName:'Synthetic course',examType:'midterm',grade:13,maxGrade:30,
+            status:'present',academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true,
+          }]:[],
+        });
+      }
       if(url.pathname.endsWith('/publish')){
         if(body.isPublished&&stale){stale=false;return send({message:'Release preview changed; preview again'},409);}
         if(body.isPublished){
@@ -152,6 +166,15 @@ try{
   await page.getByText('Midterm', {exact:false}).first().waitFor();
   await page.goto(`${base}/en/admin/grades`);
   await chooseCourse(page,en);
+  const courseList=page.getByTestId('release-course-list');
+  const publicationActions=page.getByTestId('release-publication-actions');
+  const listBox=await courseList.boundingBox();
+  const courseCard=await courseList.getByRole('listitem').filter({hasText:'SYNTH101'}).boundingBox();
+  assert.ok(listBox && courseCard && courseCard.width<listBox.width/2,'Short course cards should fit their content');
+  await courseList.getByRole('listitem').filter({hasText:'SYNTH101'}).getByText(en.batch.approved,{exact:true}).waitFor();
+  const previewButton=await publicationActions.getByRole('button',{name:en.preview,exact:true}).boundingBox();
+  const publishButton=await publicationActions.getByRole('button',{name:en.activate,exact:true}).boundingBox();
+  assert.ok(previewButton && publishButton && previewButton.y>=listBox.y+listBox.height && Math.abs(previewButton.y-publishButton.y)<=2,'Publication buttons sit side by side beneath the course list');
   await page.getByRole('button',{name:en.openSheet,exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.__controlNavigations),['/en/admin/control/synth101-final']);
   assert.equal(await page.getByRole('button',{name:en.activate,exact:true}).isEnabled(),false);
@@ -168,6 +191,7 @@ try{
   await page.getByText('Release preview changed; preview again',{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:en.activate,exact:true}).isEnabled(),false);
   await page.getByRole('button',{name:en.preview,exact:true}).click();
+  await page.getByRole('status').getByText(en.newRelease,{exact:true}).waitFor();
   await page.getByRole('button',{name:en.studentPreview.title,exact:true}).click();
   const studentPreview=page.getByRole('dialog',{name:en.studentPreview.title});
   await studentPreview.getByLabel(en.studentPreview.studentCode).fill('260002');
@@ -183,6 +207,36 @@ try{
   await page.getByRole('button',{name:en.activate,exact:true}).click();
   await confirmPublication(en);
   await page.getByText(en.activated,{exact:true}).waitFor();assert.equal(activations,1);
+  await page.goto(`${base}/en/admin/grades`);
+  assert.equal(await page.getByRole('button',{name:en.studentPreview.title,exact:true}).count(),0);
+  await page.getByRole('button',{name:en.tools}).click();
+  await page.getByRole('menuitem',{name:en.studentPreview.publishedTitle,exact:true}).click();
+  const publishedPreview=page.getByRole('dialog',{name:en.studentPreview.publishedTitle});
+  await publishedPreview.getByLabel(en.studentPreview.studentCode).fill('260001');
+  const previewResponse=Promise.withResolvers();
+  await page.route('**/admin/grades/published/student-preview',async route=>{
+    await previewResponse.promise;
+    await route.continue();
+  },{times:1});
+  const showPublishedPreview=publishedPreview.getByRole('button',{name:en.studentPreview.show});
+  await showPublishedPreview.click();
+  const loading=publishedPreview.getByRole('status').filter({hasText:en.studentPreview.loading});
+  try{
+    await loading.waitFor({state:'visible'});
+    await loading.locator('svg[aria-hidden="true"]').waitFor({state:'visible'});
+    assert.equal(await showPublishedPreview.isDisabled(),true);
+  }finally{
+    previewResponse.resolve();
+  }
+  await publishedPreview.getByText('13 / 30',{exact:true}).waitFor();
+  await loading.waitFor({state:'hidden'});
+  assert.equal(await publishedPreview.getByText(en.studentPreview.simulatedWindow,{exact:true}).count(),0);
+  publishedPreviewWindowOpen=false;
+  await publishedPreview.getByRole('button',{name:en.studentPreview.show}).click();
+  await publishedPreview.getByText('13 / 30',{exact:true}).waitFor({state:'hidden'});
+  publishedPreviewWindowOpen=true;
+  await publishedPreview.getByRole('button',{name:'Close',exact:true}).click();
+  await chooseCourse(page,en);
   await showTool(page,en,en.history);
   await page.getByRole('alert').getByText('Unable to load release history',{exact:true}).waitFor();
   await page.getByRole('button',{name:en.retryTool,exact:true}).click();
@@ -200,6 +254,9 @@ try{
   await fs.writeFile(path.join(output,'geometry.json'),JSON.stringify(geometry));
   await page.locator('main > section').screenshot({path:path.join(output,'arabic-release.png')});
   await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(output,'arabic-mobile.png'),fullPage:true});
+  for(const section of [courseList,publicationActions]){
+    assert.ok(await section.evaluate(node=>node.scrollWidth<=node.clientWidth+2),'Course cards and publication buttons must wrap within the mobile viewport');
+  }
   await page.getByRole('button',{name:ar.studentPreview.title,exact:true}).click();
   const arPreview=page.getByRole('dialog',{name:ar.studentPreview.title});
   await arPreview.getByLabel(ar.studentPreview.studentCode).fill('260001');

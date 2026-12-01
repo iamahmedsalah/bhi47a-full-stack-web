@@ -128,6 +128,7 @@ export function StudentResultView({
   studentName,
   studentCode,
   preview = false,
+  showAcademicSummary = true,
 }: {
   locale: "ar" | "en";
   statusData: StudentResultsStatusData | undefined;
@@ -136,6 +137,7 @@ export function StudentResultView({
   studentName?: string;
   studentCode?: string;
   preview?: boolean;
+  showAcademicSummary?: boolean;
 }) {
   const t = useTranslations("studentPortal");
   const tRelease = useTranslations("controlRelease");
@@ -547,7 +549,7 @@ export function StudentResultView({
       {sections.map((section) => {
         const { showMidterm, showFinal, showCoursework } = section;
         const showTotal = section.stats.finalized > 0;
-        const showCumulative = latestFinal === section.key;
+        const showCumulative = showAcademicSummary && latestFinal === section.key;
         return (
           <Card
             key={section.key}

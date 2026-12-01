@@ -76,8 +76,17 @@ await fs.writeFile(
  export const useParams=()=>({locale:new URLSearchParams(location.search).get('locale') || 'en'});
  export const useSearchParams=()=>new URLSearchParams(location.search);
  export const usePathname=()=>location.pathname;
- export const useRouter=()=>({replace:url=>history.replaceState(null,'',url),push:url=>location.assign(url),back:()=>history.back()});
+ const router={replace:url=>history.replaceState(null,'',url),push:url=>location.assign(url),back:()=>history.back(),prefetch:()=>{}};
+ export const useRouter=()=>router;
 `,
+);
+await fs.writeFile(
+  path.join(output, "image.tsx"),
+  `export default function Image({priority,unoptimized,...props}){return <img {...props}/>;}`,
+);
+await fs.writeFile(
+  path.join(output, "link.tsx"),
+  `export default function Link(props){return <a {...props}/>;}`,
 );
 await fs.writeFile(
   path.join(output, "api-client.ts"),
@@ -106,9 +115,11 @@ await fs.writeFile(
   import {PasskeyManager} from '${path.join(web, "src/components/auth/passkey-manager.tsx").replaceAll("\\", "/")}';
   import {PasskeySettings} from '${path.join(web, "src/components/auth/passkey-settings.tsx").replaceAll("\\", "/")}';
   import SettingsPage from '${path.join(web, "src/app/[locale]/admin/settings/page.tsx").replaceAll("\\", "/")}';
+  import StudentLoginPage from '${path.join(web, "src/app/[locale]/login/student/page.tsx").replaceAll("\\", "/")}';
   const locale = new URLSearchParams(location.search).get('locale') || 'en';
+  const view = new URLSearchParams(location.search).get('view');
   document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr';
-  createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale === 'ar' ? ar : en} timeZone="Africa/Cairo"><QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><main className="mx-auto max-w-375 p-4 sm:p-6">{new URLSearchParams(location.search).get('view') === 'settings' ? <SettingsPage/> : <div className="space-y-5"><PasskeySettings/><div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]"><SessionManager/><PasskeyManager/></div></div>}</main></QueryClientProvider></NextIntlClientProvider>);`,
+  createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale === 'ar' ? ar : en} timeZone="Africa/Cairo"><QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><main className="mx-auto max-w-375 p-4 sm:p-6">{view === 'settings' ? <SettingsPage/> : view === 'student-login' ? <StudentLoginPage/> : <div className="space-y-5"><PasskeySettings/><div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]"><SessionManager/><PasskeyManager/></div></div>}</main></QueryClientProvider></NextIntlClientProvider>);`,
 );
 await new Promise((resolve, reject) =>
   webpack(
@@ -116,6 +127,11 @@ await new Promise((resolve, reject) =>
       mode: "development",
       devtool: false,
       target: "web",
+      plugins: [
+        new webpack.DefinePlugin({
+          "process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID": JSON.stringify(""),
+        }),
+      ],
       entry: path.join(output, "entry.tsx"),
       output: {
         path: output,
@@ -128,6 +144,8 @@ await new Promise((resolve, reject) =>
         modules: [path.join(web, "node_modules"), "node_modules"],
         alias: {
           "next/navigation": path.join(output, "navigation.ts"),
+          "next/image": path.join(output, "image.tsx"),
+          "next/link": path.join(output, "link.tsx"),
           "@/lib/api": path.join(output, "api.ts"),
           "@/lib/api-client": path.join(output, "api-client.ts"),
           "@/providers/auth-provider": path.join(output, "auth.ts"),
@@ -743,6 +761,48 @@ try {
     loadedChunks.size > 0,
     "Settings panels must load their real lazy JavaScript chunks",
   );
+
+  await page.setViewportSize({ width: 360, height: 800 });
+  for (const [locale, fallback, customTitle] of [
+    [
+      "ar",
+      "جاري العمل على صيانة النظام في الوقت الحالي",
+      "جاري تحديث نتائج الطلاب",
+    ],
+    [
+      "en",
+      "System Maintenance Currently in Progress",
+      "Updating student results",
+    ],
+  ]) {
+    for (const [message, eta] of [
+      ["   ", new Date(Date.now() + 3_600_000).toISOString()],
+      [`  ${customTitle}  `, null],
+    ]) {
+      await page.route(
+        "**/portal-settings/student-login-status",
+        (route) =>
+          route.fulfill({
+            json: {
+              studentLoginMaintenance: true,
+              studentLoginMaintenanceEta: eta,
+              studentLoginMaintenanceMessage: message,
+            },
+          }),
+        { times: 1 },
+      );
+      await page.goto(`${base}/?view=student-login&locale=${locale}`);
+      await page
+        .getByRole("heading", { name: eta ? fallback : customTitle, exact: true })
+        .waitFor();
+      if (eta) {
+        await page.getByText(locale === "ar" ? "ساعة" : "Hours", { exact: true }).waitFor();
+      } else {
+        assert.equal(await page.getByText(fallback, { exact: true }).count(), 0);
+      }
+      await assertReadable(`${locale} student maintenance`);
+    }
+  }
   assert.deepEqual(errors, []);
   console.log(
     "PASS: Arabic/English security and settings at 290–1536px, per-key labels and reauthentication, settings toggles, cancelled resets, permissions, maps, retry and empty states. Screenshots: outputs/security-review",

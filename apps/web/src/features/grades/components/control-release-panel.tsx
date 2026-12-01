@@ -4,6 +4,7 @@ import { useId, useMemo, useState } from "react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { isAxiosError } from "axios";
 import {
+  BadgeCheck,
   ClipboardCheck,
   Eye,
   Send,
@@ -59,7 +60,11 @@ import {
 } from "@/components/ui/select";
 import { listControlCourses } from "@/features/control/api";
 import { publishGradesBulk } from "../api";
-import { COURSE_LEVEL_VALUES, type Semester } from "@student-portal/shared";
+import {
+  COURSE_LEVEL_VALUES,
+  PERMISSIONS,
+  type Semester,
+} from "@student-portal/shared";
 import { StudentReleasePreviewDialog } from "./student-release-preview-dialog";
 
 type ReleaseTool = "publication" | "withdraw" | "policy" | "history";
@@ -108,6 +113,9 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
     user?.role === "admin" ||
     Boolean(user?.permissions?.includes("grades.publish"));
   const isAdmin = user?.role === "admin";
+  const canPreviewPublished =
+    isAdmin ||
+    Boolean(user?.permissions?.includes(PERMISSIONS.CONTROL_SHEETS_VIEW));
   const years = useAcademicYearOptions();
   const [selectedYear, setYear] = useState(
     searchParams.get("releaseYear") ?? "",
@@ -136,6 +144,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
     data: Preview;
   } | null>(null);
   const [studentPreviewOpen, setStudentPreviewOpen] = useState(false);
+  const [publishedPreviewOpen, setPublishedPreviewOpen] = useState(false);
   const [confirmPublication, setConfirmPublication] = useState(false);
   const [selectedTool, setSelectedTool] = useState<ReleaseTool>("publication");
   const tool =
@@ -330,6 +339,15 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
   };
   if (!canPublish) return null;
   const tools = [
+    ...(canPreviewPublished
+      ? [
+          {
+            id: "publishedStudentPreview",
+            label: t("studentPreview.publishedTitle"),
+            Icon: Eye,
+          } as const,
+        ]
+      : []),
     { id: "withdraw", label: t("withdrawTool"), Icon: Undo2 },
     ...(isAdmin
       ? [{ id: "policy", label: t("policy"), Icon: ShieldCheck } as const]
@@ -723,9 +741,17 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                 <Menu.Item
                   key={id}
                   onSelect={() => {
+                    if (id === "publishedStudentPreview") {
+                      setPublishedPreviewOpen(true);
+                      return;
+                    }
                     setSelectedTool(id);
                     setError("");
                   }}
+                  disabled={
+                    id === "publishedStudentPreview" &&
+                    !/^\d{4}-\d{4}$/.test(year)
+                  }
                   aria-current={tool === id ? "page" : undefined}
                   className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-sm outline-none data-[highlighted]:bg-primary/10 data-[highlighted]:text-primary"
                 >
@@ -832,7 +858,10 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                 </p>
               )}
               {matchedIds.length > 0 && (
-                <ul className="grid max-h-72 gap-2 overflow-y-auto pe-1 sm:grid-cols-2">
+                <ul
+                  data-testid="release-course-list"
+                  className="flex max-h-72 flex-wrap content-start items-start gap-2 overflow-y-auto p-1"
+                >
                   {matchingCourses.map((item) => {
                     const spec = item.components.find(
                       ({ key }) => key === component,
@@ -854,12 +883,12 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                           ? "pending"
                           : "missingSheet";
                     return (
-                      <li key={item.courseId}>
+                      <li key={item.courseId} className="w-fit max-w-full">
                         <label
-                          className={`flex h-full cursor-pointer items-start gap-2 rounded-xl border p-3 ${checked ? "border-primary/45 bg-primary/10" : "border-border hover:bg-accent/30"}`}
+                          className={`flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2 transition-colors focus-within:ring-2 focus-within:ring-ring/50 ${checked ? "border-primary/45 bg-primary/10" : "border-border hover:bg-accent/30"}`}
                         >
                           <Checkbox
-                            className="mt-1"
+                            className="mt-0.5 shrink-0"
                             checked={checked}
                             disabled={
                               busy ||
@@ -878,13 +907,19 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                             }
                           />
                           <span className="min-w-0 space-y-1">
-                            <span className="block break-words text-sm font-medium">
-                              {courseName(item.courseId, item.code)}
+                            <span className="flex items-start gap-1.5 text-sm font-medium">
+                              <BookOpen
+                                className="mt-0.5 size-3.5 shrink-0 text-primary"
+                                aria-hidden="true"
+                              />
+                              <span className="min-w-0 [overflow-wrap:anywhere]">
+                                {courseName(item.courseId, item.code)}
+                              </span>
                             </span>
                             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                               <bdi>{item.code}</bdi>
                               <span
-                                className={`inline-flex items-center gap-1 ${published || approved ? "text-emerald-500" : ""}`}
+                                className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 ${published || approved ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : "bg-muted"}`}
                               >
                                 <StatusIcon
                                   className="size-3.5"
@@ -902,30 +937,57 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
               )}
             </div>
             <div className="space-y-3 rounded-xl border bg-background/45 p-3 sm:p-4">
-              <Button
-                variant={preview?.sheets.length ? "outline" : "default"}
-                className="h-auto min-h-10 whitespace-normal"
-                disabled={!canCheck || busy}
-                onClick={() =>
-                  void run(async () => {
-                    setPreview(null);
-                    const res = await api.post<Preview>(
-                      "/admin/grades/release-preview",
-                      {
-                        academicYear: year,
-                        semester,
-                        examType: component,
-                        courseIds: selectedCourses,
-                        isPublished: true,
-                      },
-                    );
-                    setPreview({ scopeKey, data: res.data });
-                  })
-                }
+              <div
+                data-testid="release-publication-actions"
+                className="flex flex-wrap items-center gap-2"
               >
-                <Eye aria-hidden="true" />
-                {t("preview")}
-              </Button>
+                <Button
+                  variant={preview?.sheets.length ? "outline" : "default"}
+                  className="h-auto min-h-10 whitespace-normal"
+                  disabled={!canCheck || busy}
+                  onClick={() =>
+                    void run(async () => {
+                      setPreview(null);
+                      const res = await api.post<Preview>(
+                        "/admin/grades/release-preview",
+                        {
+                          academicYear: year,
+                          semester,
+                          examType: component,
+                          courseIds: selectedCourses,
+                          isPublished: true,
+                        },
+                      );
+                      setPreview({ scopeKey, data: res.data });
+                    })
+                  }
+                >
+                  <Eye aria-hidden="true" />
+                  {t("preview")}
+                </Button>
+                <Button
+                  className="h-auto min-h-10 whitespace-normal"
+                  variant={preview?.sheets.length ? "default" : "outline"}
+                  disabled={!preview?.sheets.length || busy}
+                  onClick={() => setConfirmPublication(true)}
+                >
+                  <Send aria-hidden="true" />
+                  {selectedCourses.length > 1 && preview?.sheets.length
+                    ? t("batch.publishReady", { count: preview.sheets.length })
+                    : t("activate")}
+                </Button>
+                {Boolean(preview?.sheets.length) && (
+                  <Button
+                    variant="outline"
+                    className="h-auto min-h-10 whitespace-normal"
+                    disabled={busy}
+                    onClick={() => setStudentPreviewOpen(true)}
+                  >
+                    <Eye aria-hidden="true" />
+                    {t("studentPreview.title")}
+                  </Button>
+                )}
+              </div>
               {preview && (
                 <div
                   role="status"
@@ -937,18 +999,55 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                         <CircleCheck aria-hidden="true" className="size-4" />
                         {t("batch.ready", { count: preview.sheets.length })}
                       </h4>
-                      <ul className="space-y-1">
-                        {preview.sheets.map((sheet) => (
-                          <li key={sheet.sheetId}>
-                            {courseName(sheet.courseId, sheet.courseCode)} ·{" "}
-                            <bdi>{sheet.courseCode}</bdi> ·{" "}
-                            {t("students", { count: sheet.students })} ·{" "}
-                            {sheet.activeReleaseId
-                              ? t("replacement")
-                              : t("newRelease")}
-                          </li>
-                        ))}
-                      </ul>
+                      <div className="overflow-hidden rounded-lg border">
+                        <div
+                          aria-hidden="true"
+                          className="hidden grid-cols-[minmax(0,1fr)_8rem_9.5rem] gap-3 bg-muted px-3 py-2 text-xs font-semibold text-muted-foreground sm:grid"
+                        >
+                          <span>{t("batch.courseColumn")}</span>
+                          <span>{t("batch.studentsColumn")}</span>
+                          <span>{t("batch.editionColumn")}</span>
+                        </div>
+                        <ul className="divide-y">
+                          {preview.sheets.map((sheet) => {
+                            const EditionIcon = sheet.activeReleaseId
+                              ? RotateCw
+                              : BadgeCheck;
+                            return (
+                              <li
+                                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_8rem_9.5rem] sm:gap-3"
+                                key={sheet.sheetId}
+                              >
+                                <span className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:col-span-1">
+                                  <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
+                                    {courseName(
+                                      sheet.courseId,
+                                      sheet.courseCode,
+                                    )}
+                                  </span>
+                                  <bdi className="rounded bg-muted px-1.5 text-xs text-muted-foreground">
+                                    {sheet.courseCode}
+                                  </bdi>
+                                </span>
+                                <span className="text-xs text-muted-foreground">
+                                  {t("students", { count: sheet.students })}
+                                </span>
+                                <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
+                                  <EditionIcon
+                                    className="size-3.5 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  {t(
+                                    sheet.activeReleaseId
+                                      ? "replacement"
+                                      : "newRelease",
+                                  )}
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
                       <p className="text-xs text-muted-foreground">
                         {t("windowNote")}
                       </p>
@@ -978,30 +1077,6 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                   )}
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-2">
-                {Boolean(preview?.sheets.length) && (
-                  <Button
-                    variant="outline"
-                    className="h-auto min-h-10 whitespace-normal"
-                    disabled={busy}
-                    onClick={() => setStudentPreviewOpen(true)}
-                  >
-                    <Eye aria-hidden="true" />
-                    {t("studentPreview.title")}
-                  </Button>
-                )}
-                <Button
-                  className="h-auto min-h-10 whitespace-normal"
-                  variant={preview?.sheets.length ? "default" : "outline"}
-                  disabled={!preview?.sheets.length || busy}
-                  onClick={() => setConfirmPublication(true)}
-                >
-                  <Send aria-hidden="true" />
-                  {selectedCourses.length > 1 && preview?.sheets.length
-                    ? t("batch.publishReady", { count: preview.sheets.length })
-                    : t("activate")}
-                </Button>
-              </div>
             </div>
           </div>
         )}
@@ -1254,9 +1329,22 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
       {tool === "publication" && preview && studentPreviewOpen && (
         <StudentReleasePreviewDialog
           locale={locale === "ar" ? "ar" : "en"}
-          scope={readyScope}
-          releaseDigests={preview.releaseDigests}
+          request={{
+            mode: "candidate",
+            scope: readyScope,
+            releaseDigests: preview.releaseDigests,
+          }}
           onClose={() => setStudentPreviewOpen(false)}
+        />
+      )}
+      {canPreviewPublished && publishedPreviewOpen && (
+        <StudentReleasePreviewDialog
+          locale={locale === "ar" ? "ar" : "en"}
+          request={{
+            mode: "published",
+            scope: { academicYear: year, semester },
+          }}
+          onClose={() => setPublishedPreviewOpen(false)}
         />
       )}
       {tool === "publication" && preview && (

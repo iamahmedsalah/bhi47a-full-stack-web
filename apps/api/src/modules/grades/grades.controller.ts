@@ -17,6 +17,7 @@ import {
   QueryGradeDto,
   PublishGradesDto,
   PreviewStudentReleaseDto,
+  PreviewPublishedStudentResultsDto,
   UpdateGradesSettingsDto,
   RecalculateAcademicProgressDto,
   AuditAcademicWarningsDto,
@@ -64,6 +65,20 @@ export class GradesController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.gradesService.previewStudentRelease(dto, user);
+  }
+
+  @Post('admin/grades/published/student-preview')
+  @Header('Cache-Control', 'private, no-store')
+  @Roles('admin', 'staff')
+  @RequirePermissions(
+    PERMISSIONS.GRADES_PUBLISH,
+    PERMISSIONS.CONTROL_SHEETS_VIEW,
+  )
+  previewPublishedStudentResults(
+    @Body() dto: PreviewPublishedStudentResultsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.gradesService.previewPublishedStudentResults(dto, user);
   }
 
   @Get('admin/grades/control-release-history/:id')

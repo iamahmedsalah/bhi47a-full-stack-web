@@ -16,10 +16,12 @@ import {
 } from "@/components/ui/dialog";
 import { getApiErrorMessage } from "@/lib/api";
 import { controlKeys, getControlSheet, reviewControlSheet } from "../api";
+import {
+  getBulkSubmitTarget,
+  type BulkSubmitAction,
+} from "../bulk-submit-eligibility";
 import type { ControlCourseSummary } from "../types";
 import { useTranslations } from "next-intl";
-
-export type BulkSubmitAction = "SUBMIT" | "SUBMIT_APPROVAL";
 
 export function ControlBulkSubmitDialog({
   locale,
@@ -45,19 +47,12 @@ export function ControlBulkSubmitDialog({
   );
   const skipped: string[] = [];
   const eligible = courses.flatMap((course) => {
-    const sheet = course.components.find((entry) => entry.key === component);
-    const state = sheet?.workflowState ?? "DRAFT";
-    if (
-      !sheet?.sheetId ||
-      sheet.locked ||
-      !(action === "SUBMIT"
-        ? state === "DRAFT" || state === "RETURNED"
-        : state === "IN_REVIEW")
-    ) {
+    const target = getBulkSubmitTarget(course, component, action);
+    if (!target) {
       skipped.push(course.code);
       return [];
     }
-    return [{ code: course.code, id: sheet.sheetId, state }];
+    return [target];
   });
   const finished = results.length > 0 && !sending;
 

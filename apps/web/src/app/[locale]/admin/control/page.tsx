@@ -79,10 +79,11 @@ import {
 } from "@/features/control/api";
 import { ControlBulkLockDialog } from "@/features/control/components/control-bulk-lock-dialog";
 import { ControlBulkApprovalDialog } from "@/features/control/components/control-bulk-approval-dialog";
+import { ControlBulkSubmitDialog } from "@/features/control/components/control-bulk-submit-dialog";
 import {
-  ControlBulkSubmitDialog,
+  getBulkSubmitTarget,
   type BulkSubmitAction,
-} from "@/features/control/components/control-bulk-submit-dialog";
+} from "@/features/control/bulk-submit-eligibility";
 import { ControlWorkbookLoading } from "@/features/control/components/control-workbook-loading";
 import {
   ControlWorkflowHistoryDialog,
@@ -261,6 +262,16 @@ function ControlHomeContent() {
   const selectedCourses = filteredItems.filter((course) =>
     selectedKeys.includes(course.courseId),
   );
+  const canSendSelectedForReview =
+    caps?.canSubmit &&
+    selectedCourses.some((course) =>
+      getBulkSubmitTarget(course, component, "SUBMIT"),
+    );
+  const canSendSelectedForApproval =
+    caps?.canSubmitApproval &&
+    selectedCourses.some((course) =>
+      getBulkSubmitTarget(course, component, "SUBMIT_APPROVAL"),
+    );
 
   const columns = useMemo<ColumnDef<ControlCourseSummary>[]>(
     () => [
@@ -993,7 +1004,7 @@ function ControlHomeContent() {
                   : `${selectedCourses.length} course(s) selected`}
               </span>
               <div className="flex flex-wrap items-center gap-2 rtl:mr-auto ltr:order-first">
-                {caps?.canSubmit && (
+                {canSendSelectedForReview && (
                   <Button
                     type="button"
                     size="sm"
@@ -1010,11 +1021,11 @@ function ControlHomeContent() {
                     {controlText("bulkSubmitReview")}
                   </Button>
                 )}
-                {caps?.canSubmitApproval && (
+                {canSendSelectedForApproval && (
                   <Button
                     type="button"
                     size="sm"
-                    variant={caps.canSubmit ? "outline" : "default"}
+                    variant={canSendSelectedForReview ? "outline" : "default"}
                     className="gap-1.5 rounded-squircle font-bold"
                     onClick={() =>
                       setBulkSubmit({

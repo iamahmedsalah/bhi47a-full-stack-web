@@ -2365,6 +2365,9 @@
       "historicalTotals": "Historical totals need classification",
       "reviewRequired": "Review the sheet and attempts in Control",
       "ready": "Courses ready to publish ({count})",
+      "courseColumn": "Course",
+      "studentsColumn": "Students",
+      "editionColumn": "Edition",
       "blocked": "Courses requiring review ({count})",
       "publishReady": "Publish ready courses ({count})",
       "confirmTitle": "Confirm publication ({count} courses)",
@@ -2373,8 +2376,11 @@
       "cancel": "Cancel"
     },
     "studentPreview": {
-      "title": "Preview as student",
+      "title": "Preview before publishing",
       "description": "Enter the code of a student included in the approved release.",
+      "publishedTitle": "Preview as student",
+      "publishedDescription": "Enter a student code to see the results they can access now.",
+      "scoped": "This preview shows only the courses you can access in the selected term of {year}.",
       "studentCode": "Student code",
       "show": "Show result",
       "loading": "Loading student preview…",

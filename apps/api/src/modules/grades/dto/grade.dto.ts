@@ -244,6 +244,18 @@ export class PreviewStudentReleaseDto extends OptionalReleaseCoursesDto {
   releaseDigests!: Record<string, string>;
 }
 
+export class PreviewPublishedStudentResultsDto {
+  @Matches(/^\d{4}-\d{4}$/)
+  academicYear!: string;
+
+  @IsIn(SEMESTER_VALUES)
+  semester!: Semester;
+
+  @IsString()
+  @Matches(/^\S(?:.{0,62}\S)?$/)
+  studentCode!: string;
+}
+
 export class PublishHistoricalGradesDto extends HistoricalPublicationScopeDto {
   @Matches(/^[a-f0-9]{64}$/)
   digest!: string;

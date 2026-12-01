@@ -556,8 +556,8 @@ export function PortalControlsPanel({ locale }: PortalControlsPanelProps) {
                         className="block text-xs font-bold text-foreground break-words"
                       >
                         {isAr
-                          ? "رسالة تنبيه إضافية للطلاب (اختياري):"
-                          : "Custom maintenance message (optional):"}
+                          ? "عنوان الصيانة للطلاب (اختياري)"
+                          : "Student maintenance headline (optional)"}
                       </label>
                       <Input
                         id="student-maintenance-msg"
@@ -573,8 +573,8 @@ export function PortalControlsPanel({ locale }: PortalControlsPanelProps) {
                       />
                       <p className="text-[11px] text-muted-foreground leading-relaxed break-words">
                         {isAr
-                          ? "إذا تُركت فارغة ستظهر الرسالة الرسمية: «جاري العمل على صيانة النظام في الوقت الحالي، الرجاء المحاولة في وقت لاحق»."
-                          : "Leave blank to show the default bilingual maintenance notice."}
+                          ? "يظهر النص بخط عريض في صفحة دخول الطلاب. اترك الحقل فارغًا لعرض العنوان الافتراضي: «جاري العمل على صيانة النظام في الوقت الحالي»."
+                          : "This text appears as the headline on the student sign-in page. Leave it blank to show the default maintenance headline."}
                       </p>
                     </div>
                   </div>

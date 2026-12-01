@@ -491,6 +491,8 @@ function StudentLoginContent() {
 
           {activeMaintenance ? (
             (() => {
+              const customTitle =
+                activeMaintenance.studentLoginMaintenanceMessage?.trim();
               const etaDate = activeMaintenance.studentLoginMaintenanceEta
                 ? new Date(activeMaintenance.studentLoginMaintenanceEta)
                 : null;
@@ -539,18 +541,20 @@ function StudentLoginContent() {
                       </span>
                     </span>
 
-                    <h2 className="text-base sm:text-lg font-extrabold text-foreground leading-snug">
-                      {locale === "ar"
-                        ? "جاري العمل على صيانة النظام في الوقت الحالي"
-                        : "System Maintenance Currently in Progress"}
+                    <h2 className="wrap-anywhere text-base sm:text-lg font-extrabold text-foreground leading-snug">
+                      {customTitle ||
+                        (locale === "ar"
+                          ? "جاري العمل على صيانة النظام في الوقت الحالي"
+                          : "System Maintenance Currently in Progress")}
                     </h2>
 
-                    <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-                      {activeMaintenance.studentLoginMaintenanceMessage ||
-                        (locale === "ar"
+                    {!customTitle && (
+                      <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+                        {locale === "ar"
                           ? "تم إيقاف واجهة تسجيل دخول الطلاب مؤقتًا لإجراء أعمال صيانة وتحديثات تقنية. الرجاء المحاولة مرة أخرى في وقت لاحق."
-                          : "Student sign-in is temporarily paused while we perform system maintenance and upgrades. Please try again later.")}
-                    </p>
+                          : "Student sign-in is temporarily paused while we perform system maintenance and upgrades. Please try again later."}
+                      </p>
+                    )}
                   </div>
 
                   {validEta && formattedCairoEta && (

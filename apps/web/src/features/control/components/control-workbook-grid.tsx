@@ -129,6 +129,7 @@ import type {
   ControlRosterRow,
   ControlSheetDetails,
   GradeChangeInput,
+  WorkbookEntry,
   WorkbookRow,
 } from "../types";
 
@@ -149,6 +150,99 @@ const restrictedStates: readonly string[] = CONTROL_RESTRICTED_STATES;
 const EMPTY_ROWS: WorkbookRow[] = [];
 const NOT_ENTERED = "not_entered";
 const draftArchive = new Map<string, Record<string, Draft>>();
+
+function getBulkMarkChanges({
+  action,
+  targets,
+  fillMark,
+  drafts,
+  component,
+  rules,
+  canEditRow,
+  canManageStates,
+  reason,
+}: {
+  action: BulkMarkAction | null;
+  targets: readonly WorkbookRow[];
+  fillMark: Draft | WorkbookEntry | undefined;
+  drafts: Readonly<Record<string, Draft>>;
+  component: ControlComponentKey;
+  rules: ControlSheetDetails["rules"];
+  canEditRow: (row: WorkbookRow) => boolean;
+  canManageStates: boolean;
+  reason: string;
+}) {
+  const changes = new Map<string, Omit<Draft, "opId"> | null>();
+  let removedMarks = 0;
+  if (!action) return { changes, removedMarks };
+
+  const filling = action === "fill";
+  const clearing = action === "clear";
+  const note = reason.trim() || undefined;
+
+  for (const row of targets) {
+    const saved = row.components[component];
+    const draft = drafts[row.studentId];
+    const current = draft ?? saved;
+    const nextStatus = filling
+      ? (fillMark?.status as GradeStatus | undefined)
+      : clearing
+        ? undefined
+        : action;
+    if (
+      !canEditRow(row) ||
+      (!canManageStates &&
+        [saved?.status, current?.status, nextStatus].some((state) =>
+          restrictedStates.includes(state ?? ""),
+        ))
+    )
+      continue;
+    if (filling && !nextStatus) continue;
+    if (
+      component === "midterm" &&
+      nextStatus &&
+      !(CONTROL_MIDTERM_STATES as readonly string[]).includes(nextStatus)
+    )
+      continue;
+    if (clearing && !current?.status && !draft) continue;
+    if (!clearing && !filling && nextStatus === current?.status) continue;
+
+    const source = filling ? fillMark : current;
+    const score = nextStatus === "present" ? (source?.score ?? null) : null;
+    if (
+      nextStatus === "present" &&
+      (score === null ||
+        validateMark(score, rules) ||
+        (source && "error" in source && source.error))
+    )
+      continue;
+
+    if (current?.score != null && score === null) removedMarks++;
+    const attendanceMark =
+      score === null ? undefined : (source?.attendanceMark ?? undefined);
+    const quizzesMark =
+      score === null ? undefined : (source?.quizzesMark ?? undefined);
+    changes.set(
+      row.studentId,
+      clearing && !saved?.status
+        ? null
+        : {
+            studentId: row.studentId,
+            expectedRev: draft?.expectedRev ?? saved?.rev ?? 0,
+            status: nextStatus,
+            score,
+            attendanceMark,
+            quizzesMark,
+            raw: score == null ? "" : String(score),
+            attendance: String(attendanceMark ?? ""),
+            quizzes: String(quizzesMark ?? ""),
+            reason: note,
+          },
+    );
+  }
+  return { changes, removedMarks };
+}
+
 interface Props {
   canPublish?: boolean;
   principalId?: string;
@@ -649,75 +743,19 @@ export function ControlWorkbookGrid({
       : bulkMarkAction === "clear"
         ? t("CLEAR")
         : t("bulkStatus");
-  const bulkChanges = new Map<string, Omit<Draft, "opId"> | null>();
-  let removedMarks = 0;
   const targets =
     bulkMarkAction === "fill" ? selectedRows.slice(1) : selectedRows;
-  if (bulkMarkAction && canApplyBulkMarks) {
-    for (const row of targets) {
-      const saved = row.components[key];
-      const current = drafts[row.studentId] ?? saved;
-      const nextStatus =
-        bulkMarkAction === "fill"
-          ? (fillMark?.status as GradeStatus | undefined)
-          : bulkMarkAction === "clear"
-            ? undefined
-            : bulkMarkAction;
-      if (
-        !canEditRow(row) ||
-        (!caps.canManageStates &&
-          [saved?.status, current?.status, nextStatus].some((state) =>
-            restrictedStates.includes(state ?? ""),
-          ))
-      )
-        continue;
-      if (bulkMarkAction === "fill" && !nextStatus) continue;
-      if (
-        key === "midterm" &&
-        nextStatus &&
-        !(CONTROL_MIDTERM_STATES as readonly string[]).includes(nextStatus)
-      )
-        continue;
-      if (bulkMarkAction === "clear" && !current?.status && !drafts[row.studentId])
-        continue;
-      const source = bulkMarkAction === "fill" ? fillMark : current;
-      const score = nextStatus === "present" ? (source?.score ?? null) : null;
-      if (
-        nextStatus === "present" &&
-        (score === null || validateMark(score, detail.rules) ||
-          (source && "error" in source && source.error))
-      )
-        continue;
-      if (
-        bulkMarkAction !== "clear" &&
-        bulkMarkAction !== "fill" &&
-        nextStatus === current?.status
-      )
-        continue;
-      if (current?.score != null && score === null) removedMarks++;
-      const attendanceMark =
-        score === null ? undefined : (source?.attendanceMark ?? undefined);
-      const quizzesMark =
-        score === null ? undefined : (source?.quizzesMark ?? undefined);
-      bulkChanges.set(
-        row.studentId,
-        bulkMarkAction === "clear" && !saved?.status
-          ? null
-          : {
-              studentId: row.studentId,
-              expectedRev: drafts[row.studentId]?.expectedRev ?? saved?.rev ?? 0,
-              status: nextStatus,
-              score,
-              attendanceMark,
-              quizzesMark,
-              raw: score == null ? "" : String(score),
-              attendance: String(attendanceMark ?? ""),
-              quizzes: String(quizzesMark ?? ""),
-              reason: reason.trim() || undefined,
-            },
-      );
-    }
-  }
+  const { changes: bulkChanges, removedMarks } = getBulkMarkChanges({
+    action: canApplyBulkMarks ? bulkMarkAction : null,
+    targets,
+    fillMark,
+    drafts,
+    component: key,
+    rules: detail.rules,
+    canEditRow,
+    canManageStates: caps.canManageStates,
+    reason,
+  });
 
   function queueBulkMarks() {
     if (!canApplyBulkMarks || inFlight.current || !bulkChanges.size) return;

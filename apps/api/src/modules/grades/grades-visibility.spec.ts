@@ -325,6 +325,131 @@ describe('Released grade visibility', () => {
     expect(sync).toHaveBeenCalledTimes(1);
   });
 
+  it('previews currently published rows without simulating a closed result window', async () => {
+    const studentId = new Types.ObjectId();
+    const status = jest
+      .fn()
+      .mockResolvedValueOnce({
+        isOpen: false,
+        reason: 'ended',
+        studentLevel: '2',
+      })
+      .mockResolvedValueOnce({
+        isOpen: false,
+        reason: 'tuition_blocked',
+        studentLevel: '2',
+      })
+      .mockResolvedValue({ isOpen: true, studentLevel: '2' });
+    const marks = [{ examType: 'midterm', grade: 13 }];
+    const loadRows = jest.fn().mockResolvedValue(marks);
+    const service = Object.create(GradesService.prototype) as GradesService;
+    Object.assign(service, {
+      controlAccess: {
+        assertPermission: jest.fn(),
+        listScopedCourseIds: jest.fn().mockResolvedValue(null),
+      },
+      userModel: {
+        findOne: () => ({
+          select: () => ({ lean: () => Promise.resolve({ _id: studentId }) }),
+        }),
+      },
+      getStudentResultsStatus: status,
+      loadStudentResultRows: loadRows,
+    });
+    const dto = {
+      academicYear: '2026-2027',
+      semester: 'first' as const,
+      studentCode: '268006',
+    };
+    const admin = { role: 'admin' } as AuthenticatedUser;
+    for (const reason of ['ended', 'tuition_blocked']) {
+      await expect(
+        service.previewPublishedStudentResults(dto, admin),
+      ).resolves.toMatchObject({
+        simulatedWindow: false,
+        status: { reason },
+        grades: [],
+      });
+    }
+    expect(loadRows).not.toHaveBeenCalled();
+    await expect(
+      service.previewPublishedStudentResults(dto, admin),
+    ).resolves.toMatchObject({
+      grades: marks,
+      scoped: false,
+    });
+    expect(status).toHaveBeenLastCalledWith(String(studentId));
+    expect(loadRows).toHaveBeenCalledWith(String(studentId), [], undefined);
+  });
+
+  it('keeps published preview within staff course and term scope', async () => {
+    const studentId = new Types.ObjectId();
+    const courseId = new Types.ObjectId();
+    const allowed = {
+      courseId,
+      examType: 'final',
+      grade: 16,
+      officialResult: { official: true },
+    };
+    const registration = jest
+      .fn()
+      .mockResolvedValue({ _id: new Types.ObjectId() });
+    const read = jest
+      .fn()
+      .mockResolvedValue([
+        allowed,
+        { courseId: new Types.ObjectId(), grade: 21 },
+      ]);
+    const service = Object.create(GradesService.prototype) as GradesService;
+    Object.assign(service, {
+      controlAccess: {
+        assertPermission: jest.fn(),
+        listScopedCourseIds: jest.fn().mockResolvedValue([courseId]),
+      },
+      userModel: {
+        findOne: () => ({
+          select: () => ({ lean: () => Promise.resolve({ _id: studentId }) }),
+        }),
+      },
+      courseModel: {
+        find: () => ({
+          select: () => ({ lean: () => Promise.resolve([{ code: '213' }]) }),
+        }),
+      },
+      gradeModel: { db: { collection: () => ({ findOne: registration }) } },
+      getStudentResultsStatus: jest
+        .fn()
+        .mockResolvedValue({ isOpen: true, studentLevel: '2' }),
+      loadStudentResultRows: read,
+    });
+    const staff = { role: 'staff' } as AuthenticatedUser;
+    const dto = {
+      academicYear: '2026-2027',
+      semester: 'first' as const,
+      studentCode: '268006',
+    };
+    const preview = await service.previewPublishedStudentResults(dto, staff);
+    expect(preview.grades).toEqual([allowed]);
+    expect(preview.academic).toEqual({ level: '2' });
+    expect(preview.scoped).toBe(true);
+    expect(read).toHaveBeenCalledWith(String(studentId), [], dto);
+    expect(registration).toHaveBeenCalledWith(
+      {
+        studentId,
+        academicYear: dto.academicYear,
+        semester: dto.semester,
+        status: 'approved',
+        courses: { $in: ['213'] },
+      },
+      { projection: { _id: 1 } },
+    );
+    registration.mockResolvedValue(null);
+    await expect(
+      service.previewPublishedStudentResults(dto, staff),
+    ).rejects.toThrow(NotFoundException);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects course reset for staff even if all permissions are granted', async () => {
     const service = Object.create(GradesService.prototype) as GradesService;
     await expect(

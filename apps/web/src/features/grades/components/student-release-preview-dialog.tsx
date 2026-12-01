@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { Loader2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { Semester } from "@student-portal/shared";
 import { Button } from "@/components/ui/button";
@@ -25,35 +26,50 @@ interface StudentPreview {
   student: { name: string; nameAr?: string; code: string };
   status: StudentResultsStatusData;
   simulatedWindow: boolean;
+  scoped?: boolean;
   grades: StudentResultGrade[];
   academic: StudentAcademicSummary;
 }
 
+type PreviewTerm = { academicYear: string; semester: Semester };
+type PreviewRequest =
+  | { mode: "published"; scope: PreviewTerm }
+  | {
+      mode: "candidate";
+      scope: PreviewTerm & {
+        examType: string;
+        courseCode?: string;
+        courseIds?: string[];
+      };
+      releaseDigests: Record<string, string>;
+    };
+
 export function StudentReleasePreviewDialog({
   locale,
-  scope,
-  releaseDigests,
+  request,
   onClose,
 }: {
   locale: "ar" | "en";
-  scope: {
-    academicYear: string;
-    semester: Semester;
-    examType: string;
-    courseCode?: string;
-    courseIds?: string[];
-  };
-  releaseDigests: Record<string, string>;
+  request: PreviewRequest;
   onClose: () => void;
 }) {
   const t = useTranslations("controlRelease.studentPreview");
+  const published = request.mode === "published";
   const [studentCode, setStudentCode] = useState("");
   const preview = useMutation({
     mutationFn: async (code: string) =>
       (
         await api.post<StudentPreview>(
-          "/admin/grades/release-preview/student",
-          { ...scope, studentCode: code, releaseDigests },
+          published
+            ? "/admin/grades/published/student-preview"
+            : "/admin/grades/release-preview/student",
+          published
+            ? { ...request.scope, studentCode: code }
+            : {
+                ...request.scope,
+                studentCode: code,
+                releaseDigests: request.releaseDigests,
+              },
         )
       ).data,
   });
@@ -75,8 +91,10 @@ export function StudentReleasePreviewDialog({
         className="max-w-5xl"
       >
         <DialogHeader>
-          <DialogTitle>{t("title")}</DialogTitle>
-          <DialogDescription>{t("description")}</DialogDescription>
+          <DialogTitle>{t(published ? "publishedTitle" : "title")}</DialogTitle>
+          <DialogDescription>
+            {t(published ? "publishedDescription" : "description")}
+          </DialogDescription>
         </DialogHeader>
         <DialogBody>
           <form
@@ -110,7 +128,18 @@ export function StudentReleasePreviewDialog({
               {t("show")}
             </Button>
           </form>
-          {preview.isPending && <p role="status">{t("loading")}</p>}
+          {preview.isPending && (
+            <p
+              role="status"
+              className="flex min-h-24 items-center justify-center gap-2 text-sm text-muted-foreground"
+            >
+              <Loader2
+                aria-hidden="true"
+                className="size-4 shrink-0 text-primary motion-safe:animate-spin"
+              />
+              {t("loading")}
+            </p>
+          )}
           {preview.isError && (
             <p role="alert" className="text-sm text-destructive">
               {getApiErrorMessage(preview.error, t("error"))}
@@ -126,9 +155,15 @@ export function StudentReleasePreviewDialog({
                   {t("simulatedWindow")}
                 </p>
               )}
+              {data.scoped && (
+                <p role="note" className="text-sm text-muted-foreground">
+                  {t("scoped", { year: request.scope.academicYear })}
+                </p>
+              )}
               <StudentResultView
                 key={data.student.code}
                 preview
+                showAcademicSummary={!data.scoped}
                 locale={locale}
                 results={data.grades}
                 academic={data.academic}
