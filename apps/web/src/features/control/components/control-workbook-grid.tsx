@@ -21,6 +21,7 @@ import {
   Bell,
   Calculator,
   CircleAlert,
+  Copy,
   Download,
   FileCheck2,
   FileEdit,
@@ -38,6 +39,7 @@ import {
   Send,
   CheckCircle2,
   RotateCcw,
+  Rows3,
   Percent,
   ShieldCheck,
   UserCheck,
@@ -61,6 +63,12 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   Select,
   SelectContent,
@@ -134,6 +142,8 @@ type Draft = GradeChangeInput & {
   quizzes: string;
   error?: string;
 };
+type BulkMarkAction = "fill" | "clear" | (typeof CONTROL_MIDTERM_STATES)[number];
+const restrictedStates: readonly string[] = CONTROL_RESTRICTED_STATES;
 // Keep unsaved work across SPA back/forward navigation in this tab. Never share
 // drafts between authenticated principals, or persist grade drafts to disk.
 const EMPTY_ROWS: WorkbookRow[] = [];
@@ -210,6 +220,9 @@ export function ControlWorkbookGrid({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [conflictRevs, setConflictRevs] = useState<Record<string, number>>({});
   const [selected, setSelected] = useState<string[]>([]);
+  const [bulkMarkAction, setBulkMarkAction] = useState<BulkMarkAction | null>(
+    null,
+  );
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [attemptDialog, setAttemptDialog] = useState<{
@@ -460,6 +473,7 @@ export function ControlWorkbookGrid({
   if (previousSelectionScope !== selectionScope) {
     setPreviousSelectionScope(selectionScope);
     setSelected([]);
+    setBulkMarkAction(null);
   }
   const byId = useMemo(
     () => new Map(rows.map((r) => [r.studentId, r])),
@@ -621,6 +635,111 @@ export function ControlWorkbookGrid({
     () => filtered.slice((currentPage - 1) * 100, currentPage * 100),
     [filtered, currentPage],
   );
+  const selectedRows = selected.length
+    ? visible.filter((row) => selected.includes(row.studentId))
+    : EMPTY_ROWS;
+  const [fillSource] = selectedRows;
+  const fillMark = fillSource
+    ? (drafts[fillSource.studentId] ?? fillSource.components[key])
+    : undefined;
+  const canApplyBulkMarks = caps.canEdit && !sheet.locked && !busy && !saving;
+  const bulkLabel =
+    bulkMarkAction === "fill"
+      ? t("fillDown")
+      : bulkMarkAction === "clear"
+        ? t("CLEAR")
+        : t("bulkStatus");
+  const bulkChanges = new Map<string, Omit<Draft, "opId"> | null>();
+  let removedMarks = 0;
+  const targets =
+    bulkMarkAction === "fill" ? selectedRows.slice(1) : selectedRows;
+  if (bulkMarkAction && canApplyBulkMarks) {
+    for (const row of targets) {
+      const saved = row.components[key];
+      const current = drafts[row.studentId] ?? saved;
+      const nextStatus =
+        bulkMarkAction === "fill"
+          ? (fillMark?.status as GradeStatus | undefined)
+          : bulkMarkAction === "clear"
+            ? undefined
+            : bulkMarkAction;
+      if (
+        !canEditRow(row) ||
+        (!caps.canManageStates &&
+          [saved?.status, current?.status, nextStatus].some((state) =>
+            restrictedStates.includes(state ?? ""),
+          ))
+      )
+        continue;
+      if (bulkMarkAction === "fill" && !nextStatus) continue;
+      if (
+        key === "midterm" &&
+        nextStatus &&
+        !(CONTROL_MIDTERM_STATES as readonly string[]).includes(nextStatus)
+      )
+        continue;
+      if (bulkMarkAction === "clear" && !current?.status && !drafts[row.studentId])
+        continue;
+      const source = bulkMarkAction === "fill" ? fillMark : current;
+      const score = nextStatus === "present" ? (source?.score ?? null) : null;
+      if (
+        nextStatus === "present" &&
+        (score === null || validateMark(score, detail.rules) ||
+          (source && "error" in source && source.error))
+      )
+        continue;
+      if (
+        bulkMarkAction !== "clear" &&
+        bulkMarkAction !== "fill" &&
+        nextStatus === current?.status
+      )
+        continue;
+      if (current?.score != null && score === null) removedMarks++;
+      const attendanceMark =
+        score === null ? undefined : (source?.attendanceMark ?? undefined);
+      const quizzesMark =
+        score === null ? undefined : (source?.quizzesMark ?? undefined);
+      bulkChanges.set(
+        row.studentId,
+        bulkMarkAction === "clear" && !saved?.status
+          ? null
+          : {
+              studentId: row.studentId,
+              expectedRev: drafts[row.studentId]?.expectedRev ?? saved?.rev ?? 0,
+              status: nextStatus,
+              score,
+              attendanceMark,
+              quizzesMark,
+              raw: score == null ? "" : String(score),
+              attendance: String(attendanceMark ?? ""),
+              quizzes: String(quizzesMark ?? ""),
+              reason: reason.trim() || undefined,
+            },
+      );
+    }
+  }
+
+  function queueBulkMarks() {
+    if (!canApplyBulkMarks || inFlight.current || !bulkChanges.size) return;
+    const changes = [...bulkChanges].map(
+      ([id, draft]) => [id, draft ? { ...draft, opId: crypto.randomUUID() } : null] as const,
+    );
+    setDrafts((current) => {
+      const next = { ...current };
+      for (const [id, draft] of changes) {
+        if (draft) next[id] = draft;
+        else delete next[id];
+      }
+      return next;
+    });
+    setErrors((current) =>
+      Object.fromEntries(
+        Object.entries(current).filter(([id]) => !bulkChanges.has(id)),
+      ),
+    );
+    setFailed(false);
+    setBulkMarkAction(null);
+  }
   const {
     remember,
     restore,
@@ -2783,90 +2902,141 @@ export function ControlWorkbookGrid({
         </div>
       )}
       {selected.length > 0 && (
-        <div
-          inert={sheet.locked}
-          className="flex flex-wrap items-center gap-3 rounded-xl border p-2"
-        >
-          <span>{t("selected", { count: selected.length })}</span>
-          {caps.canCreatePetitions && (
-            <Button
-              type="button"
-              size="sm"
-              className="rounded-squircle gap-1.5 text-xs font-bold"
-              disabled={pending}
-              onClick={() => setPetitionCreateOpen(true)}
-            >
-              <FileEdit className="size-3.5" />
-              <span>
-                {rtl
-                  ? `طلب التماس للطلاب المحددين (${selected.length})`
-                  : `Create Petition for Selected (${selected.length})`}
-              </span>
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            onClick={() =>
-              void navigator.clipboard
-                .writeText(
-                  visible
-                    .filter((row) => selected.includes(row.studentId))
-                    .map(
-                      (row) =>
-                        `${row.studentCode}\t${row.components[key]?.score ?? ""}`,
-                    )
-                    .join("\n"),
-                )
-                .catch((error) => toast.error(getApiErrorMessage(error)))
-            }
+        <TooltipProvider>
+          <div
+            inert={sheet.locked}
+            role="group"
+            aria-label={t("bulkToolbar")}
+            className="flex flex-wrap items-center gap-2 rounded-xl border p-2"
           >
-            {t("copy")}
-          </Button>
-          <Button
-            variant="outline"
-            disabled={!caps.canEdit || pending || selected.length < 2}
-            onClick={() => {
-              const source = visible.find((row) =>
-                selected.includes(row.studentId),
-              )?.components[key];
-              if (!source?.status) return;
-              setDrafts(
-                Object.fromEntries(
-                  visible
-                    .filter((row) => selected.includes(row.studentId))
-                    .map((row) => [
-                      row.studentId,
-                      {
-                        studentId: row.studentId,
-                        expectedRev: row.components[key]?.rev ?? 0,
-                        score: source.score,
-                        status: source.status as GradeStatus,
-                        attendanceMark: source.attendanceMark ?? undefined,
-                        quizzesMark: source.quizzesMark ?? undefined,
-                        raw: source.score == null ? "" : String(source.score),
-                        attendance: String(source.attendanceMark ?? ""),
-                        quizzes: String(source.quizzesMark ?? ""),
-                        opId: crypto.randomUUID(),
-                        reason: reason.trim() || undefined,
-                      },
-                    ]),
-                ),
-              );
-              setFailed(false);
-            }}
-          >
-            {t("fillDown")}
-          </Button>
-
-          <Button
-            variant="outline"
-            disabled={!caps.canEdit || pending}
-            onClick={() => setAction("CLEAR")}
-          >
-            {t("CLEAR")}
-          </Button>
-        </div>
+            <span>{t("selected", { count: selected.length })}</span>
+            {key === "midterm" && caps.canEdit && (
+              <DropdownMenu dir={rtl ? "rtl" : "ltr"}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="outline"
+                        aria-label={t("bulkStatus")}
+                        disabled={!canApplyBulkMarks}
+                      >
+                        <UserCheck aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent>{t("bulkStatus")}</TooltipContent>
+                </Tooltip>
+                <DropdownMenuPortal>
+                  <DropdownMenuContent
+                    align="start"
+                    className="z-50 min-w-36 rounded-xl border bg-background p-1 shadow-lg"
+                  >
+                    {CONTROL_MIDTERM_STATES.map((status) => (
+                      <DropdownMenuItem
+                        key={status}
+                        disabled={!caps.canManageStates && restrictedStates.includes(status)}
+                        onSelect={() => setBulkMarkAction(status)}
+                        className="cursor-pointer rounded-lg px-3 py-2 text-sm outline-none data-highlighted:bg-muted data-disabled:opacity-50"
+                      >
+                        {t(`states.${status}`)}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenuPortal>
+              </DropdownMenu>
+            )}
+            {[
+              ...(caps.canCreatePetitions
+                ? [{
+                    label: t("bulkPetition"),
+                    icon: FileEdit,
+                    disabled: pending,
+                    onClick: () => setPetitionCreateOpen(true),
+                  }]
+                : []),
+              {
+                label: t("copy"),
+                icon: Copy,
+                disabled: false,
+                onClick: () => {
+                  void navigator.clipboard.writeText(
+                    selectedRows.map((row) => {
+                      const mark = drafts[row.studentId] ?? row.components[key];
+                      return `${row.studentCode}\t${mark?.score ?? ""}`;
+                    }).join("\n"),
+                  ).catch((error) => toast.error(getApiErrorMessage(error)));
+                },
+              },
+              {
+                label: t("fillDown"),
+                icon: Rows3,
+                disabled: !canApplyBulkMarks || selectedRows.length < 2 ||
+                  !fillMark?.status || ("error" in fillMark && Boolean(fillMark.error)),
+                onClick: () => setBulkMarkAction("fill"),
+              },
+              {
+                label: t("CLEAR"),
+                icon: Trash2,
+                disabled: !canApplyBulkMarks,
+                onClick: () => setBulkMarkAction("clear"),
+              },
+            ].map(({ label, icon: Icon, disabled, onClick }) => (
+              <Tooltip key={label}>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    aria-label={label}
+                    disabled={disabled}
+                    onClick={onClick}
+                  >
+                    <Icon aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{label}</TooltipContent>
+              </Tooltip>
+            ))}
+          </div>
+        </TooltipProvider>
       )}
+      <Dialog
+        open={!sheet.locked && bulkMarkAction !== null}
+        onOpenChange={(open) => {
+          if (!open) setBulkMarkAction(null);
+        }}
+      >
+        <DialogContent dir={rtl ? "rtl" : "ltr"}>
+          <DialogHeader>
+            <DialogTitle>{bulkLabel}</DialogTitle>
+            <DialogDescription>
+              {bulkMarkAction === "fill"
+                ? t("bulkFillSource", { code: fillSource?.studentCode ?? "" })
+                : bulkMarkAction === "clear"
+                  ? t("clearExplanation")
+                  : bulkMarkAction
+                    ? t("bulkSetStatus", { status: t(`states.${bulkMarkAction}`) })
+                    : null}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1 text-sm">
+            <p>{t("bulkCounts", { changed: bulkChanges.size, skipped: targets.length - bulkChanges.size })}</p>
+            {removedMarks > 0 && (
+              <p className="text-destructive">{t("bulkRemovedMarks", { count: removedMarks })}</p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setBulkMarkAction(null)}>
+              {t("cancel")}
+            </Button>
+            <Button type="button" disabled={!bulkChanges.size} onClick={queueBulkMarks}>
+              {t("confirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {undo.length > 0 && (
         <Button
           variant="outline"
