@@ -1625,11 +1625,18 @@ export class RegistrationsService {
    * to a roster built one course at a time. */
   async assertAdministrativeCourseAddition(
     studentId: string,
-    course: CourseDocument,
+    course: Pick<
+      CourseDocument,
+      'code' | 'creditHours' | 'prerequisites' | 'equivalentCourses'
+    >,
     existingCodes: string[],
     semester: 'first' | 'second' | 'summer',
     allowLimitOverride = false,
     context?: AdministrativeEnrollmentContext,
+    options: {
+      requirePrerequisites?: boolean;
+      existingCreditHours?: number;
+    } = {},
   ) {
     const profile =
       context?.profiles.get(studentId) ??
@@ -1645,6 +1652,16 @@ export class RegistrationsService {
         'Course or equivalent is already completed / المقرر أو مقرره المعادل ناجح سابقًا',
       );
     }
+    if (
+      options.requirePrerequisites &&
+      !hasPassedPrerequisites(course, completed)
+    ) {
+      throw new BadRequestException({
+        code: 'ADMIN_ENROLLMENT_PREREQUISITES',
+        message:
+          'Course prerequisites are incomplete / متطلبات المقرر لم تكتمل',
+      });
+    }
     const selected = normalizeCourseCodes([...existingCodes, course.code]);
     const [rule, courses] = await Promise.all([
       context
@@ -1655,21 +1672,23 @@ export class RegistrationsService {
             ),
           )
         : this.getRuleForGpa(profile.gpa),
-      context
-        ? selected.flatMap((code) => {
-            const item = context.courses.get(code);
-            return item ? [item] : [];
-          })
-        : this.courseModel
-            .find({ code: { $in: selected } })
-            .select('creditHours')
-            .lean(),
+      options.existingCreditHours !== undefined
+        ? []
+        : context
+          ? selected.flatMap((code) => {
+              const item = context.courses.get(code);
+              return item ? [item] : [];
+            })
+          : this.courseModel
+              .find({ code: { $in: selected } })
+              .select('creditHours')
+              .lean(),
     ]);
     const limits = getRegistrationSelectionLimits(semester);
-    const hours = courses.reduce(
-      (sum, item) => sum + (item.creditHours ?? 0),
-      0,
-    );
+    const hours =
+      options.existingCreditHours === undefined
+        ? courses.reduce((sum, item) => sum + (item.creditHours ?? 0), 0)
+        : options.existingCreditHours + (course.creditHours || 3);
     if (
       selected.length > Math.min(rule.maxCourses, limits.maxCourses) ||
       hours > Math.min(rule.maxCreditHours, limits.maxCreditHours)
@@ -1677,7 +1696,9 @@ export class RegistrationsService {
       const details = {
         currentCourseCount: normalizeCourseCodes(existingCodes).length,
         proposedCourseCount: selected.length,
-        currentCreditHours: Math.max(0, hours - (course.creditHours ?? 0)),
+        currentCreditHours:
+          options.existingCreditHours ??
+          Math.max(0, hours - (course.creditHours ?? 0)),
         proposedCreditHours: hours,
         maxCourses: Math.min(rule.maxCourses, limits.maxCourses),
         maxCreditHours: Math.min(rule.maxCreditHours, limits.maxCreditHours),

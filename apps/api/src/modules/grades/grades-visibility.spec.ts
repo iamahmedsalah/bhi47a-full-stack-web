@@ -15,6 +15,7 @@ import {
   PERMISSIONS,
 } from '@student-portal/shared';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import type { AuthenticatedUser } from '../auth/types/authenticated-request';
 import { PERMISSIONS_KEY } from '../auth/decorators/permissions.decorator';
 import { GradesController } from './grades.controller';
 import { GradesService } from './grades.service';
@@ -22,6 +23,174 @@ import { PublishGradesDto, UpdateGradesSettingsDto } from './dto/grade.dto';
 
 const student = { level: '1', studentCode: '260001' };
 const midterm = { courseCode: 'CS101', examType: 'midterm' };
+
+describe('Selected Control releases', () => {
+  const fixture = () => {
+    const courses = Array.from({ length: 5 }, (_, index) => ({
+      _id: new Types.ObjectId(),
+      code: `CS10${index + 1}`,
+    }));
+    const sheets = courses.map((course) => ({
+      _id: new Types.ObjectId(),
+      courseId: course._id,
+      courseCode: course.code,
+      component: 'final',
+    }));
+    const actor = {
+      _id: String(new Types.ObjectId()),
+      role: 'staff',
+    } as AuthenticatedUser;
+    const dto = {
+      academicYear: '2026-2027',
+      semester: 'first' as const,
+      examType: 'final' as const,
+      isPublished: true,
+      courseIds: courses.map(({ _id }) => String(_id)),
+    };
+    const releases = {
+      preview: jest.fn((sheet: (typeof sheets)[number]) => {
+        if (sheet === sheets[4])
+          return Promise.reject(new ConflictException('Unapproved release'));
+        return Promise.resolve({
+          digest: 'a'.repeat(64),
+          count: 2,
+          activeReleaseId: null,
+        });
+      }),
+      prepare: jest.fn().mockResolvedValue(undefined),
+      activate: jest.fn().mockResolvedValue({
+        _id: new Types.ObjectId(),
+        digest: 'a'.repeat(64),
+      }),
+    };
+    const session = {
+      withTransaction: jest.fn(async (work: () => Promise<void>) => work()),
+      endSession: jest.fn().mockResolvedValue(undefined),
+    };
+    const select = (filter: { courseId: { $in: Types.ObjectId[] } }) => {
+      const matches = sheets.filter((sheet) =>
+        filter.courseId.$in.some((id) => id.equals(sheet.courseId)),
+      );
+      return {
+        lean: () => Promise.resolve(matches),
+        session: () => ({ lean: () => Promise.resolve(matches) }),
+      };
+    };
+    const controlAccess = {
+      assertPermission: jest.fn(),
+      listScopedCourseIds: jest
+        .fn()
+        .mockResolvedValue(courses.map(({ _id }) => _id)),
+    };
+    const updateMany = jest.fn().mockResolvedValue({ modifiedCount: 4 });
+    const schedule = jest.fn();
+    const service = Object.assign(
+      Object.create(GradesService.prototype) as GradesService,
+      {
+        controlAccess,
+        controlSheetModel: { find: jest.fn(select), updateOne: jest.fn() },
+        courseModel: {
+          find: jest.fn(() => ({
+            select: () => ({ lean: () => Promise.resolve(courses) }),
+          })),
+          countDocuments: jest.fn((filter: { _id: { $in: string[] } }) => ({
+            session: () => Promise.resolve(filter._id.$in.length),
+          })),
+        },
+        gradeModel: {
+          db: { startSession: () => Promise.resolve(session) },
+          updateMany,
+        },
+        controlAudit: { create: jest.fn() },
+        scheduleControlReleases: schedule,
+      },
+    );
+    Object.defineProperty(service, 'controlReleases', { value: releases });
+    return {
+      courses,
+      sheets,
+      actor,
+      dto,
+      service,
+      session,
+      releases,
+      controlAccess,
+      updateMany,
+      schedule,
+    };
+  };
+
+  it('reports readiness per course and publishes only the confirmed digest set', async () => {
+    const { dto, service, actor, sheets, session, releases, updateMany } =
+      fixture();
+    const checked = await service.previewControlRelease(dto, actor);
+    expect(checked.sheets).toHaveLength(4);
+    expect(checked).toHaveProperty('blocked', [
+      expect.objectContaining({ courseCode: 'CS105', reason: 'unapproved' }),
+    ]);
+    const readyIds = dto.courseIds.slice(0, 4);
+    await service.publishSelectedControlReleases(
+      { ...dto, courseIds: readyIds, releaseDigests: checked.releaseDigests },
+      actor,
+    );
+    expect(session.withTransaction).toHaveBeenCalledTimes(1);
+    expect(releases.activate).toHaveBeenCalledTimes(4);
+    expect(releases.activate).not.toHaveBeenCalledWith(
+      sheets[4],
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        courseId: { $in: readyIds.map((id) => new Types.ObjectId(id)) },
+      }),
+      { $set: { isPublished: true } },
+      { session },
+    );
+  });
+
+  it('rejects out-of-scope courses and missing or unrelated preview digests', async () => {
+    const { dto, service, actor, courses, sheets, controlAccess, releases } =
+      fixture();
+    controlAccess.listScopedCourseIds.mockResolvedValueOnce([courses[0]._id]);
+    await expect(
+      service.previewControlRelease(dto, actor),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.publishSelectedControlReleases(
+        {
+          ...dto,
+          courseIds: dto.courseIds.slice(0, 1),
+          releaseDigests: { [String(sheets[4]._id)]: 'a'.repeat(64) },
+        },
+        actor,
+      ),
+    ).rejects.toThrow('Release preview changed');
+    expect(releases.activate).not.toHaveBeenCalled();
+  });
+
+  it('propagates a stale preview conflict without updating grade visibility or scheduling jobs', async () => {
+    const { dto, service, actor, sheets, releases, updateMany, schedule } =
+      fixture();
+    releases.activate.mockRejectedValueOnce(
+      new ConflictException('Release preview changed; preview again'),
+    );
+    await expect(
+      service.publishSelectedControlReleases(
+        {
+          ...dto,
+          courseIds: dto.courseIds.slice(0, 1),
+          releaseDigests: { [String(sheets[0]._id)]: 'a'.repeat(64) },
+        },
+        actor,
+      ),
+    ).rejects.toThrow('Release preview changed');
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(schedule).not.toHaveBeenCalled();
+  });
+});
+
 describe('Released grade visibility', () => {
   it('processes notifications for midterm releases without recalculating academic records', async () => {
     const midtermStudent = new Types.ObjectId();

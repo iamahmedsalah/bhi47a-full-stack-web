@@ -16,6 +16,10 @@ import {
   ListChecks,
   RotateCw,
   SlidersHorizontal,
+  Search,
+  CircleCheck,
+  CircleAlert,
+  Clock3,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -24,6 +28,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import api, { getApiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/providers/auth-provider";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { HelpNote } from "@/components/ui/help-note";
 import {
@@ -54,19 +59,22 @@ import {
 } from "@/components/ui/select";
 import { listControlCourses } from "@/features/control/api";
 import { publishGradesBulk } from "../api";
-import type { Semester } from "@student-portal/shared";
+import { COURSE_LEVEL_VALUES, type Semester } from "@student-portal/shared";
 import { StudentReleasePreviewDialog } from "./student-release-preview-dialog";
 
 type ReleaseTool = "publication" | "withdraw" | "policy" | "history";
+const maxSelectedCourses = 50;
 
 interface Preview {
   sheets: Array<{
+    courseId: string;
     sheetId: string;
     courseCode: string;
     component: string;
     students: number;
     activeReleaseId: string | null;
   }>;
+  blocked: Array<{ courseId: string; courseCode: string; reason: string }>;
   releaseDigests: Record<string, string>;
 }
 interface Policy {
@@ -112,9 +120,13 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
   });
   const year = selectedYear || years.data?.currentYear || "";
   const semester = selectedSemester ?? years.data?.currentSemester ?? "first";
-  const [courseId, setCourseId] = useState(
-    searchParams.get("releaseCourse") || "",
+  const initialCourse = searchParams.get("releaseCourse") || "";
+  const [toolCourseId, setCourseId] = useState(initialCourse);
+  const [selectedCourses, setSelectedCourses] = useState(() =>
+    initialCourse && initialCourse !== "all" ? [initialCourse] : [],
   );
+  const [level, setLevel] = useState("all");
+  const [courseSearch, setCourseSearch] = useState("");
   const [component, setComponent] = useState(() => {
     const value = searchParams.get("releaseComponent");
     return value === "midterm" || value === "coursework" ? value : "final";
@@ -124,9 +136,16 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
     data: Preview;
   } | null>(null);
   const [studentPreviewOpen, setStudentPreviewOpen] = useState(false);
+  const [confirmPublication, setConfirmPublication] = useState(false);
   const [selectedTool, setSelectedTool] = useState<ReleaseTool>("publication");
   const tool =
     !isAdmin && selectedTool === "policy" ? "publication" : selectedTool;
+  const courseId =
+    tool === "publication"
+      ? selectedCourses.length === 1
+        ? selectedCourses[0]
+        : ""
+      : toolCourseId;
   const [policyDraft, setPolicyDraft] = useState<Policy | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -142,6 +161,34 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
     staleTime: 30_000,
   });
   const course = courses.data?.items.find((c) => c.courseId === courseId);
+  const matchingCourses = (courses.data?.items ?? []).filter((item) => {
+    if (level !== "all" && item.level !== level) return false;
+    const search = courseSearch.trim().toLocaleLowerCase(locale);
+    return (
+      !search ||
+      [item.code, item.name, item.nameAr, item.nameEn].some((value) =>
+        value?.toLocaleLowerCase(locale).includes(search),
+      )
+    );
+  });
+  const matchedIds = matchingCourses.map(({ courseId }) => courseId);
+  const selectedSet = new Set(selectedCourses);
+  const shownSelected = matchedIds.filter((id) => selectedSet.has(id)).length;
+  const allShownSelected =
+    matchedIds.length > 0 && shownSelected === matchedIds.length;
+  const canCheck =
+    selectedCourses.length > 0 &&
+    selectedCourses.every((id) =>
+      courses.data?.items.some((item) => item.courseId === id),
+    );
+  const courseName = (courseId: string, fallback: string) => {
+    const item = courses.data?.items.find((item) => item.courseId === courseId);
+    return (
+      (locale === "ar"
+        ? item?.nameAr || item?.name
+        : item?.nameEn || item?.name) || fallback
+    );
+  };
   const selectedComp = course?.components.find((c) => c.key === component);
   const sheetId = selectedComp?.sheetId;
   const sheetSlug = selectedComp?.slug || sheetId;
@@ -234,17 +281,29 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
   const scopeKey = JSON.stringify([
     year,
     semester,
-    courseId,
     component,
-    sheetId,
+    level,
+    selectedCourses,
   ]);
   const preview =
     previewState?.scopeKey === scopeKey ? previewState.data : null;
   const reset = () => {
     setPreview(null);
     setStudentPreviewOpen(false);
+    setConfirmPublication(false);
     setPolicyDraft(null);
     setError("");
+  };
+  const selectCourses = (ids: string[]) => {
+    setSelectedCourses(ids);
+    if (ids.length === 1) setCourseId(ids[0]);
+    reset();
+  };
+  const readyScope = {
+    academicYear: year,
+    semester,
+    examType: component,
+    courseIds: preview?.sheets.map((sheet) => sheet.courseId) ?? [],
   };
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -262,6 +321,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
       ["release-courses"],
       ["control-release-history"],
       ["control", "dashboard"],
+      ["control", "courses"],
       ["student-results"],
       ["admin-grades"],
     ]) {
@@ -326,7 +386,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
           disabled={busy}
           onChange={(value) => {
             setYear(value);
-            reset();
+            selectCourses([]);
           }}
         />
         <div className="min-w-0 space-y-1.5">
@@ -336,7 +396,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
             disabled={busy}
             onValueChange={(v) => {
               setSemester(v as Semester);
-              reset();
+              selectCourses([]);
             }}
           >
             <SelectTrigger id={`${id}-term`} aria-label={t("term")}>
@@ -351,34 +411,60 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
             </SelectContent>
           </Select>
         </div>
-        <div className="min-w-0 space-y-1.5">
-          <Label htmlFor={`${id}-course`}>{t("course")}</Label>
-          <Select
-            value={courseId}
-            disabled={busy}
-            onValueChange={(v) => {
-              setCourseId(v);
-              reset();
-            }}
-          >
-            <SelectTrigger id={`${id}-course`} aria-label={t("course")}>
-              <SelectValue placeholder={t("course")} />
-            </SelectTrigger>
-            <SelectContent dir={locale === "ar" ? "rtl" : "ltr"}>
-              <SelectItem value="all">
-                {locale === "ar"
-                  ? "كل المقررات في العام والفصل المحددين"
-                  : "All courses in this year and term"}
-              </SelectItem>
-              {courses.data?.items.map((c) => (
-                <SelectItem key={c.courseId} value={c.courseId}>
-                  {c.code} —{" "}
-                  {locale === "ar" ? c.nameAr || c.name : c.nameEn || c.name}
+        {tool === "publication" ? (
+          <div className="min-w-0 space-y-1.5">
+            <Label htmlFor={`${id}-level`}>{t("batch.level")}</Label>
+            <Select
+              value={level}
+              disabled={busy}
+              onValueChange={(value) => {
+                setLevel(value);
+                selectCourses([]);
+              }}
+            >
+              <SelectTrigger id={`${id}-level`} aria-label={t("batch.level")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent dir={locale === "ar" ? "rtl" : "ltr"}>
+                <SelectItem value="all">{t("batch.allLevels")}</SelectItem>
+                {COURSE_LEVEL_VALUES.map((item) => (
+                  <SelectItem key={item} value={item}>
+                    {t("batch.levelNumber", { level: item })}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        ) : (
+          <div className="min-w-0 space-y-1.5">
+            <Label htmlFor={`${id}-course`}>{t("course")}</Label>
+            <Select
+              value={courseId}
+              disabled={busy}
+              onValueChange={(v) => {
+                setCourseId(v);
+                reset();
+              }}
+            >
+              <SelectTrigger id={`${id}-course`} aria-label={t("course")}>
+                <SelectValue placeholder={t("course")} />
+              </SelectTrigger>
+              <SelectContent dir={locale === "ar" ? "rtl" : "ltr"}>
+                <SelectItem value="all">
+                  {locale === "ar"
+                    ? "كل المقررات في العام والفصل المحددين"
+                    : "All courses in this year and term"}
                 </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+                {courses.data?.items.map((c) => (
+                  <SelectItem key={c.courseId} value={c.courseId}>
+                    {c.code} —{" "}
+                    {locale === "ar" ? c.nameAr || c.name : c.nameEn || c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
         <div className="min-w-0 space-y-1.5">
           <Label htmlFor={`${id}-component`}>{t("component")}</Label>
           <Select
@@ -386,7 +472,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
             disabled={busy}
             onValueChange={(v) => {
               setComponent(v);
-              reset();
+              selectCourses([]);
             }}
           >
             <SelectTrigger id={`${id}-component`} aria-label={t("component")}>
@@ -566,7 +652,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
               aria-pressed={component === item.key}
               onClick={() => {
                 setComponent(item.key);
-                reset();
+                selectCourses([]);
               }}
             >
               <span
@@ -670,23 +756,166 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                   : "To publish the official result, total and course grade, select Final and course result, then preview and publish the approved release."}
               </p>
             )}
-            {!canUseReleaseScope && !course && (
-              <p className="text-sm text-muted-foreground">
-                {t("selectScope")}
-              </p>
-            )}
+            <div className="space-y-3 rounded-xl border bg-background/45 p-3 sm:p-4">
+              <div className="relative">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute start-3 top-3 size-4 text-muted-foreground"
+                />
+                <Input
+                  className="ps-9"
+                  value={courseSearch}
+                  maxLength={100}
+                  onChange={(event) => setCourseSearch(event.target.value)}
+                  aria-label={t("batch.search")}
+                  placeholder={t("batch.search")}
+                />
+              </div>
+              {courses.isFetching && !courses.data && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t("loadingTool")}
+                </p>
+              )}
+              {courses.isSuccess && !matchedIds.length && (
+                <p className="text-sm text-muted-foreground">
+                  {t("batch.empty")}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                {matchedIds.length > 0 && (
+                  <label className="flex items-center gap-2">
+                    <Checkbox
+                      checked={
+                        allShownSelected
+                          ? true
+                          : shownSelected > 0
+                            ? "indeterminate"
+                            : false
+                      }
+                      disabled={
+                        busy ||
+                        (!allShownSelected &&
+                          selectedSet.size + matchedIds.length - shownSelected >
+                            maxSelectedCourses)
+                      }
+                      onCheckedChange={() =>
+                        selectCourses(
+                          allShownSelected
+                            ? selectedCourses.filter(
+                                (id) => !matchedIds.includes(id),
+                              )
+                            : [...new Set([...selectedCourses, ...matchedIds])],
+                        )
+                      }
+                    />
+                    {t("batch.selectVisible")}
+                  </label>
+                )}
+                <p className="ms-auto text-muted-foreground" aria-live="polite">
+                  {t("batch.selected", { count: selectedCourses.length })}
+                </p>
+                {selectedCourses.length > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => selectCourses([])}
+                  >
+                    {t("batch.clear")}
+                  </Button>
+                )}
+              </div>
+              {selectedSet.size + matchedIds.length - shownSelected >
+                maxSelectedCourses && (
+                <p className="text-xs text-muted-foreground">
+                  {t("batch.limit", { count: maxSelectedCourses })}
+                </p>
+              )}
+              {matchedIds.length > 0 && (
+                <ul className="grid max-h-72 gap-2 overflow-y-auto pe-1 sm:grid-cols-2">
+                  {matchingCourses.map((item) => {
+                    const spec = item.components.find(
+                      ({ key }) => key === component,
+                    );
+                    const checked = selectedSet.has(item.courseId);
+                    const published = spec?.releaseActive;
+                    const approved = spec?.workflowState === "APPROVED";
+                    const StatusIcon =
+                      published || approved
+                        ? CircleCheck
+                        : spec?.sheetId
+                          ? Clock3
+                          : CircleAlert;
+                    const status = published
+                      ? "published"
+                      : approved
+                        ? "approved"
+                        : spec?.sheetId
+                          ? "pending"
+                          : "missingSheet";
+                    return (
+                      <li key={item.courseId}>
+                        <label
+                          className={`flex h-full cursor-pointer items-start gap-2 rounded-xl border p-3 ${checked ? "border-primary/45 bg-primary/10" : "border-border hover:bg-accent/30"}`}
+                        >
+                          <Checkbox
+                            className="mt-1"
+                            checked={checked}
+                            disabled={
+                              busy ||
+                              (!checked &&
+                                selectedSet.size >= maxSelectedCourses)
+                            }
+                            aria-label={`${t("batch.selectCourse")} ${item.code}`}
+                            onCheckedChange={() =>
+                              selectCourses(
+                                checked
+                                  ? selectedCourses.filter(
+                                      (id) => id !== item.courseId,
+                                    )
+                                  : [...selectedCourses, item.courseId],
+                              )
+                            }
+                          />
+                          <span className="min-w-0 space-y-1">
+                            <span className="block break-words text-sm font-medium">
+                              {courseName(item.courseId, item.code)}
+                            </span>
+                            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                              <bdi>{item.code}</bdi>
+                              <span
+                                className={`inline-flex items-center gap-1 ${published || approved ? "text-emerald-500" : ""}`}
+                              >
+                                <StatusIcon
+                                  className="size-3.5"
+                                  aria-hidden="true"
+                                />
+                                {t(`batch.${status}`)}
+                              </span>
+                            </span>
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
             <div className="space-y-3 rounded-xl border bg-background/45 p-3 sm:p-4">
               <Button
                 variant={preview?.sheets.length ? "outline" : "default"}
                 className="h-auto min-h-10 whitespace-normal"
-                disabled={!canUseReleaseScope || busy}
+                disabled={!canCheck || busy}
                 onClick={() =>
                   void run(async () => {
                     setPreview(null);
                     const res = await api.post<Preview>(
                       "/admin/grades/release-preview",
                       {
-                        ...scope,
+                        academicYear: year,
+                        semester,
+                        examType: component,
+                        courseIds: selectedCourses,
                         isPublished: true,
                       },
                     );
@@ -704,11 +933,16 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                 >
                   {preview.sheets.length ? (
                     <>
+                      <h4 className="flex items-center gap-2 font-semibold text-emerald-600 dark:text-emerald-400">
+                        <CircleCheck aria-hidden="true" className="size-4" />
+                        {t("batch.ready", { count: preview.sheets.length })}
+                      </h4>
                       <ul className="space-y-1">
                         {preview.sheets.map((sheet) => (
                           <li key={sheet.sheetId}>
-                            <bdi>{sheet.courseCode}</bdi> · {t(sheet.component)}{" "}
-                            · {t("students", { count: sheet.students })} ·{" "}
+                            {courseName(sheet.courseId, sheet.courseCode)} ·{" "}
+                            <bdi>{sheet.courseCode}</bdi> ·{" "}
+                            {t("students", { count: sheet.students })} ·{" "}
                             {sheet.activeReleaseId
                               ? t("replacement")
                               : t("newRelease")}
@@ -721,6 +955,26 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                     </>
                   ) : (
                     <p>{t("previewEmpty")}</p>
+                  )}
+                  {preview.blocked.length > 0 && (
+                    <div className="space-y-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3">
+                      <h4 className="flex items-center gap-2 font-semibold">
+                        <CircleAlert
+                          aria-hidden="true"
+                          className="size-4 text-amber-500"
+                        />
+                        {t("batch.blocked", { count: preview.blocked.length })}
+                      </h4>
+                      <ul className="space-y-1">
+                        {preview.blocked.map((item) => (
+                          <li key={item.courseId}>
+                            {courseName(item.courseId, item.courseCode)} ·{" "}
+                            <bdi>{item.courseCode}</bdi> ·{" "}
+                            {t(`batch.${item.reason}`)}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   )}
                 </div>
               )}
@@ -740,28 +994,12 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                   className="h-auto min-h-10 whitespace-normal"
                   variant={preview?.sheets.length ? "default" : "outline"}
                   disabled={!preview?.sheets.length || busy}
-                  onClick={() => {
-                    if (!preview?.sheets.length) return;
-                    void run(async () => {
-                      try {
-                        await publishGradesBulk({
-                          ...scope,
-                          isPublished: true,
-                          releaseDigests: preview.releaseDigests,
-                        });
-                      } catch (err) {
-                        if (isAxiosError(err) && err.response?.status === 409)
-                          setPreview(null);
-                        throw err;
-                      }
-                      setPreview(null);
-                      toast.success(t("activated"));
-                      invalidatePublication();
-                    });
-                  }}
+                  onClick={() => setConfirmPublication(true)}
                 >
                   <Send aria-hidden="true" />
-                  {t("activate")}
+                  {selectedCourses.length > 1 && preview?.sheets.length
+                    ? t("batch.publishReady", { count: preview.sheets.length })
+                    : t("activate")}
                 </Button>
               </div>
             </div>
@@ -1016,9 +1254,60 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
       {tool === "publication" && preview && studentPreviewOpen && (
         <StudentReleasePreviewDialog
           locale={locale === "ar" ? "ar" : "en"}
-          scope={scope}
+          scope={readyScope}
           releaseDigests={preview.releaseDigests}
           onClose={() => setStudentPreviewOpen(false)}
+        />
+      )}
+      {tool === "publication" && preview && (
+        <ConfirmDialog
+          dir={locale === "ar" ? "rtl" : "ltr"}
+          open={confirmPublication}
+          onOpenChange={setConfirmPublication}
+          title={t("batch.confirmTitle", { count: preview.sheets.length })}
+          description={
+            <span className="block space-y-2">
+              <span>
+                {t("batch.confirmDescription")} · <bdi>{year}</bdi> ·{" "}
+                {t(semester)} · {t(component)}
+              </span>
+              <span role="list" className="block max-h-48 overflow-y-auto">
+                {preview.sheets.map((sheet) => (
+                  <span role="listitem" className="block" key={sheet.sheetId}>
+                    {courseName(sheet.courseId, sheet.courseCode)} ·{" "}
+                    <bdi>{sheet.courseCode}</bdi>
+                  </span>
+                ))}
+              </span>
+            </span>
+          }
+          confirmLabel={t("batch.confirm")}
+          cancelLabel={t("batch.cancel")}
+          destructive={false}
+          disabled={busy || !preview.sheets.length}
+          onConfirm={() => {
+            if (!preview.sheets.length || busy) return;
+            void run(async () => {
+              try {
+                await publishGradesBulk({
+                  ...readyScope,
+                  isPublished: true,
+                  releaseDigests: preview.releaseDigests,
+                });
+              } catch (err) {
+                if (isAxiosError(err) && err.response?.status === 409)
+                  setPreview(null);
+                throw err;
+              }
+              selectCourses(
+                selectedCourses.filter(
+                  (id) => !readyScope.courseIds.includes(id),
+                ),
+              );
+              toast.success(t("activated"));
+              invalidatePublication();
+            });
+          }}
         />
       )}
     </section>

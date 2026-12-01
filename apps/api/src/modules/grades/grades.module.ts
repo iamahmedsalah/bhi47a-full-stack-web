@@ -17,6 +17,11 @@ import {
   ControlSheetSchema,
 } from '../control/schemas/control-sheet.schema';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { ControlAccessService } from '../control/services/control-access.service';
+import {
+  CourseStaffAssignment,
+  CourseStaffAssignmentSchema,
+} from '../attendance/schemas/course-staff-assignment.schema';
 import {
   StudentProfile,
   StudentProfileSchema,
@@ -38,6 +43,7 @@ import {
       { name: CourseQuiz.name, schema: CourseQuizSchema },
       { name: User.name, schema: UserSchema },
       { name: Course.name, schema: CourseSchema },
+      { name: CourseStaffAssignment.name, schema: CourseStaffAssignmentSchema },
       { name: StudentProfile.name, schema: StudentProfileSchema },
       {
         name: StudentAcademicProfile.name,
@@ -49,7 +55,11 @@ import {
     NotificationsModule,
   ],
   controllers: [GradesController, HistoricalPublicationController],
-  providers: [GradesService, HistoricalPublicationService],
+  providers: [
+    GradesService,
+    HistoricalPublicationService,
+    ControlAccessService,
+  ],
   exports: [GradesService],
 })
 export class GradesModule {}

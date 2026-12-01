@@ -238,6 +238,7 @@ describe('Control real replica-set persistence, approval and Grades visibility',
       sheetModel as never,
       {} as never,
       audit as never,
+      access,
     );
     // Production responds after commit; this fixture explicitly drains durable
     // work before assertions about academic effects and notifications.
@@ -1386,6 +1387,122 @@ describe('Control real replica-set persistence, approval and Grades visibility',
       ),
     ).rejects.toBeInstanceOf(ConflictException);
   });
+  it('publishes only ready selected courses and rolls back the entire batch on a stale digest', async () => {
+    const fixtures = ['BATCH-A', 'BATCH-B', 'BATCH-C'].map((code) => ({
+      _id: new Types.ObjectId(),
+      code,
+      studentId: new Types.ObjectId(),
+      sheetId: new Types.ObjectId(),
+    }));
+    const term = { academicYear: '2097-2098', semester: 'first' as const };
+    await connection.models.Course.collection.insertMany(
+      fixtures.map(({ _id, code }) => ({
+        _id,
+        code,
+        name: code,
+        isActive: true,
+        level: '2',
+        semester: 'first',
+        department: 'BIS',
+      })),
+    );
+    await connection.models.CourseRegistration.collection.insertMany(
+      fixtures.map(({ studentId, code }) => ({
+        ...term,
+        studentId,
+        courses: [code],
+        status: 'approved',
+      })),
+    );
+    await connection.models.ControlSheet.collection.insertMany(
+      fixtures.map(({ _id, code, sheetId }, index) => ({
+        ...term,
+        _id: sheetId,
+        courseId: _id,
+        courseCode: code,
+        component: 'midterm',
+        workflowState: index === 2 ? 'DRAFT' : 'APPROVED',
+        revision: 1,
+      })),
+    );
+    await gradeModel.collection.insertMany(
+      fixtures.map(({ _id, code, studentId }) => ({
+        ...term,
+        courseId: _id,
+        courseCode: code,
+        studentId,
+        studentCode: code,
+        examType: 'midterm',
+        grade: 18,
+        maxGrade: 30,
+        status: 'present',
+        rev: 1,
+        controlApprovedRev: 1,
+        controlManaged: true,
+        isPublished: false,
+      })),
+    );
+    const courseObjectIds = fixtures.map(({ _id }) => _id);
+    const courseIds = courseObjectIds.map(String);
+    const scope = { ...term, examType: 'midterm' as const, isPublished: true };
+    const preview = await grades.previewControlRelease(
+      { ...scope, courseIds },
+      actor,
+    );
+    expect(preview).toHaveProperty('blocked', [
+      expect.objectContaining({ courseCode: 'BATCH-C', reason: 'unapproved' }),
+    ]);
+    expect(preview.sheets).toHaveLength(2);
+    const ready = { ...scope, courseIds: courseIds.slice(0, 2) };
+    const pointers = connection.db!.collection('control_release_pointers');
+    const pointerFilter = {
+      _id: { $in: fixtures.map(({ sheetId }) => sheetId) },
+      active: true,
+    };
+    await expect(
+      grades.publishSelectedControlReleases(
+        {
+          ...ready,
+          releaseDigests: {
+            ...preview.releaseDigests,
+            [String(fixtures[1].sheetId)]: '0'.repeat(64),
+          },
+        },
+        actor,
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(await pointers.countDocuments(pointerFilter)).toBe(0);
+    expect(
+      await gradeModel.countDocuments({
+        courseId: { $in: courseObjectIds },
+        isPublished: true,
+      }),
+    ).toBe(0);
+    await grades.publishSelectedControlReleases(
+      { ...ready, releaseDigests: preview.releaseDigests },
+      actor,
+    );
+    expect(await pointers.countDocuments(pointerFilter)).toBe(2);
+    expect(
+      await gradeModel.countDocuments({
+        courseId: { $in: courseObjectIds },
+        isPublished: true,
+      }),
+    ).toBe(2);
+    await connection.models.ControlSheet.updateOne(
+      { _id: fixtures[2].sheetId },
+      { $set: { workflowState: 'APPROVED' } },
+    );
+    const remaining = { ...scope, courseIds: courseIds.slice(2) };
+    const next = await grades.previewControlRelease(remaining, actor);
+    expect(next.sheets).toHaveLength(1);
+    await grades.publishSelectedControlReleases(
+      { ...remaining, releaseDigests: next.releaseDigests },
+      actor,
+    );
+    expect(await pointers.countDocuments(pointerFilter)).toBe(3);
+  });
+
   it.each([true, false])(
     'approves confirmed blank exams and publishes complete students (financial hold: %s)',
     async (financialHold) => {

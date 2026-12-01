@@ -1,4 +1,8 @@
 import api from "@/lib/api";
+import type {
+  CourseCurriculumDepartment,
+  CourseLevel,
+} from "@student-portal/shared";
 
 export interface EnrollmentStudent {
   userId: string;
@@ -18,10 +22,15 @@ export interface EnrollmentCourse {
   nameAr?: string;
   nameEn?: string;
   level?: string;
+  department?: string;
   creditHours?: number;
   missing?: boolean;
 }
 export type EnrollmentTerm = { academicYear: string; semester: string };
+export type EnrollmentCourseFilters = {
+  level?: CourseLevel;
+  department?: CourseCurriculumDepartment;
+};
 export interface StudentEnrollmentDetail {
   student: EnrollmentStudent;
   version: string;
@@ -58,13 +67,28 @@ export async function searchEnrollmentCourses(
   studentId: string,
   term: EnrollmentTerm,
   search: string,
+  filters: EnrollmentCourseFilters,
   signal?: AbortSignal,
 ) {
   return (
     await api.get<{ items: EnrollmentCourse[]; hasMore: boolean }>(
       `${base}/${studentId}/courses`,
-      { params: { ...term, search }, signal },
+      { params: { ...term, search, ...filters }, signal },
     )
+  ).data;
+}
+export async function addSelectedStudentCourses(
+  studentId: string,
+  term: EnrollmentTerm,
+  courseIds: string[],
+  expectedVersion: string,
+) {
+  return (
+    await api.post<{ enrolled: number }>(`${base}/${studentId}/add-batch`, {
+      ...term,
+      courseIds,
+      expectedVersion,
+    })
   ).data;
 }
 export async function changeStudentEnrollment(

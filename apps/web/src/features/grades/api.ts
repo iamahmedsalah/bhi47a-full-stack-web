@@ -135,15 +135,17 @@ export async function deleteGrade(id: string): Promise<{ message: string }> {
 
 export async function publishGradesBulk(
   dto: Record<string, unknown>,
-): Promise<{ modifiedCount: number }> {
+): Promise<{ count: number }> {
   if (dto.isPublished && !dto.releaseDigests) {
+    if (dto.courseIds !== undefined)
+      throw new Error("Preview selected Control courses before publishing");
     const preview = await api.post<{ releaseDigests: Record<string, string> }>(
       "/admin/grades/release-preview",
       dto,
     );
     dto = { ...dto, releaseDigests: preview.data.releaseDigests };
   }
-  const response = await api.post<{ modifiedCount: number }>(
+  const response = await api.post<{ count: number }>(
     "/admin/grades/publish",
     dto,
   );

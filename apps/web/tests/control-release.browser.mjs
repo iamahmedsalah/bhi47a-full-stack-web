@@ -29,6 +29,14 @@ const css=await requireWeb('postcss')([requireWeb('@tailwindcss/postcss')({base:
 await write('styles.css',css.css);
 const courseId='100000000000000000000001';
 const sheetId='200000000000000000000001';
+const batchCourses=Array.from({length:5},(_,index)=>({
+  courseId:`10000000000000000000000${index+2}`,sheetId:`20000000000000000000000${index+2}`,
+  code:`SYNTH${102+index}`,level:'2',name:`Batch course ${index+1}`,nameAr:`مقرر الدفعة ${index+1}`,
+}));
+const primary={courseId,sheetId,code:'SYNTH101',level:'1',name:'Synthetic course',nameAr:'SYNTH101'};
+const catalog=[primary,...batchCourses];
+const publishedBatch=new Set();
+let lastApproved=false;
 let policy={version:0,rules:{passPercentage:50,finalMinimumPercentage:0,retake:'latest'}};
 let activations=0, withdrawals=0, resets=0, resetConflict=true, active=false, stale=true;
 let policyReads=0, historyReads=0, historyUnavailable=true;
@@ -61,16 +69,34 @@ const server=http.createServer(async(req,res)=>{
     if(url.pathname==='/students/me/results' && course111)return send([{_id:'course111-midterm',courseCode:'111',courseName:'Synthetic course 111',courseNameAr:'مقرر تجريبي 111',courseNameEn:'Synthetic course 111',examType:'midterm',grade:course111Status==='present'?5:0,maxGrade:20,status:course111Status,academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true}]);
     if(url.pathname==='/students/me/results')return send(Date.now()>=Date.parse(studentCloseAt)?[]:[{_id:'synthetic-midterm',courseCode:'SYNTH101',courseName:'Synthetic course',courseNameEn:'Synthetic course',courseNameAr:'Synthetic course',examType:'midterm',grade:absentComponent==='midterm'?0:15,maxGrade:20,status:absentComponent==='midterm'?'absent':'present',academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true},{_id:'synthetic-final',courseCode:'SYNTH101',courseName:'Synthetic course',examType:'final',grade:absentComponent==='final'?0:55,maxGrade:60,status:absentComponent==='final'?'absent':'present',academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true}]);
     if(url.pathname==='/admin/academic-years/options')return send({items:['2026-2027','2025-2026'],currentYear:'2026-2027',currentSemester:'first'});
-    if(url.pathname==='/admin/control/courses')return send({items:[{courseId,code:'SYNTH101',name:'Synthetic course',nameAr:'SYNTH101',nameEn:'Synthetic course',rosterCount:1,components:['coursework','midterm','final'].map(key=>({key,sheetId,slug:`synth101-${key}`,workflowState:'APPROVED',releaseActive:active&&key==='final',entered:1,published:active?1:0}))}]});
+    if(url.pathname==='/admin/control/courses')return send({items:catalog.map(course=>({
+      ...course,rosterCount:1,components:['coursework','midterm','final'].map(key=>({key,sheetId:course.sheetId,
+        slug:`${course.code.toLowerCase()}-${key}`,workflowState:course.code==='SYNTH106'&&!lastApproved?'DRAFT':'APPROVED',
+        releaseActive:key==='final'&&(course===primary?active:publishedBatch.has(course.courseId)),entered:1,
+      })),
+    }))});
     if(url.pathname.startsWith('/admin/grades/')){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       const body=chunks.length?JSON.parse(Buffer.concat(chunks).toString()):{};
       if(url.pathname.endsWith('/control-course/reset')){assert.equal(body.courseCode,'SYNTH101');assert.equal(body.confirmation,'SYNTH101');assert.equal(body.academicYear,'2026-2027');assert.equal(body.semester,'first');assert.equal(body.reason,'Synthetic cleanup');if(resetConflict){resetConflict=false;return send({code:'CONTROL_RESET_BUSY',message:'Reset processing is busy. Retry shortly.'},409);}resets++;active=false;return send({cleared:3});}
       if(url.pathname.endsWith('/settings')){if(req.method==='PATCH'){visibilityWrites.push(body);settings={...settings,...body};}return send(settings);}
       if(url.pathname.includes('/control-policy/')){if(req.method==='PATCH'){policy={version:policy.version+1,rules:{passPercentage:body.passPercentage,finalMinimumPercentage:body.finalMinimumPercentage,retake:body.retake}};}else{policyReads++;}return send(policy);}
-      if(url.pathname.endsWith('/release-preview'))return send({sheets:[{sheetId,courseCode:'SYNTH101',component:body.examType,students:1,activeReleaseId:active?'release-1':null}],releaseDigests:{[sheetId]:stale?'old-digest':'new-digest'}});
+      if(url.pathname.endsWith('/release-preview')){
+        const selected=body.courseIds.map(id=>catalog.find(course=>course.courseId===id));
+        assert.ok(selected.every(Boolean));
+        const blocked=selected.filter(course=>course.code==='SYNTH106'&&!lastApproved);
+        const ready=selected.filter(course=>!blocked.includes(course));
+        return send({sheets:ready.map(course=>({
+          courseId:course.courseId,sheetId:course.sheetId,courseCode:course.code,component:body.examType,students:1,
+          activeReleaseId:(course===primary?active:publishedBatch.has(course.courseId))?'release-1':null,
+        })),blocked:blocked.map(course=>({courseId:course.courseId,courseCode:course.code,reason:'unapproved'})),
+        releaseDigests:Object.fromEntries(ready.map(course=>[course.sheetId,stale?'old-digest':'new-digest']))});
+      }
       if(url.pathname.endsWith('/release-preview/student')){
-        assert.equal(body.releaseDigests[sheetId],'new-digest');
+        const readyIds=body.courseIds;
+        assert.ok(readyIds.length>0);
+        if(readyIds.includes(courseId)) assert.equal(body.releaseDigests[sheetId],'new-digest');
+        else assert.deepEqual(readyIds,batchCourses.slice(0,4).map(course=>course.courseId));
         if(body.studentCode!=='260001')return send({message:'Student is not in this release'},404);
         return send({student:{name:'Synthetic Student',nameAr:'طالب تجريبي',code:'260001'},status:{isOpen:true,studentLevel:'1',isLevelPublished:true},
           simulatedWindow:true,academic:{level:'1',gpa:3.3,completedCreditHours:3},grades:[
@@ -81,7 +107,17 @@ const server=http.createServer(async(req,res)=>{
       }
       if(url.pathname.endsWith('/publish')){
         if(body.isPublished&&stale){stale=false;return send({message:'Release preview changed; preview again'},409);}
-        if(body.isPublished){assert.equal(body.releaseDigests[sheetId],'new-digest');activations++;active=true;}else{withdrawals++;active=false;}
+        if(body.isPublished){
+          const targets=catalog.filter(course=>body.courseIds.includes(course.courseId));
+          assert.equal(targets.length,body.courseIds.length);
+          assert.equal(Object.keys(body.releaseDigests).length,targets.length);
+          for(const course of targets){
+            assert.equal(body.releaseDigests[course.sheetId],'new-digest');
+            assert.ok(course.code!=='SYNTH106'||lastApproved);
+            if(course===primary)active=true;else publishedBatch.add(course.courseId);
+          }
+          activations++;
+        }else{withdrawals++;active=false;}
         return send({count:1});
       }
       if(url.pathname.includes('/control-release-history/')){
@@ -103,6 +139,8 @@ try{
   page=await browser.newPage({viewport:{width:1440,height:950}});
   page.on('pageerror',e=>{errors.push(e.message);console.error('Control release browser runtime error:',e.message);});
   const select=async(label,value)=>{await page.getByRole('button',{name:label,exact:true}).click();await page.getByRole('option',{name:value,exact:true}).click();};
+  const chooseCourse=(scope,labels,code='SYNTH101')=>scope.getByRole('checkbox',{name:`${labels.batch.selectCourse} ${code}`,exact:true}).check();
+  const confirmPublication=(labels)=>page.getByRole('alertdialog').getByRole('button',{name:labels.batch.confirm,exact:true}).click();
   const showTool=async(scope,labels,tool)=>{
     await scope.getByRole('button',{name:labels.tools}).click();
     await page.getByRole('menuitem',{name:tool,exact:true}).click();
@@ -113,7 +151,7 @@ try{
   await page.getByRole('button',{name:en.component,exact:true}).filter({hasText:en.midterm}).waitFor();
   await page.getByText('Midterm', {exact:false}).first().waitFor();
   await page.goto(`${base}/en/admin/grades`);
-  await select(en.course,'SYNTH101 — Synthetic course');await select(en.component,en.final);
+  await chooseCourse(page,en);
   await page.getByRole('button',{name:en.openSheet,exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.__controlNavigations),['/en/admin/control/synth101-final']);
   assert.equal(await page.getByRole('button',{name:en.activate,exact:true}).isEnabled(),false);
@@ -126,6 +164,7 @@ try{
   await page.getByRole('button',{name:en.publicationTool,exact:true}).click();
   await page.getByRole('button',{name:en.preview,exact:true}).click();
   await page.getByRole('button',{name:en.activate,exact:true}).click();
+  await confirmPublication(en);
   await page.getByText('Release preview changed; preview again',{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:en.activate,exact:true}).isEnabled(),false);
   await page.getByRole('button',{name:en.preview,exact:true}).click();
@@ -142,6 +181,7 @@ try{
   assert.equal(activations,0,'previewing a student must not publish grades');
   await studentPreview.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:en.activate,exact:true}).click();
+  await confirmPublication(en);
   await page.getByText(en.activated,{exact:true}).waitFor();assert.equal(activations,1);
   await showTool(page,en,en.history);
   await page.getByRole('alert').getByText('Unable to load release history',{exact:true}).waitFor();
@@ -151,7 +191,7 @@ try{
   await showTool(page,en,en.withdrawTool);
   await page.getByRole('button',{name:en.withdraw,exact:true}).click();assert.equal(withdrawals,0);await page.getByRole('button',{name:en.confirmWithdraw,exact:true}).click();await page.getByText(en.withdrawn,{exact:true}).waitFor();assert.equal(withdrawals,1);
   const ar=messages.ar.controlRelease;
-  await page.goto(`${base}/ar/admin/grades`);await select(ar.course,'SYNTH101 — SYNTH101');
+  await page.goto(`${base}/ar/admin/grades`);await chooseCourse(page,ar);
   await page.getByRole('button',{name:ar.openSheet,exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.__controlNavigations),['/ar/admin/control/synth101-final']);
   await page.getByRole('button',{name:ar.preview,exact:true}).click();await page.getByRole('status').getByText(ar.windowNote,{exact:true}).waitFor();
@@ -198,6 +238,7 @@ try{
     assert.match(await opening.innerText(),/11:00/);
     const writesBeforeTabSwitch=visibilityWrites.length;
     await scope.click();
+    await dialog.screenshot({path:path.join(output,`visibility-${locale}-scope-desktop.png`)});
     await dialog.getByRole('button',{name:text('Coursework and instructor quizzes','أعمال السنة والكويزات'),exact:true}).click();
     await dialog.getByText(text('Choose midterm or final visibility. Coursework is always hidden from students and counts toward the official total. Instructors control quiz visibility.','اختر إظهار الميدترم أو النهائي. أعمال السنة مخفية عن الطالب دائمًا وتُحتسب في المجموع الرسمي. إتاحة الكويزات من اختصاص دكتور المقرر.'),{exact:true}).waitFor();
     assert.ok(await dialog.evaluate(node=>node.getBoundingClientRect().width<=768),'desktop visibility modal should be at most 768px wide');
@@ -235,6 +276,7 @@ try{
     await dialog.getByRole('button',{name:text('Midterm — Visible','الميدترم — متاح'),exact:true}).click();
     await dialog.getByRole('button',{name:text('Midterm — Hidden','الميدترم — محجوب'),exact:true}).waitFor();
     await overrides.click();
+    await dialog.screenshot({path:path.join(output,`visibility-${locale}-overrides-desktop.png`)});
     await dialog.getByRole('textbox',{name:text('Course code','كود المقرر'),exact:true}).fill('synth101');
     await dialog.getByRole('textbox',{name:text('Student code','كود الطالب'),exact:true}).fill('260001');
     await dialog.getByRole('button',{name:text('Show matching results','إظهار المطابق'),exact:true}).click();
@@ -252,8 +294,7 @@ try{
     await dialog.screenshot({path:path.join(output,`visibility-${locale}-mobile.png`)});
     await releases.click();
     const releaseLabels=messages[locale].controlRelease;
-    await dialog.getByRole('button',{name:releaseLabels.course,exact:true}).click();
-    await page.getByRole('option',{name:text('SYNTH101 — Synthetic course','SYNTH101 — SYNTH101'),exact:true}).click();
+    await chooseCourse(dialog,releaseLabels);
     await showTool(dialog,releaseLabels,releaseLabels.history);
     await dialog.getByRole('heading',{name:releaseLabels.history,exact:true}).waitFor();
     await general.click();
@@ -429,10 +470,10 @@ try{
     await page.screenshot({path:path.join(output,'grade-edit-'+locale+'.png'),fullPage:true});
   }
   await page.goto(base+'/en/admin/grades?role=publisher');
-  await select(en.course,'SYNTH101 — Synthetic course');
+  await chooseCourse(page,en);
   assert.equal(await page.getByRole('button',{name:'Reset Control for course SYNTH101',exact:true}).count(),0);
   await page.goto(base+'/en/admin/grades');
-  await select(en.course,'SYNTH101 — Synthetic course');
+  await chooseCourse(page,en);
   await page.getByRole('button',{name:'Reset Control for course SYNTH101',exact:true}).click();
   const resetDialog=page.getByRole('dialog');
   assert.equal(await resetDialog.getByRole('button',{name:'Confirm reset',exact:true}).isEnabled(),false);
@@ -442,6 +483,36 @@ try{
   await resetDialog.getByRole('alert').getByText('Reset processing is busy. Retry shortly.',{exact:true}).waitFor();assert.equal(resets,0);
   await resetDialog.getByRole('button',{name:'Confirm reset',exact:true}).click();
   await resetDialog.waitFor({state:'hidden'});assert.equal(resets,1);
+  await page.goto(`${base}/en/admin/grades`);
+  await select(en.batch.level,'Level 2');
+  await page.getByRole('checkbox',{name:en.batch.selectVisible,exact:true}).check();
+  assert.equal(await page.getByRole('checkbox',{name:`${en.batch.selectCourse} SYNTH101`,exact:true}).count(),0);
+  await page.getByRole('textbox',{name:en.batch.search}).fill('SYNTH102');
+  await page.getByText('Selected courses (5)',{exact:true}).waitFor();
+  await page.getByRole('button',{name:en.preview,exact:true}).click();
+  await page.getByRole('heading',{name:'Courses requiring review (1)',exact:true}).waitFor();
+  await page.getByText(/SYNTH106.*Approval is incomplete/).waitFor();
+  await page.getByRole('button',{name:en.studentPreview.title,exact:true}).click();
+  const batchStudentPreview=page.getByRole('dialog',{name:en.studentPreview.title});
+  await batchStudentPreview.getByLabel(en.studentPreview.studentCode).fill('260001');
+  await batchStudentPreview.getByRole('button',{name:en.studentPreview.show}).click();
+  await batchStudentPreview.getByText('3.30 / 4.00',{exact:true}).waitFor();
+  await batchStudentPreview.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByRole('button',{name:'Publish ready courses (4)',exact:true}).click();
+  const batchConfirmation=page.getByRole('alertdialog');
+  assert.equal(await batchConfirmation.getByRole('listitem').count(),4);
+  await batchConfirmation.screenshot({path:path.join(output,'batch-confirmation.png')});
+  await confirmPublication(en);
+  await page.getByText('Selected courses (1)',{exact:true}).waitFor();
+  assert.equal(publishedBatch.size,4);
+  assert.ok(!publishedBatch.has(batchCourses[4].courseId));
+  lastApproved=true;
+  await page.getByRole('textbox',{name:en.batch.search}).clear();
+  await page.getByRole('button',{name:en.preview,exact:true}).click();
+  await page.getByRole('button',{name:en.activate,exact:true}).click();
+  await confirmPublication(en);
+  await page.getByText('Selected courses (0)',{exact:true}).waitFor();
+  assert.equal(publishedBatch.size,5);
   assert.deepEqual(errors,[]);
   console.log('Control release browser acceptance passed: real API envelopes, scoped course selection, policy editing, stale preview recovery, activation, withdrawal, history, Arabic/English desktop/mobile.');
 }catch(error){if(page){await page.screenshot({path:path.join(output,'failure.png'),fullPage:true});await write('failure-dom.html',await page.content());}await write('runtime-errors.json',JSON.stringify(errors));if(errors.length)throw new AggregateError([error],`Control release runtime errors: ${errors.join('; ')}`);throw error;}

@@ -26,8 +26,9 @@ const students = [
   {userId:'100000000000000000000002',studentCode:'00222',fullName:'Second Student',fullNameAr:'طالب آخر',level:'2',department:'BIS',academicYear:'2026-2027',semester:'first'},
 ];
 const catalog = [
-  {_id:'200000000000000000000001',code:'111',name:'First Course',nameAr:'المادة الأولى',level:'1',creditHours:3},
-  {_id:'200000000000000000000002',code:'222',name:'Second Course',nameAr:'المادة الثانية',level:'1',creditHours:3},
+  {_id:'200000000000000000000001',code:'111',name:'First Course',nameAr:'المادة الأولى',level:'1',department:'BIS',creditHours:3},
+  {_id:'200000000000000000000002',code:'222',name:'Second Course',nameAr:'المادة الثانية',level:'1',department:'BIS',creditHours:3},
+  {_id:'200000000000000000000003',code:'333',name:'Third Course',nameAr:'المادة الثالثة',level:'2',department:'GENERAL',creditHours:3},
 ];
 let revision=1, failNext=false, writes=[];
 const memberships=new Map();
@@ -45,12 +46,19 @@ const server=http.createServer(async(req,res)=>{try{
       const chunks=[];for await(const chunk of req)chunks.push(chunk);const body=JSON.parse(Buffer.concat(chunks));
       assert.equal(body.expectedVersion,version());assert.equal(body.academicYear,'2026-2027');assert.equal(body.semester,'first');
       if(failNext){failNext=false;revision++;res.statusCode=409;return res.end(JSON.stringify({message:'Registration changed; refresh and retry'}));}
-      const course=catalog.find(c=>c._id===body.courseId);assert.ok(course);const set=memberships.get(key(id,body))??new Set();
-      const action=url.pathname.endsWith('/withdraw')?'withdraw':'add';if(action==='add')set.add(course.code);else set.delete(course.code);
-      memberships.set(key(id,body),set);revision++;writes.push({id,action,...body});return res.end(JSON.stringify(action==='add'?{enrolled:1}:{withdrawn:true}));
+      const set=memberships.get(key(id,body))??new Set();
+      const action=url.pathname.endsWith('/withdraw')?'withdraw':'add';
+      if(action==='add'){
+        assert.ok(url.pathname.endsWith('/add-batch'));
+        assert.deepEqual(body.courseIds,catalog.slice(1).map(c=>c._id));
+        catalog.slice(1).forEach(c=>set.add(c.code));
+      }else{
+        const course=catalog.find(c=>c._id===body.courseId);assert.ok(course);set.delete(course.code);
+      }
+      memberships.set(key(id,body),set);revision++;writes.push({id,action,...body});return res.end(JSON.stringify(action==='add'?{enrolled:2}:{withdrawn:true}));
     }
     const term=Object.fromEntries(url.searchParams);const set=memberships.get(key(id,term))??new Set();
-    if(url.pathname.endsWith('/courses'))return res.end(JSON.stringify({items:catalog.filter(c=>!set.has(c.code)&&(c.code+c.name+c.nameAr).includes(term.search??'')),hasMore:false}));
+    if(url.pathname.endsWith('/courses'))return res.end(JSON.stringify({items:catalog.filter(c=>!set.has(c.code)&&(!term.level||c.level===term.level)&&(!term.department||c.department===term.department)&&(c.code+c.name+c.nameAr).includes(term.search??'')),hasMore:false}));
     return res.end(JSON.stringify({student,version:version(),status:'approved',totalCreditHours:set.size*3,courses:catalog.filter(c=>set.has(c.code))}));
   }
   if(url.pathname.endsWith('.js')||url.pathname.endsWith('.css')){res.setHeader('content-type',url.pathname.endsWith('.js')?'text/javascript':'text/css');return res.end(await fs.readFile(path.join(output,path.basename(url.pathname))));}
@@ -67,11 +75,30 @@ try{
     await page.getByRole('button').filter({hasText:'00111'}).click();
     const registered=page.getByRole('region',{name:ar?'المواد المسجلة':'Registered courses',exact:true});
     await registered.getByText(ar?'المادة الأولى':'First Course',{exact:true}).waitFor();
-    await page.getByRole('textbox',{name:ar?'بحث المادة بالكود أو الاسم':'Search course code or name'}).fill('222');
-    const adding=page.getByRole('region',{name:ar?'إضافة مادة':'Add a course',exact:true});
-    await adding.getByRole('button',{name:ar?'إضافة':'Add',exact:true}).click();
+    const adding=page.getByRole('region',{name:ar?'المقررات المتاحة للتسجيل':'Courses available for enrollment',exact:true});
+    const courseFilter=async(name,option)=>{await adding.getByRole('button',{name,exact:true}).click();await page.getByRole('option',{name:option,exact:true}).click();};
+    const selectCourse=(code)=>adding.getByRole('checkbox',{name:`${ar?'تحديد المقرر':'Select course'} ${code}`,exact:true});
+    await courseFilter(ar?'مستوى المقرر':'Course level',ar?'المستوى 1':'Level 1');
+    await selectCourse('222').check();
+    assert.equal(await selectCourse('333').count(),0);
+    await courseFilter(ar?'مستوى المقرر':'Course level',ar?'كل المستويات':'All levels');
+    await adding.getByRole('button',{name:ar?'قسم المقرر':'Course department',exact:true}).click();
+    await page.getByRole('option',{name:ar?'شعبة عامة':'General Division',exact:true}).click();
+    await selectCourse('333').check();
+    assert.equal(await selectCourse('222').count(),0);
+    const enroll=page.getByRole('button',{name:ar?'تسجيل المقررات المحددة':'Enroll selected courses',exact:true});
+    await enroll.click();
+    const confirmation=page.getByRole('alertdialog');
+    assert.deepEqual(await confirmation.getByRole('listitem').count(),2);
+    await confirmation.getByText(ar?'المادة الثانية':'Second Course',{exact:false}).waitFor();
+    await confirmation.getByText(ar?'المادة الثالثة':'Third Course',{exact:false}).waitFor();
+    await confirmation.screenshot({path:path.join(output,`${locale}-batch-confirmation.png`)});
     await page.getByRole('alertdialog').getByRole('button',{name:ar?'إلغاء':'Cancel',exact:true}).click();assert.equal(writes.length,0,'cancel must not mutate registration');
-    await adding.getByRole('button',{name:ar?'إضافة':'Add',exact:true}).click();await page.getByRole('alertdialog').getByRole('button',{name:ar?'تأكيد':'Confirm',exact:true}).click();
+    failNext=true;
+    await enroll.click();await page.getByRole('alertdialog').getByRole('button',{name:ar?'تأكيد':'Confirm',exact:true}).click();
+    await page.getByRole('alert').filter({hasText:'Registration changed; refresh and retry'}).waitFor();
+    assert.equal(writes.length,0,'stale version must preserve the whole batch');
+    await enroll.click();await page.getByRole('alertdialog').getByRole('button',{name:ar?'تأكيد':'Confirm',exact:true}).click();
     await registered.getByText(ar?'المادة الثانية':'Second Course',{exact:true}).waitFor();assert.equal(writes.length,1);assert.equal(writes[0].action,'add');
     failNext=true;await registered.getByRole('button',{name:(ar?'إجراءات المادة ':'Course actions ')+'222',exact:true}).click();await page.getByRole('menuitem',{name:ar?'سحب المادة':'Withdraw course',exact:true}).click();await page.getByRole('alertdialog').getByRole('button',{name:ar?'تأكيد':'Confirm',exact:true}).click();
     await page.getByRole('alert').filter({hasText:'Registration changed; refresh and retry'}).waitFor();assert.equal(writes.length,1,'stale rejection must preserve the course');

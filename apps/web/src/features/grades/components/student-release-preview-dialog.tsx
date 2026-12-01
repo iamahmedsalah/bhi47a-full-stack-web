@@ -41,6 +41,7 @@ export function StudentReleasePreviewDialog({
     semester: Semester;
     examType: string;
     courseCode?: string;
+    courseIds?: string[];
   };
   releaseDigests: Record<string, string>;
   onClose: () => void;

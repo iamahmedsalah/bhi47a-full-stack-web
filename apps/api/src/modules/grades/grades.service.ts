@@ -25,6 +25,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import type { ClientSession } from 'mongoose';
 import { Grade, GradeDocument } from './schemas/grade.schema';
 import {
   ControlSheet,
@@ -68,13 +69,40 @@ import {
   CONTROL_RESULT_EXAM_TYPES,
   STUDENT_RESULT_EXAM_TYPES,
   isReleasedGradeVisible,
+  PERMISSIONS,
 } from '@student-portal/shared';
 import { coursesForDepartment } from '../courses/utils/course-curriculum.util';
+import { ControlAccessService } from '../control/services/control-access.service';
+import { isConsecutiveAcademicYear } from '../registrations/utils/academic-year.util';
 
 import {
   shouldRunStartupTasks,
   shouldRunQueueWorkers,
 } from '../../common/utils/runtime.util';
+
+type SelectedReleaseScope = Pick<
+  PublishGradesDto,
+  'courseIds' | 'courseCode' | 'academicYear' | 'semester' | 'examType'
+> & { level?: string };
+
+function releaseBlocker(error: ConflictException) {
+  switch (error.message) {
+    case 'Approve all required component sheets before releasing the final result':
+    case 'Unapproved release':
+      return 'unapproved';
+    case 'RESULT_INCOMPLETE':
+    case 'Missing or deferred components block an official final result':
+      return 'incomplete';
+    case 'Roster changed; reopen and review the sheet':
+      return 'rosterChanged';
+    case 'Duplicate component marks':
+      return 'duplicateMarks';
+    case 'Classify historical totals before official final release':
+      return 'historicalTotals';
+    default:
+      return 'reviewRequired';
+  }
+}
 
 type PublishedResult = Pick<
   ReturnType<typeof evaluateOfficialResult>,
@@ -146,6 +174,7 @@ export class GradesService implements OnModuleInit {
     private notificationsService: NotificationsService,
     @InjectModel(GradeAuditLog.name)
     private readonly controlAudit: Model<GradeAuditLogDocument>,
+    private readonly controlAccess?: ControlAccessService,
   ) {}
 
   private releaseTimer?: ReturnType<typeof setInterval>;
@@ -1001,7 +1030,127 @@ export class GradesService implements OnModuleInit {
     return sheets;
   }
 
-  async previewControlRelease(dto: PublishGradesDto) {
+  private async selectedReleaseScope(
+    dto: SelectedReleaseScope,
+    user?: AuthenticatedUser,
+  ) {
+    const { courseIds, academicYear, semester, examType } = dto;
+    if (
+      !Array.isArray(courseIds) ||
+      !courseIds.length ||
+      courseIds.length > 50 ||
+      courseIds.some((id) => !Types.ObjectId.isValid(id)) ||
+      !academicYear ||
+      !isConsecutiveAcademicYear(academicYear) ||
+      !semester ||
+      !examType ||
+      !CONTROL_RESULT_EXAM_TYPES.includes(examType) ||
+      dto.courseCode !== undefined ||
+      dto.level !== undefined
+    ) {
+      throw new BadRequestException(
+        'Select courses, an academic year, a term and one component',
+      );
+    }
+    if (!user || !this.controlAccess) throw new ForbiddenException();
+    this.controlAccess.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_VIEW);
+    const ids = courseIds.map((id) => id.toLowerCase());
+    if (new Set(ids).size !== ids.length)
+      throw new BadRequestException('Select distinct courses');
+    const allowed = await this.controlAccess.listScopedCourseIds(
+      user,
+      academicYear,
+      semester,
+    );
+    if (allowed) {
+      const allowedIds = new Set(allowed.map(String));
+      if (ids.some((id) => !allowedIds.has(id))) throw new ForbiddenException();
+    }
+    return {
+      courseId: { $in: ids.map((id) => new Types.ObjectId(id)) },
+      academicYear,
+      semester,
+      component: examType,
+    };
+  }
+
+  private async previewSelectedControlReleases(
+    dto: PublishGradesDto,
+    user?: AuthenticatedUser,
+  ) {
+    if (!dto.isPublished)
+      throw new BadRequestException('Select a publication preview');
+    const scope = await this.selectedReleaseScope(dto, user);
+    const [courses, sheets] = await Promise.all([
+      this.courseModel
+        .find({ _id: scope.courseId, isActive: { $ne: false } })
+        .select('code')
+        .lean(),
+      this.controlSheetModel.find(scope).lean(),
+    ]);
+    if (courses.length !== scope.courseId.$in.length)
+      throw new NotFoundException(
+        'One or more selected courses are unavailable',
+      );
+    const byCourse = new Map(
+      sheets.map((sheet) => [String(sheet.courseId), sheet]),
+    );
+    const ready: Array<{
+      courseId: string;
+      sheetId: string;
+      courseCode: string;
+      component: string;
+      students: number;
+      activeReleaseId: string | null;
+    }> = [];
+    const releaseDigests: Record<string, string> = {};
+    const blocked: Array<{
+      courseId: string;
+      courseCode: string;
+      reason: string;
+    }> = [];
+    const releases = this.controlReleases;
+    for (let offset = 0; offset < courses.length; offset += 4) {
+      const results = await Promise.all(
+        courses.slice(offset, offset + 4).map(async (course) => {
+          const courseId = String(course._id);
+          const courseCode = course.code;
+          const sheet = byCourse.get(courseId);
+          if (!sheet)
+            return { courseId, courseCode, reason: 'missingSheet' } as const;
+          try {
+            const preview = await releases.preview(sheet);
+            return { sheet, preview };
+          } catch (error) {
+            if (!(error instanceof ConflictException)) throw error;
+            return { courseId, courseCode, reason: releaseBlocker(error) };
+          }
+        }),
+      );
+      for (const result of results) {
+        if (!result.sheet) {
+          blocked.push(result);
+          continue;
+        }
+        const { sheet, preview } = result;
+        const sheetId = String(sheet._id);
+        ready.push({
+          courseId: String(sheet.courseId),
+          sheetId,
+          courseCode: sheet.courseCode,
+          component: sheet.component,
+          students: preview.count,
+          activeReleaseId: preview.activeReleaseId,
+        });
+        releaseDigests[sheetId] = preview.digest;
+      }
+    }
+    return { sheets: ready, blocked, releaseDigests };
+  }
+
+  async previewControlRelease(dto: PublishGradesDto, user?: AuthenticatedUser) {
+    if (dto.courseIds !== undefined)
+      return this.previewSelectedControlReleases(dto, user);
     const sheets = await this.controlReleaseSheets(dto);
     const items: Array<{
       sheetId: string;
@@ -1042,10 +1191,17 @@ export class GradesService implements OnModuleInit {
 
   async previewStudentRelease(
     dto: PreviewStudentReleaseDto,
+    user?: AuthenticatedUser,
   ): Promise<StudentReleasePreview> {
-    const sheets = await this.controlReleaseSheets(dto);
+    const sheets =
+      dto.courseIds === undefined
+        ? await this.controlReleaseSheets(dto)
+        : await this.controlSheetModel
+            .find(await this.selectedReleaseScope(dto, user))
+            .lean();
     if (
       !sheets.length ||
+      (dto.courseIds && sheets.length !== dto.courseIds.length) ||
       sheets.length !== Object.keys(dto.releaseDigests).length
     )
       throw new ConflictException('Release preview changed; preview again');
@@ -1441,6 +1597,117 @@ export class GradesService implements OnModuleInit {
     };
   }
 
+  private async recordControlPublication(
+    sheet: Pick<
+      ControlSheetDocument,
+      '_id' | 'courseId' | 'academicYear' | 'semester' | 'component'
+    >,
+    actorId: string,
+    session: ClientSession,
+    isPublished: boolean,
+    releaseEvidence: { _id: Types.ObjectId; digest: string } | null,
+  ) {
+    await this.controlSheetModel.updateOne(
+      { _id: sheet._id },
+      { $inc: { revision: 1 } },
+      { session },
+    );
+    await this.controlAudit.create(
+      [
+        {
+          sheetId: sheet._id,
+          courseId: sheet.courseId,
+          academicYear: sheet.academicYear,
+          semester: sheet.semester,
+          component: sheet.component,
+          action: isPublished ? 'PUBLISH' : 'HIDE',
+          source: 'SYSTEM',
+          actorId: new Types.ObjectId(actorId),
+          newValue: {
+            isPublished,
+            ...(releaseEvidence
+              ? {
+                  releaseId: String(releaseEvidence._id),
+                  digest: releaseEvidence.digest,
+                }
+              : {}),
+          },
+        },
+      ],
+      { session },
+    );
+  }
+
+  async publishSelectedControlReleases(
+    dto: PublishGradesDto,
+    user: AuthenticatedUser,
+  ) {
+    if (!dto.isPublished)
+      throw new BadRequestException('Select a publication preview');
+    const scope = await this.selectedReleaseScope(dto, user);
+    const digests = dto.releaseDigests ?? {};
+    const releases = this.controlReleases;
+    await releases.prepare();
+    const session = await this.gradeModel.db.startSession();
+    let count = 0;
+    try {
+      await session.withTransaction(async () => {
+        const sheets = await this.controlSheetModel
+          .find(scope)
+          .session(session)
+          .lean();
+        const active = await this.courseModel
+          .countDocuments({ _id: scope.courseId, isActive: { $ne: false } })
+          .session(session);
+        if (
+          active !== scope.courseId.$in.length ||
+          sheets.length !== scope.courseId.$in.length ||
+          new Set(sheets.map((sheet) => String(sheet.courseId))).size !==
+            sheets.length ||
+          Object.keys(digests).length !== sheets.length ||
+          sheets.some(
+            (sheet) =>
+              typeof digests[String(sheet._id)] !== 'string' ||
+              !/^[a-f0-9]{64}$/.test(digests[String(sheet._id)]),
+          )
+        ) {
+          throw new ConflictException('Release preview changed; preview again');
+        }
+        for (const sheet of sheets) {
+          const evidence = await releases.activate(
+            sheet,
+            user._id,
+            session,
+            digests[String(sheet._id)],
+          );
+          await this.recordControlPublication(
+            sheet,
+            user._id,
+            session,
+            true,
+            evidence,
+          );
+        }
+        const result = await this.gradeModel.updateMany(
+          {
+            courseId: scope.courseId,
+            academicYear: scope.academicYear,
+            semester: scope.semester,
+            examType: scope.component,
+            cleared: { $ne: true },
+          },
+          { $set: { isPublished: true } },
+          { session },
+        );
+        count = result.modifiedCount;
+      });
+    } finally {
+      await session.endSession();
+    }
+    this.scheduleControlReleases();
+    return { count };
+  }
+
   async publishGrades(
     dto: PublishGradesDto,
     actorId?: string,
@@ -1590,34 +1857,12 @@ export class GradesService implements OnModuleInit {
             : null;
           if (!dto.isPublished)
             await this.controlReleases.withdraw(sheet, session);
-          await this.controlSheetModel.updateOne(
-            { _id: sheet._id },
-            { $inc: { revision: 1 } },
-            { session },
-          );
-          await this.controlAudit.create(
-            [
-              {
-                sheetId: sheet._id,
-                courseId: sheet.courseId,
-                academicYear: sheet.academicYear,
-                semester: sheet.semester,
-                component: sheet.component,
-                action: dto.isPublished ? 'PUBLISH' : 'HIDE',
-                source: 'SYSTEM',
-                actorId: new Types.ObjectId(actorId),
-                newValue: {
-                  isPublished: dto.isPublished,
-                  ...(releaseEvidence
-                    ? {
-                        releaseId: String(releaseEvidence._id),
-                        digest: releaseEvidence.digest,
-                      }
-                    : {}),
-                },
-              },
-            ],
-            { session },
+          await this.recordControlPublication(
+            sheet,
+            actorId!,
+            session,
+            dto.isPublished,
+            releaseEvidence,
           );
         }
       });

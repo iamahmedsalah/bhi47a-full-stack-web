@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
   CheckCircle2,
+  ClipboardCheck,
   Clock,
   ExternalLink,
   FileEdit,
@@ -17,6 +18,7 @@ import {
   MoreVertical,
   RotateCcw,
   ShieldCheck,
+  Send,
   SlidersHorizontal,
   Unlock,
   UserCheck,
@@ -77,6 +79,10 @@ import {
 } from "@/features/control/api";
 import { ControlBulkLockDialog } from "@/features/control/components/control-bulk-lock-dialog";
 import { ControlBulkApprovalDialog } from "@/features/control/components/control-bulk-approval-dialog";
+import {
+  ControlBulkSubmitDialog,
+  type BulkSubmitAction,
+} from "@/features/control/components/control-bulk-submit-dialog";
 import { ControlWorkbookLoading } from "@/features/control/components/control-workbook-loading";
 import {
   ControlWorkflowHistoryDialog,
@@ -153,6 +159,11 @@ function ControlHomeContent() {
     useState<ControlCourseSummary | null>(null);
   const [bulkLockOpen, setBulkLockOpen] = useState(false);
   const [bulkApprovalOpen, setBulkApprovalOpen] = useState(false);
+  const [bulkSubmit, setBulkSubmit] = useState<{
+    action: BulkSubmitAction;
+    component: ControlComponentKey;
+    courses: ControlCourseSummary[];
+  } | null>(null);
   const [workflowTarget, setWorkflowTarget] =
     useState<WorkflowHistoryTarget | null>(null);
 
@@ -246,6 +257,10 @@ function ControlHomeContent() {
       return true;
     });
   }, [coursesData?.items, search, filters.status, component, level]);
+
+  const selectedCourses = filteredItems.filter((course) =>
+    selectedKeys.includes(course.courseId),
+  );
 
   const columns = useMemo<ColumnDef<ControlCourseSummary>[]>(
     () => [
@@ -860,40 +875,6 @@ function ControlHomeContent() {
           onBulkApprove={caps?.canApprove || caps?.canApproveFinal ? () => setBulkApprovalOpen(true) : undefined}
         />
 
-        {selectedKeys.length > 0 && (caps?.canLock || caps?.canUnlock) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/10 px-4 py-2.5 text-xs">
-            <span className="font-bold text-foreground">
-              {isAr
-                ? `تم تحديد ${selectedKeys.length} مقرر دراسي`
-                : `${selectedKeys.length} course(s) selected`}
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                className="h-8 rounded-squircle text-xs font-bold gap-1.5"
-                onClick={() => setBulkLockOpen(true)}
-              >
-                <Lock className="size-3.5" />
-                <span>
-                  {isAr
-                    ? "قفل / فك قفل المقررات المحددة (ميدتيرم / أعمال سنة / فاينل)"
-                    : "Lock / Unlock Selected Courses"}
-                </span>
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="h-8 rounded-squircle text-xs"
-                onClick={() => setSelectedKeys([])}
-              >
-                {isAr ? "إلغاء التحديد" : "Clear Selection"}
-              </Button>
-            </div>
-          </div>
-        )}
-
         <FilterBar
           compact
           search={search}
@@ -1000,6 +981,81 @@ function ControlHomeContent() {
           </div>
         </FilterBar>
 
+        {selectedCourses.length > 0 &&
+          (caps?.canLock ||
+            caps?.canUnlock ||
+            caps?.canSubmit ||
+            caps?.canSubmitApproval) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/10 px-4 py-2.5 text-xs">
+              <span className="font-bold text-foreground">
+                {isAr
+                  ? `تم تحديد ${selectedCourses.length} مقرر دراسي`
+                  : `${selectedCourses.length} course(s) selected`}
+              </span>
+              <div className="flex flex-wrap items-center gap-2 rtl:mr-auto ltr:order-first">
+                {caps?.canSubmit && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="gap-1.5 rounded-squircle font-bold"
+                    onClick={() =>
+                      setBulkSubmit({
+                        action: "SUBMIT",
+                        component,
+                        courses: selectedCourses,
+                      })
+                    }
+                  >
+                    <Send aria-hidden="true" className="size-4 rtl:-scale-x-100" />
+                    {controlText("bulkSubmitReview")}
+                  </Button>
+                )}
+                {caps?.canSubmitApproval && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={caps.canSubmit ? "outline" : "default"}
+                    className="gap-1.5 rounded-squircle font-bold"
+                    onClick={() =>
+                      setBulkSubmit({
+                        action: "SUBMIT_APPROVAL",
+                        component,
+                        courses: selectedCourses,
+                      })
+                    }
+                  >
+                    <ClipboardCheck aria-hidden="true" className="size-4" />
+                    {controlText("bulkSubmitApproval")}
+                  </Button>
+                )}
+                {(caps?.canLock || caps?.canUnlock) && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-8 rounded-squircle text-xs font-bold gap-1.5"
+                    onClick={() => setBulkLockOpen(true)}
+                  >
+                    <Lock className="size-3.5" />
+                    <span>
+                      {isAr
+                        ? "قفل / فك قفل المقررات المحددة (ميدتيرم / أعمال سنة / فاينل)"
+                        : "Lock / Unlock Selected Courses"}
+                    </span>
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 rounded-squircle text-xs"
+                  onClick={() => setSelectedKeys([])}
+                >
+                  {isAr ? "إلغاء التحديد" : "Clear Selection"}
+                </Button>
+              </div>
+            </div>
+          )}
+
         {openSheetMutation.isPending && (
           <ControlWorkbookLoading stage="openingSheet" />
         )}
@@ -1026,13 +1082,21 @@ function ControlHomeContent() {
             error={error}
             onRetry={() => void refetch()}
             enableSelection
-            selectedKeys={selectedKeys}
+            selectedKeys={selectedCourses.map((course) => course.courseId)}
             onSelectedKeysChange={setSelectedKeys}
             emptyMessage={
               isAr
                 ? "لا توجد مقررات متاحة ضمن نطاق صلاحياتك لهذا الفصل الدراسي."
                 : "No courses available within your scope for this semester."
             }
+          />
+        )}
+
+        {bulkSubmit && (
+          <ControlBulkSubmitDialog
+            {...bulkSubmit}
+            locale={locale}
+            onClose={() => setBulkSubmit(null)}
           />
         )}
 

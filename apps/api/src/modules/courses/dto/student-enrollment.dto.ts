@@ -1,4 +1,8 @@
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
   IsIn,
   IsMongoId,
   IsOptional,
@@ -7,6 +11,12 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import {
+  COURSE_LEVEL_VALUES,
+  CURRICULUM_DEPARTMENTS,
+  type CourseCurriculumDepartment,
+  type CourseLevel,
+} from '@student-portal/shared';
 export class EnrollmentSearchDto {
   @IsString() @MinLength(2) @MaxLength(100) search!: string;
 }
@@ -16,8 +26,22 @@ export class StudentEnrollmentTermDto {
 }
 export class StudentEnrollmentCourseQueryDto extends StudentEnrollmentTermDto {
   @IsOptional() @IsString() @MaxLength(100) search?: string;
+  @IsOptional() @IsIn(COURSE_LEVEL_VALUES) level?: CourseLevel;
+  @IsOptional()
+  @IsIn(CURRICULUM_DEPARTMENTS)
+  department?: CourseCurriculumDepartment;
 }
-export class StudentEnrollmentMutationDto extends StudentEnrollmentTermDto {
-  @IsMongoId() courseId!: string;
+class StudentEnrollmentVersionDto extends StudentEnrollmentTermDto {
   @IsString() @Matches(/^[a-f0-9]{64}$/) expectedVersion!: string;
+}
+export class StudentEnrollmentMutationDto extends StudentEnrollmentVersionDto {
+  @IsMongoId() courseId!: string;
+}
+export class StudentEnrollmentBatchDto extends StudentEnrollmentVersionDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @ArrayUnique((id) => (typeof id === 'string' ? id.toLowerCase() : id))
+  @IsMongoId({ each: true })
+  courseIds!: string[];
 }

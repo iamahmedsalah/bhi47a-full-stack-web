@@ -25,7 +25,11 @@ import { CacheService } from '../../core/cache/cache.service';
 import { normalizeSearchTerm } from '../../common/utils/search.util';
 import { isConsecutiveAcademicYear } from '../registrations/utils/academic-year.util';
 import { courseCurriculumFilter } from './utils/course-filter.util';
+import { courseForDepartment } from './utils/course-curriculum.util';
+import { isCourseOfferedForTerm } from '../registrations/utils/term-availability.util';
+import { RegistrationsService } from '../registrations/registrations.service';
 import type {
+  StudentEnrollmentBatchDto,
   StudentEnrollmentCourseQueryDto,
   StudentEnrollmentMutationDto,
   StudentEnrollmentTermDto,
@@ -33,7 +37,8 @@ import type {
 
 const studentFields =
   'userId studentCode fullName fullNameAr fullNameEn level department academicYear semester enrollmentStatus';
-const courseFields = '_id code name nameAr nameEn level creditHours isActive';
+const courseFields =
+  '_id code name nameAr nameEn level academicLevel department curricula semester offeredTerms type creditHours isActive';
 const fault = (code: string) => ({ code, message: code });
 const studentView = (
   student: Pick<
@@ -64,7 +69,14 @@ const studentView = (
 const courseView = (
   course: Pick<
     Course,
-    'code' | 'name' | 'nameAr' | 'nameEn' | 'level' | 'creditHours' | 'isActive'
+    | 'code'
+    | 'name'
+    | 'nameAr'
+    | 'nameEn'
+    | 'level'
+    | 'department'
+    | 'creditHours'
+    | 'isActive'
   > & { _id: Types.ObjectId },
 ) => ({
   _id: course._id.toHexString(),
@@ -73,6 +85,7 @@ const courseView = (
   nameAr: course.nameAr,
   nameEn: course.nameEn,
   level: course.level,
+  department: normalizeDepartment(course.department),
   creditHours: course.creditHours,
   isActive: course.isActive,
 });
@@ -111,6 +124,7 @@ export class StudentEnrollmentService {
     private readonly registrations: Model<CourseRegistrationDocument>,
     private readonly enrollment: CoursesService,
     private readonly cache: CacheService,
+    private readonly registrationRules: RegistrationsService,
   ) {}
 
   private term(query: StudentEnrollmentTermDto) {
@@ -236,14 +250,37 @@ export class StudentEnrollmentService {
       this.registration(studentId, query),
     ]);
     const search = normalizeSearchTerm(query.search ?? '');
+    const studentDepartment = normalizeDepartment(student.department);
+    if (
+      query.department &&
+      query.department !== 'GENERAL' &&
+      query.department !== studentDepartment
+    ) {
+      return { items: [], hasMore: false };
+    }
     const items = await this.courses
       .find({
         $and: [
           { isActive: true },
-          courseCurriculumFilter({
-            department: normalizeDepartment(student.department) ?? undefined,
-            semester: query.semester,
-          }),
+          courseCurriculumFilter(
+            {
+              department: query.department ?? studentDepartment ?? undefined,
+              academicLevel: query.level,
+              semester: query.semester,
+            },
+            { includeGeneral: !query.department },
+          ),
+          ...(query.department === 'GENERAL' &&
+          studentDepartment &&
+          studentDepartment !== 'GENERAL'
+            ? [
+                {
+                  curricula: {
+                    $not: { $elemMatch: { department: studentDepartment } },
+                  },
+                },
+              ]
+            : []),
           ...(search
             ? [
                 {
@@ -269,7 +306,11 @@ export class StudentEnrollmentService {
       .limit(31)
       .lean();
     return {
-      items: items.slice(0, 30).map(courseView),
+      items: items
+        .slice(0, 30)
+        .map((course) =>
+          courseView(courseForDepartment(course, student.department) ?? course),
+        ),
       hasMore: items.length > 30,
     };
   }
@@ -308,6 +349,124 @@ export class StudentEnrollmentService {
       enrolled: result.enrolledCount,
       alreadyEnrolled: result.alreadyEnrolledCount,
     };
+  }
+  async addBatch(
+    actor: AuthenticatedUser,
+    studentId: string,
+    dto: StudentEnrollmentBatchDto,
+  ) {
+    this.authorize(actor);
+    const term = this.term(dto);
+    const [student, registration, courses] = await Promise.all([
+      this.student(studentId),
+      this.registration(studentId, dto),
+      this.courses.find({ _id: { $in: dto.courseIds }, isActive: true }).lean(),
+    ]);
+    this.checkVersion(registration, dto.expectedVersion);
+    if (student.enrollmentStatus !== 'active')
+      throw new BadRequestException(fault('ADMIN_ENROLLMENT_INACTIVE'));
+    const byId = new Map(courses.map((course) => [String(course._id), course]));
+    const existing = registration?.courses ?? [];
+    const codes = new Set(existing.map((code) => code.toUpperCase()));
+    const selected = dto.courseIds.map((id) => {
+      const course = byId.get(id.toLowerCase());
+      if (!course)
+        throw new NotFoundException(fault('ADMIN_ENROLLMENT_COURSE'));
+      const scoped = courseForDepartment(course, student.department);
+      if (!scoped || !isCourseOfferedForTerm(scoped, term.semester))
+        throw new BadRequestException({
+          code: 'ADMIN_ENROLLMENT_RULE_FAILED',
+          message: `${course.code} — المقرر غير متاح لقسم الطالب في هذا الفصل / Course is not offered for this student's department and term`,
+        });
+      const code = scoped.code.toUpperCase();
+      if (codes.has(code))
+        throw new ConflictException(fault('ADMIN_ENROLLMENT_STALE'));
+      codes.add(code);
+      return { course: scoped, code, hours: scoped.creditHours || 3 };
+    });
+    const context =
+      await this.registrationRules.prepareAdministrativeEnrollment(
+        [studentId],
+        [...codes],
+      );
+    let projectedCodes = [...existing];
+    const existingHours = registration?.totalCreditHours ?? 0;
+    let projectedHours = existingHours;
+    for (const { course, code, hours } of selected) {
+      try {
+        await this.registrationRules.assertAdministrativeCourseAddition(
+          studentId,
+          course,
+          projectedCodes,
+          term.semester,
+          false,
+          context,
+          { requirePrerequisites: true, existingCreditHours: projectedHours },
+        );
+      } catch (error) {
+        if (!(error instanceof BadRequestException)) throw error;
+        throw new BadRequestException({
+          code: 'ADMIN_ENROLLMENT_RULE_FAILED',
+          message: `${code} — ${error.message}`,
+        });
+      }
+      projectedCodes = [...projectedCodes, code];
+      projectedHours += hours;
+    }
+
+    const at = new Date();
+    const actorId = new Types.ObjectId(actor._id);
+    const addedCodes = selected.map(({ code }) => code);
+    const hours = projectedHours - existingHours;
+    const changes = addedCodes.map((courseCode) => ({
+      action: 'add' as const,
+      courseCode,
+      actorId,
+      at,
+    }));
+    if (registration) {
+      const result = await this.registrations.updateOne(
+        {
+          _id: registration._id,
+          status: 'approved',
+          courses: existing,
+          totalCreditHours: registration.totalCreditHours,
+          lastEditedAt: registration.lastEditedAt ?? null,
+        },
+        {
+          $set: {
+            courses: projectedCodes,
+            lastEditedBy: actorId,
+            lastEditedAt: at,
+          },
+          $inc: { totalCreditHours: hours, editCount: 1 },
+          $push: { administrativeChanges: { $each: changes } },
+        },
+      );
+      if (result.matchedCount !== 1)
+        throw new ConflictException(fault('ADMIN_ENROLLMENT_STALE'));
+    } else {
+      try {
+        await this.registrations.create({
+          studentId: new Types.ObjectId(studentId),
+          ...term,
+          courses: addedCodes,
+          status: 'approved',
+          source: 'system',
+          totalCreditHours: hours,
+          approvedAt: at,
+          lastEditedBy: actorId,
+          lastEditedAt: at,
+          administrativeChanges: changes,
+        });
+      } catch (error) {
+        if ((error as { code?: number }).code === 11000)
+          throw new ConflictException(fault('ADMIN_ENROLLMENT_STALE'));
+        throw error;
+      }
+    }
+    await this.invalidate();
+    return { enrolled: addedCodes.length };
   }
   async withdraw(
     actor: AuthenticatedUser,

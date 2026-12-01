@@ -24,10 +24,17 @@ import {
   RotateCcw,
   Globe,
   BookOpen,
+  BookOpenCheck,
+  LibraryBig,
+  ClipboardList,
+  FileCheck,
+  UserRound,
+  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   STUDENT_RESULT_EXAM_TYPES,
+  COURSE_LEVEL_VALUES,
   type ExamType,
   type GradeVisibilityRule,
 } from "@student-portal/shared";
@@ -45,6 +52,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { DateTimePicker } from "@/components/ui/date-time-picker";
 import {
   Select,
@@ -62,6 +70,57 @@ import {
 import { ControlReleasePanel } from "./control-release-panel";
 
 const gradesSettingsKey = ["grades-settings"] as const;
+const levelIcons = {
+  "1": BookOpen,
+  "2": LibraryBig,
+  "3": BookOpenCheck,
+  "4": GraduationCap,
+};
+
+function VisibilityTile({
+  title,
+  Icon,
+  visible,
+  label,
+  disabled,
+  onToggle,
+}: {
+  title: string;
+  Icon: LucideIcon;
+  visible: boolean;
+  label: string;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  const StateIcon = visible ? Eye : EyeOff;
+  return (
+    <Button
+      variant="outline"
+      aria-pressed={visible}
+      aria-label={`${title} — ${label}`}
+      disabled={disabled}
+      onClick={onToggle}
+      className={`h-auto min-h-20 w-full justify-start gap-3 whitespace-normal rounded-xl px-3 py-3 text-start motion-reduce:transition-none ${visible ? "border-primary/45 bg-primary/10 hover:bg-primary/15" : "border-border bg-background/45"}`}
+    >
+      <span
+        className={`grid size-9 shrink-0 place-items-center rounded-lg ${visible ? "bg-primary/15 text-primary" : "bg-card text-muted-foreground"}`}
+      >
+        <Icon aria-hidden="true" />
+      </span>
+      <span className="min-w-0 space-y-1">
+        <span className="block text-sm font-semibold text-foreground">
+          {title}
+        </span>
+        <span
+          className={`inline-flex items-center gap-1 text-xs ${visible ? "text-primary" : "text-muted-foreground"}`}
+        >
+          <StateIcon aria-hidden="true" />
+          {label}
+        </span>
+      </span>
+    </Button>
+  );
+}
 
 export function GradesPublishingModal({
   open,
@@ -173,7 +232,7 @@ function GradesPublishingWorkspace({
     scheduleDraft?.closeAt ??
     toCairoDateTimeLocal(settings?.gradesCloseAt ?? undefined);
   const busy = useIsMutating({ mutationKey: gradesSettingsKey }) > 0;
-  const levels = settings?.gradesPublishedLevels ?? ["1", "2", "3", "4"];
+  const levels = settings?.gradesPublishedLevels ?? COURSE_LEVEL_VALUES;
   const types = (
     settings?.gradesPublishedExamTypes ?? STUDENT_RESULT_EXAM_TYPES
   ).filter((type) => STUDENT_RESULT_EXAM_TYPES.includes(type));
@@ -493,35 +552,41 @@ function GradesPublishingWorkspace({
                     "Levels with visible course results",
                   )}
                 </h3>
-                <Select
-                  value={settings.gradesLevelBasis ?? "course"}
-                  disabled={busy}
-                  onValueChange={(value) =>
-                    mutation.mutate({
-                      gradesLevelBasis: value as "student" | "course",
-                    })
-                  }
-                >
-                  <SelectTrigger
-                    aria-label={tr(
-                      "أساس إتاحة المستوى",
-                      "Level visibility basis",
-                    )}
+                <div className="space-y-1.5">
+                  <Label htmlFor={`${id}-level-basis`}>
+                    {tr("أساس إتاحة المستوى", "Level visibility basis")}
+                  </Label>
+                  <Select
+                    value={settings.gradesLevelBasis ?? "course"}
+                    disabled={busy}
+                    onValueChange={(value) =>
+                      mutation.mutate({
+                        gradesLevelBasis: value as "student" | "course",
+                      })
+                    }
                   >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent dir={isAr ? "rtl" : "ltr"}>
-                    <SelectItem value="student">
-                      {tr(
-                        "حسب مستوى الطالب الحالي",
-                        "By current student level",
+                    <SelectTrigger
+                      id={`${id}-level-basis`}
+                      aria-label={tr(
+                        "أساس إتاحة المستوى",
+                        "Level visibility basis",
                       )}
-                    </SelectItem>
-                    <SelectItem value="course">
-                      {tr("حسب مستوى المقرر", "By course level")}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent dir={isAr ? "rtl" : "ltr"}>
+                      <SelectItem value="student">
+                        {tr(
+                          "حسب مستوى الطالب الحالي",
+                          "By current student level",
+                        )}
+                      </SelectItem>
+                      <SelectItem value="course">
+                        {tr("حسب مستوى المقرر", "By course level")}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
                 <HelpNote
                   title={tr(
                     "مثال على إتاحة المستويات",
@@ -547,7 +612,7 @@ function GradesPublishingWorkspace({
                     disabled={busy}
                     onClick={() =>
                       mutation.mutate({
-                        gradesPublishedLevels: ["1", "2", "3", "4"],
+                        gradesPublishedLevels: COURSE_LEVEL_VALUES,
                       })
                     }
                   >
@@ -566,32 +631,27 @@ function GradesPublishingWorkspace({
                     {tr("حجب كل المستويات", "Hide all levels")}
                   </Button>
                 </div>
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-                  {["1", "2", "3", "4"].map((level) => (
-                    <Button
+                <div className="grid gap-2 min-[360px]:grid-cols-2">
+                  {COURSE_LEVEL_VALUES.map((level) => (
+                    <VisibilityTile
                       key={level}
-                      className="h-auto min-h-14 whitespace-normal justify-start px-3 py-3 text-start text-xs sm:text-sm"
+                      title={`${tr("المستوى", "Level")} ${level}`}
+                      Icon={levelIcons[level]}
                       disabled={busy}
-                      variant={levels.includes(level) ? "default" : "outline"}
-                      aria-pressed={levels.includes(level)}
-                      onClick={() =>
+                      visible={levels.includes(level)}
+                      label={
+                        levels.includes(level)
+                          ? tr("متاح", "Allowed")
+                          : tr("محجوب", "Hidden")
+                      }
+                      onToggle={() =>
                         mutation.mutate({
                           gradesPublishedLevels: levels.includes(level)
                             ? levels.filter((l) => l !== level)
                             : [...levels, level],
                         })
                       }
-                    >
-                      {levels.includes(level) ? (
-                        <Eye className="h-4 w-4 shrink-0" />
-                      ) : (
-                        <EyeOff className="h-4 w-4 shrink-0" />
-                      )}
-                      {tr("المستوى", "Level")} {level} —{" "}
-                      {levels.includes(level)
-                        ? tr("متاح", "Allowed")
-                        : tr("محجوب", "Hidden")}
-                    </Button>
+                    />
                   ))}
                 </div>
               </section>
@@ -616,32 +676,27 @@ function GradesPublishingWorkspace({
                     )}
                   </p>
                 </HelpNote>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div className="grid gap-2 min-[360px]:grid-cols-2">
                   {STUDENT_RESULT_EXAM_TYPES.map((type) => (
-                    <Button
+                    <VisibilityTile
                       key={type}
-                      className="h-auto min-h-12 whitespace-normal justify-start text-xs sm:text-sm"
+                      title={labels[type]}
+                      Icon={type === "midterm" ? ClipboardList : FileCheck}
                       disabled={busy}
-                      aria-pressed={types.includes(type)}
-                      variant={types.includes(type) ? "default" : "outline"}
-                      onClick={() =>
+                      visible={types.includes(type)}
+                      label={
+                        types.includes(type)
+                          ? tr("متاح", "Visible")
+                          : tr("محجوب", "Hidden")
+                      }
+                      onToggle={() =>
                         mutation.mutate({
                           gradesPublishedExamTypes: types.includes(type)
                             ? types.filter((t) => t !== type)
                             : [...types, type],
                         })
                       }
-                    >
-                      {types.includes(type) ? (
-                        <Eye className="h-4 w-4 shrink-0" />
-                      ) : (
-                        <EyeOff className="h-4 w-4 shrink-0" />
-                      )}
-                      {labels[type]} —{" "}
-                      {types.includes(type)
-                        ? tr("متاح", "Visible")
-                        : tr("محجوب", "Hidden")}
-                    </Button>
+                    />
                   ))}
                 </div>
               </section>
@@ -662,38 +717,89 @@ function GradesPublishingWorkspace({
                     )}
                   </p>
                 </HelpNote>
-                <div className="grid gap-2 sm:grid-cols-3">
-                  <Input
-                    aria-label={tr("كود المقرر", "Course code")}
-                    placeholder={tr("كود المقرر", "Course code")}
-                    dir="ltr"
-                    value={courseCode}
-                    onChange={(e) => setCourseCode(e.target.value)}
-                    maxLength={80}
-                  />
-                  <Input
-                    aria-label={tr("كود الطالب", "Student code")}
-                    placeholder={tr("كود الطالب", "Student code")}
-                    dir="ltr"
-                    value={studentCode}
-                    onChange={(e) => setStudentCode(e.target.value)}
-                    maxLength={32}
-                  />
-                  <Select value={examType} onValueChange={setExamType}>
-                    <SelectTrigger
-                      aria-label={tr("مكوّن الاستثناء", "Override component")}
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="min-w-0 space-y-1.5">
+                    <Label
+                      htmlFor={`${id}-override-course`}
+                      className="flex items-center gap-1.5"
                     >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent dir={isAr ? "rtl" : "ltr"}>
-                      {["all", ...STUDENT_RESULT_EXAM_TYPES].map((type) => (
-                        <SelectItem key={type} value={type}>
-                          {labels[type]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                      <BookOpen
+                        aria-hidden="true"
+                        className="size-4 text-primary"
+                      />
+                      {tr("كود المقرر", "Course code")}
+                    </Label>
+                    <Input
+                      id={`${id}-override-course`}
+                      placeholder={tr("اختياري", "Optional")}
+                      dir="ltr"
+                      className="text-left"
+                      disabled={busy}
+                      value={courseCode}
+                      onChange={(e) => setCourseCode(e.target.value)}
+                      maxLength={80}
+                    />
+                  </div>
+                  <div className="min-w-0 space-y-1.5">
+                    <Label
+                      htmlFor={`${id}-override-student`}
+                      className="flex items-center gap-1.5"
+                    >
+                      <UserRound
+                        aria-hidden="true"
+                        className="size-4 text-primary"
+                      />
+                      {tr("كود الطالب", "Student code")}
+                    </Label>
+                    <Input
+                      id={`${id}-override-student`}
+                      placeholder={tr("اختياري", "Optional")}
+                      dir="ltr"
+                      className="text-left"
+                      disabled={busy}
+                      value={studentCode}
+                      onChange={(e) => setStudentCode(e.target.value)}
+                      maxLength={32}
+                    />
+                  </div>
+                  <div className="min-w-0 space-y-1.5">
+                    <Label
+                      htmlFor={`${id}-override-component`}
+                      className="flex items-center gap-1.5"
+                    >
+                      <Layers
+                        aria-hidden="true"
+                        className="size-4 text-primary"
+                      />
+                      {tr("مكوّن الاستثناء", "Override component")}
+                    </Label>
+                    <Select
+                      value={examType}
+                      onValueChange={setExamType}
+                      disabled={busy}
+                    >
+                      <SelectTrigger
+                        id={`${id}-override-component`}
+                        aria-label={tr("مكوّن الاستثناء", "Override component")}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent dir={isAr ? "rtl" : "ltr"}>
+                        {["all", ...STUDENT_RESULT_EXAM_TYPES].map((type) => (
+                          <SelectItem key={type} value={type}>
+                            {labels[type]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
+                <p className="text-xs text-muted-foreground">
+                  {tr(
+                    "أدخل كود المقرر أو كود الطالب أو الاثنين معًا.",
+                    "Enter a course code, a student code, or both.",
+                  )}
+                </p>
                 <div className="flex flex-wrap gap-2">
                   <Button disabled={busy} onClick={() => setRule(true)}>
                     <Eye className="h-4 w-4" />
@@ -708,43 +814,84 @@ function GradesPublishingWorkspace({
                     {tr("حجب المطابق", "Hide matching results")}
                   </Button>
                 </div>
-                {rules.length === 0 && (
-                  <p className="text-sm text-muted-foreground">
-                    {tr(
-                      "لا توجد استثناءات مضافة.",
-                      "No overrides have been added.",
-                    )}
-                  </p>
-                )}
-                {rules.map((rule, index) => (
-                  <div
-                    key={index}
-                    className="flex items-center justify-between gap-2 rounded-lg border p-2 text-sm"
-                  >
-                    <span className="min-w-0 break-all">
-                      <bdi>{rule.courseCode || "—"}</bdi> /{" "}
-                      <bdi>{rule.studentCode || "—"}</bdi> ·{" "}
-                      {labels[rule.examType ?? "all"]} ·{" "}
-                      {rule.isVisible
-                        ? tr("إظهار", "Visible")
-                        : tr("حجب", "Hidden")}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      disabled={busy}
-                      aria-label={`${tr("حذف الاستثناء", "Remove override")} ${index + 1}`}
-                      onClick={() =>
-                        mutation.mutate({
-                          gradesVisibilityRules: rules.filter(
-                            (_, i) => i !== index,
-                          ),
-                        })
-                      }
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </div>
-                ))}
+                <div className="space-y-2 border-t pt-3">
+                  <h4 className="text-sm font-semibold">
+                    {tr("الاستثناءات الحالية", "Current overrides")}
+                  </h4>
+                  {rules.length === 0 && (
+                    <p className="rounded-xl border border-dashed px-3 py-4 text-sm text-muted-foreground">
+                      {tr(
+                        "لا توجد استثناءات مضافة.",
+                        "No overrides have been added.",
+                      )}
+                    </p>
+                  )}
+                  <ul className="space-y-2">
+                    {rules.map((rule, index) => (
+                      <li
+                        key={index}
+                        className="flex items-center justify-between gap-2 rounded-lg border p-2 text-sm"
+                      >
+                        <div className="min-w-0 flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 rounded-md bg-primary/5 px-2 py-1">
+                            <BookOpen
+                              aria-hidden="true"
+                              className="size-3.5 shrink-0 text-primary"
+                            />
+                            {rule.courseCode ? (
+                              <bdi className="break-all">{rule.courseCode}</bdi>
+                            ) : (
+                              tr("كل المقررات", "All courses")
+                            )}
+                          </span>
+                          <span className="inline-flex items-center gap-1 rounded-md bg-primary/5 px-2 py-1">
+                            <UserRound
+                              aria-hidden="true"
+                              className="size-3.5 shrink-0 text-primary"
+                            />
+                            {rule.studentCode ? (
+                              <bdi className="break-all">
+                                {rule.studentCode}
+                              </bdi>
+                            ) : (
+                              tr("كل الطلاب", "All students")
+                            )}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {labels[rule.examType ?? "all"]}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 text-xs ${rule.isVisible ? "text-primary" : "text-muted-foreground"}`}
+                          >
+                            {rule.isVisible ? (
+                              <Eye aria-hidden="true" className="size-3.5" />
+                            ) : (
+                              <EyeOff aria-hidden="true" className="size-3.5" />
+                            )}
+                            {rule.isVisible
+                              ? tr("إظهار", "Visible")
+                              : tr("حجب", "Hidden")}
+                          </span>
+                        </div>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          disabled={busy}
+                          aria-label={`${tr("حذف الاستثناء", "Remove override")} ${index + 1}`}
+                          onClick={() =>
+                            mutation.mutate({
+                              gradesVisibilityRules: rules.filter(
+                                (_, i) => i !== index,
+                              ),
+                            })
+                          }
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               </section>
             </TabsContent>
           </>

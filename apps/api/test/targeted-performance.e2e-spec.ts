@@ -205,6 +205,7 @@ describe('targeted performance with isolated MongoDB and real HTTP controllers',
             registrations,
             coursesService,
             { delPattern: () => Promise.resolve() } as never,
+            registrationService,
           ),
         },
         { provide: ComplaintsService, useValue: complaintsService },
@@ -785,5 +786,100 @@ describe('targeted performance with isolated MongoDB and real HTTP controllers',
         .lean(),
     ).toMatchObject({ courses: ['PERF-HISTORY'], totalCreditHours: 3 });
     expect(await grades.countDocuments({ studentId })).toBe(gradeCount);
+  });
+
+  it('registers a reviewed batch atomically and rejects an ineligible course and concurrent confirmation', async () => {
+    const studentId = ids[0];
+    const term = { academicYear: '2027-2028', semester: 'first' };
+    const base = `/api/admin/course-student-enrollments/${String(studentId)}`;
+    const permission = 'courses.student_enrollment.manage';
+    await connection
+      .collection(`perf_${runId}_students`)
+      .updateOne(
+        { userId: studentId },
+        { $set: { enrollmentStatus: 'active' } },
+      );
+    const blockedId = new Types.ObjectId();
+    const excessHoursId = new Types.ObjectId();
+    const placement = {
+      level: '2',
+      academicLevel: '2',
+      semester: 'first',
+      department: 'BIS',
+      isActive: true,
+    };
+    await connection.collection(`perf_${runId}_courses`).insertMany([
+      {
+        ...placement,
+        _id: blockedId,
+        code: 'PERF-NEEDS-PREREQUISITE',
+        name: 'Synthetic prerequisite fixture',
+        creditHours: 3,
+        prerequisites: ['PERF-NEVER-COMPLETED'],
+      },
+      {
+        ...placement,
+        _id: excessHoursId,
+        code: 'PERF-EXCESS-HOURS',
+        name: 'Synthetic credit limit fixture',
+        creditHours: 18,
+      },
+    ]);
+    const query = `academicYear=${term.academicYear}&semester=${term.semester}`;
+    const available = await request(app.getHttpServer())
+      .get(`${base}/courses?${query}&level=2&department=BIS&search=PERF`)
+      .expect(200);
+    expect(available.body.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'PERF-TARGET',
+          level: '2',
+          department: 'BIS',
+        }),
+      ]),
+    );
+    const initial = await request(app.getHttpServer())
+      .get(`${base}?${query}`)
+      .expect(200);
+    const send = (courseIds: string[]) =>
+      request(app.getHttpServer())
+        .post(`${base}/add-batch`)
+        .set('x-test-role', 'staff')
+        .set('x-test-permissions', permission)
+        .send({
+          ...term,
+          courseIds,
+          expectedVersion: initial.body.version as string,
+        });
+    const prerequisite = await send([
+      String(targetId),
+      String(blockedId),
+    ]).expect(400);
+    expect(prerequisite.body.message).toContain(
+      'Course prerequisites are incomplete',
+    );
+    const creditLimit = await send([
+      String(targetId),
+      String(excessHoursId),
+    ]).expect(400);
+    expect(creditLimit.body.message).toContain('Registration limit exceeded');
+    await send([String(targetId), String(targetId)]).expect(400);
+    expect(
+      await registrations.findOne({ studentId, ...term }).lean(),
+    ).toBeNull();
+    const courseIds = [String(targetId), String(secondTargetId)];
+    const results = await Promise.all([send(courseIds), send(courseIds)]);
+    expect(results.map(({ status }) => status).sort()).toEqual([201, 409]);
+    const saved = await registrations
+      .findOne({ studentId, ...term })
+      .select('+administrativeChanges')
+      .lean();
+    expect(saved).toMatchObject({
+      courses: ['PERF-TARGET', 'PERF-SECOND'],
+      totalCreditHours: 6,
+    });
+    expect(
+      saved?.administrativeChanges?.map(({ courseCode }) => courseCode),
+    ).toEqual(['PERF-TARGET', 'PERF-SECOND']);
   });
 });

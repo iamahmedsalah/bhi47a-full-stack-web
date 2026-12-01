@@ -48,16 +48,22 @@ export class GradesController {
   @Post('admin/grades/release-preview')
   @Roles('admin', 'staff')
   @RequirePermissions(PERMISSIONS.GRADES_PUBLISH)
-  previewRelease(@Body() dto: PublishGradesDto) {
-    return this.gradesService.previewControlRelease(dto);
+  previewRelease(
+    @Body() dto: PublishGradesDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.gradesService.previewControlRelease(dto, user);
   }
 
   @Post('admin/grades/release-preview/student')
   @Header('Cache-Control', 'private, no-store')
   @Roles('admin', 'staff')
   @RequirePermissions(PERMISSIONS.GRADES_PUBLISH)
-  previewStudentRelease(@Body() dto: PreviewStudentReleaseDto) {
-    return this.gradesService.previewStudentRelease(dto);
+  previewStudentRelease(
+    @Body() dto: PreviewStudentReleaseDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.gradesService.previewStudentRelease(dto, user);
   }
 
   @Get('admin/grades/control-release-history/:id')
@@ -205,8 +211,10 @@ export class GradesController {
   })
   async publishGrades(
     @Body() dto: PublishGradesDto,
-    @CurrentUser('_id') actorId: string,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
+    if (dto.courseIds !== undefined)
+      return this.gradesService.publishSelectedControlReleases(dto, user);
     return this.gradesService.publishGrades(
       {
         ...dto,
@@ -214,7 +222,7 @@ export class GradesController {
           ? { releaseDigests: dto.releaseDigests ?? {} }
           : {}),
       },
-      actorId,
+      user._id,
     );
   }
 

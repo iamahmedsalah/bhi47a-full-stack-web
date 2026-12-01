@@ -7,10 +7,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import {
   BookOpen,
+  ClipboardList,
   GraduationCap,
   Loader2,
   MoreVertical,
-  Plus,
   Search,
   UserRound,
   UserSearch,
@@ -18,13 +18,23 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  COURSE_LEVEL_VALUES,
+  CURRICULUM_DEPARTMENTS,
+  curriculumDepartmentLabel,
+  type CourseCurriculumDepartment,
+  type CourseLevel,
+} from "@student-portal/shared";
+import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
@@ -36,6 +46,7 @@ import {
 } from "@/components/ui/select";
 import { getApiErrorMessage } from "@/lib/api";
 import {
+  addSelectedStudentCourses,
   changeStudentEnrollment,
   enrollmentKeys,
   getStudentEnrollment,
@@ -43,7 +54,15 @@ import {
   searchEnrollmentStudents,
   type EnrollmentCourse,
   type EnrollmentStudent,
+  type StudentEnrollmentDetail,
 } from "../student-enrollment-api";
+
+type SelectedCourse = EnrollmentCourse & { _id: string };
+type Confirmation = { expectedVersion: string } & (
+  | { action: "add"; courses: SelectedCourse[] }
+  | { action: "withdraw"; course: EnrollmentCourse }
+);
+const maxSelectedCourses = 50;
 
 function useSearch(value: string) {
   const [search, setSearch] = useState(value.trim());
@@ -73,17 +92,25 @@ export function StudentCourseEnrollmentDialog({
   const [semester, setSemester] = useState("first");
   const [courseSearch, setCourseSearch] = useState("");
   const courseTerm = useSearch(courseSearch);
+  const [level, setLevel] = useState<CourseLevel | "all">("all");
+  const [department, setDepartment] = useState<
+    CourseCurriculumDepartment | "all"
+  >("all");
+  const [selected, setSelected] = useState<SelectedCourse[]>([]);
   const [error, setError] = useState("");
-  const [confirmation, setConfirmation] = useState<{
-    action: "add" | "withdraw";
-    course: EnrollmentCourse;
-  } | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const resetSelection = () => {
+    setSelected([]);
+    setConfirmation(null);
+    setError("");
+  };
   const term = { academicYear, semester };
   const yearParts = /^(\d{4})-(\d{4})$/.exec(academicYear);
   const validTerm = Boolean(
     yearParts && Number(yearParts[2]) === Number(yearParts[1]) + 1,
   );
   const scope = [...enrollmentKeys.all, principalId];
+  const detailKey = [...scope, student?.userId, academicYear, semester];
   const students = useQuery({
     queryKey: [...scope, "students", studentSearch],
     queryFn: ({ signal }) => searchEnrollmentStudents(studentSearch, signal),
@@ -91,7 +118,7 @@ export function StudentCourseEnrollmentDialog({
     staleTime: 15_000,
   });
   const detail = useQuery({
-    queryKey: [...scope, student?.userId, academicYear, semester],
+    queryKey: detailKey,
     queryFn: ({ signal }) =>
       getStudentEnrollment(student!.userId, term, signal),
     enabled: Boolean(student && validTerm),
@@ -107,9 +134,20 @@ export function StudentCourseEnrollmentDialog({
       semester,
       "available",
       courseTerm,
+      level,
+      department,
     ],
     queryFn: ({ signal }) =>
-      searchEnrollmentCourses(student!.userId, term, courseTerm, signal),
+      searchEnrollmentCourses(
+        student!.userId,
+        term,
+        courseTerm,
+        {
+          ...(level !== "all" ? { level } : {}),
+          ...(department !== "all" ? { department } : {}),
+        },
+        signal,
+      ),
     enabled: Boolean(student && validTerm && detail.isSuccess && editable),
     staleTime: 0,
   });
@@ -119,37 +157,61 @@ export function StudentCourseEnrollmentDialog({
     ar
       ? course.nameAr || course.name || course.code
       : course.nameEn || course.name || course.code;
+  const registered = new Set(
+    detail.data?.courses.map((course) => course.code.toUpperCase()),
+  );
+  const selectedCourses = selected.filter(
+    (course) => !registered.has(course.code.toUpperCase()),
+  );
+  const selectedHours = selectedCourses.reduce(
+    (sum, course) => sum + (course.creditHours || 3),
+    0,
+  );
+  const listed = (available.data?.items ?? []).filter(
+    (course): course is SelectedCourse => Boolean(course._id),
+  );
+  const selectedIds = new Set(selectedCourses.map((course) => course._id));
+  const listedIds = new Set(listed.map((course) => course._id));
+  const shownSelected = listed.filter((course) =>
+    selectedIds.has(course._id),
+  ).length;
+  const allShownSelected = listed.length > 0 && shownSelected === listed.length;
+  const canSelectVisible =
+    selectedCourses.length + listed.length - shownSelected <=
+    maxSelectedCourses;
   const mutation = useMutation({
-    mutationFn: ({
-      action,
-      courseId,
-      expectedVersion,
-    }: {
-      action: "add" | "withdraw";
-      courseId: string;
-      expectedVersion: string;
-    }) =>
-      changeStudentEnrollment(
-        student!.userId,
-        action,
-        term,
-        courseId,
-        expectedVersion,
-      ),
-    onSuccess: async (result) => {
+    mutationFn: async (change: Confirmation) => {
+      if (!student) return;
+      if (change.action === "add") {
+        await addSelectedStudentCourses(
+          student.userId,
+          term,
+          change.courses.map((course) => course._id),
+          change.expectedVersion,
+        );
+      } else if (change.course._id) {
+        await changeStudentEnrollment(
+          student.userId,
+          "withdraw",
+          term,
+          change.course._id,
+          change.expectedVersion,
+        );
+      }
+    },
+    onSuccess: async (_, change) => {
       toast.success(
-        result.withdrawn
+        change.action === "withdraw"
           ? text(
               "تم سحب المادة من تسجيل الطالب",
               "Course withdrawn from the student registration",
             )
-          : result.alreadyEnrolled
-            ? text("الطالب مسجل بالمادة بالفعل", "Student is already enrolled")
-            : text(
-                "تم تسجيل المادة للطالب بنجاح",
-                "Course added to the student registration",
-              ),
+          : text(
+              `تم تسجيل المقررات (${change.courses.length})`,
+              `Courses enrolled (${change.courses.length})`,
+            ),
       );
+      if (change.action === "add") setSelected([]);
       setError("");
       await Promise.all([
         client.invalidateQueries({ queryKey: enrollmentKeys.all }),
@@ -161,11 +223,20 @@ export function StudentCourseEnrollmentDialog({
         client.invalidateQueries({ queryKey: ["control"] }),
       ]);
     },
-    onError: (cause) => {
+    onError: async (cause) => {
       const message = getApiErrorMessage(cause);
       setError(message);
       toast.error(message);
-      void client.invalidateQueries({ queryKey: enrollmentKeys.all });
+      await client.invalidateQueries({ queryKey: enrollmentKeys.all });
+      const refreshed = client.getQueryData<StudentEnrollmentDetail>(detailKey);
+      if (refreshed) {
+        const enrolled = new Set(
+          refreshed.courses.map((course) => course.code.toUpperCase()),
+        );
+        setSelected((current) =>
+          current.filter((course) => !enrolled.has(course.code.toUpperCase())),
+        );
+      }
     },
   });
   const loading = (
@@ -186,6 +257,7 @@ export function StudentCourseEnrollmentDialog({
         }}
       >
         <DialogContent
+          flush
           dir={ar ? "rtl" : "ltr"}
           className="flex max-h-[90dvh] w-[calc(100vw-2rem)] max-w-3xl flex-col overflow-hidden rounded-2xl"
         >
@@ -204,7 +276,7 @@ export function StudentCourseEnrollmentDialog({
               )}
             </DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 space-y-4 overflow-y-auto pe-1">
+          <DialogBody className="px-4 sm:px-6">
             {!student ? (
               <>
                 <div className="relative">
@@ -309,7 +381,9 @@ export function StudentCourseEnrollmentDialog({
                     onClick={() => {
                       setStudent(null);
                       setCourseSearch("");
-                      setError("");
+                      setLevel("all");
+                      setDepartment("all");
+                      resetSelection();
                     }}
                   >
                     {text("تغيير الطالب", "Change student")}
@@ -322,7 +396,7 @@ export function StudentCourseEnrollmentDialog({
                     defaultToCurrent
                     onChange={(year) => {
                       setAcademicYear(year);
-                      setError("");
+                      resetSelection();
                     }}
                   />
                   <div className="space-y-1 text-xs">
@@ -332,7 +406,7 @@ export function StudentCourseEnrollmentDialog({
                       disabled={mutation.isPending}
                       onValueChange={(value) => {
                         setSemester(value);
-                        setError("");
+                        resetSelection();
                       }}
                     >
                       <SelectTrigger aria-label={text("الترم", "Semester")}>
@@ -453,6 +527,8 @@ export function StudentCourseEnrollmentDialog({
                                           setConfirmation({
                                             action: "withdraw",
                                             course,
+                                            expectedVersion:
+                                              detail.data!.version,
                                           })
                                         }
                                       >
@@ -468,27 +544,99 @@ export function StudentCourseEnrollmentDialog({
                       </section>
                       {editable && (
                         <section
-                          className="space-y-2 border-t pt-3"
-                          aria-label={text("إضافة مادة", "Add a course")}
+                          className="space-y-3 border-t pt-4"
+                          aria-label={text(
+                            "المقررات المتاحة للتسجيل",
+                            "Courses available for enrollment",
+                          )}
                         >
-                          <h3 className="text-sm font-bold">
-                            {text("إضافة مادة", "Add a course")}
+                          <h3 className="flex items-center gap-2 text-sm font-bold">
+                            <ClipboardList
+                              aria-hidden="true"
+                              className="size-4 text-primary"
+                            />
+                            {text(
+                              "المقررات المتاحة للتسجيل",
+                              "Courses available for enrollment",
+                            )}
                           </h3>
-                          <Input
-                            value={courseSearch}
-                            maxLength={100}
-                            onChange={(event) =>
-                              setCourseSearch(event.target.value)
-                            }
-                            aria-label={text(
-                              "بحث المادة بالكود أو الاسم",
-                              "Search course code or name",
-                            )}
-                            placeholder={text(
-                              "ابحث بكود المادة أو اسمها…",
-                              "Search course code or name…",
-                            )}
-                          />
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <Select
+                              value={level}
+                              onValueChange={(value) =>
+                                setLevel(value as typeof level)
+                              }
+                              disabled={mutation.isPending}
+                            >
+                              <SelectTrigger
+                                aria-label={text(
+                                  "مستوى المقرر",
+                                  "Course level",
+                                )}
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent dir={ar ? "rtl" : "ltr"}>
+                                <SelectItem value="all">
+                                  {text("كل المستويات", "All levels")}
+                                </SelectItem>
+                                {COURSE_LEVEL_VALUES.map((value) => (
+                                  <SelectItem key={value} value={value}>
+                                    {text("المستوى", "Level")} {value}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <Select
+                              value={department}
+                              onValueChange={(value) =>
+                                setDepartment(value as typeof department)
+                              }
+                              disabled={mutation.isPending}
+                            >
+                              <SelectTrigger
+                                aria-label={text(
+                                  "قسم المقرر",
+                                  "Course department",
+                                )}
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent dir={ar ? "rtl" : "ltr"}>
+                                <SelectItem value="all">
+                                  {text("كل الأقسام", "All departments")}
+                                </SelectItem>
+                                {CURRICULUM_DEPARTMENTS.map((value) => (
+                                  <SelectItem key={value} value={value}>
+                                    {curriculumDepartmentLabel(value, locale)}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                          <div className="relative">
+                            <Search
+                              aria-hidden="true"
+                              className="pointer-events-none absolute start-3 top-3 size-4 text-muted-foreground"
+                            />
+                            <Input
+                              className="ps-9"
+                              disabled={mutation.isPending}
+                              value={courseSearch}
+                              maxLength={100}
+                              onChange={(event) =>
+                                setCourseSearch(event.target.value)
+                              }
+                              aria-label={text(
+                                "بحث المادة بالكود أو الاسم",
+                                "Search course code or name",
+                              )}
+                              placeholder={text(
+                                "ابحث بكود المادة أو اسمها…",
+                                "Search course code or name…",
+                              )}
+                            />
+                          </div>
                           {available.isFetching ? (
                             loading
                           ) : available.isError ? (
@@ -497,40 +645,112 @@ export function StudentCourseEnrollmentDialog({
                             </p>
                           ) : (
                             <div className="space-y-2">
-                              {available.data?.items.map((course) => (
-                                <div
-                                  key={course._id}
-                                  className="flex items-center justify-between gap-3 rounded-xl border p-3"
-                                >
-                                  <div className="min-w-0">
-                                    <p className="break-words text-sm font-medium">
-                                      {courseName(course)}
-                                    </p>
-                                    <p className="text-xs text-muted-foreground">
-                                      <bdi>{course.code}</bdi> ·{" "}
-                                      {text("المستوى", "Level")} {course.level}{" "}
-                                      · {course.creditHours}{" "}
-                                      {text("ساعة", "credits")}
-                                    </p>
-                                  </div>
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={mutation.isPending}
-                                    onClick={() =>
-                                      setConfirmation({ action: "add", course })
+                              {listed.length > 0 && (
+                                <label className="flex items-center gap-2 text-sm">
+                                  <Checkbox
+                                    checked={
+                                      allShownSelected
+                                        ? true
+                                        : shownSelected > 0
+                                          ? "indeterminate"
+                                          : false
                                     }
-                                  >
-                                    <Plus className="size-4" />
-                                    {text("إضافة", "Add")}
-                                  </Button>
-                                </div>
-                              ))}
-                              {!available.data?.items.length && (
+                                    disabled={
+                                      mutation.isPending ||
+                                      (!allShownSelected && !canSelectVisible)
+                                    }
+                                    onCheckedChange={() =>
+                                      setSelected(
+                                        allShownSelected
+                                          ? selectedCourses.filter(
+                                              (course) =>
+                                                !listedIds.has(course._id),
+                                            )
+                                          : [
+                                              ...selectedCourses,
+                                              ...listed.filter(
+                                                (course) =>
+                                                  !selectedIds.has(course._id),
+                                              ),
+                                            ],
+                                      )
+                                    }
+                                  />
+                                  {text(
+                                    "تحديد المقررات الظاهرة",
+                                    "Select visible courses",
+                                  )}
+                                </label>
+                              )}
+                              {!canSelectVisible && (
+                                <p className="text-xs text-muted-foreground">
+                                  {text(
+                                    "يمكن تحديد ٥٠ مقررًا في الدفعة الواحدة.",
+                                    "Select up to 50 courses per batch.",
+                                  )}
+                                </p>
+                              )}
+                              <ul className="grid gap-2 sm:grid-cols-2">
+                                {listed.map((course) => {
+                                  const checked = selectedIds.has(course._id);
+                                  return (
+                                    <li key={course._id}>
+                                      <label
+                                        className={`flex h-full cursor-pointer items-start gap-3 rounded-xl border p-3 ${checked ? "border-primary/45 bg-primary/10" : "hover:bg-accent/30"}`}
+                                      >
+                                        <Checkbox
+                                          className="mt-1"
+                                          checked={checked}
+                                          aria-label={`${text("تحديد المقرر", "Select course")} ${course.code}`}
+                                          disabled={
+                                            mutation.isPending ||
+                                            (!checked &&
+                                              selectedCourses.length >=
+                                                maxSelectedCourses)
+                                          }
+                                          onCheckedChange={() =>
+                                            setSelected(
+                                              checked
+                                                ? selectedCourses.filter(
+                                                    (item) =>
+                                                      course._id !== item._id,
+                                                  )
+                                                : [...selectedCourses, course],
+                                            )
+                                          }
+                                        />
+                                        <span className="min-w-0">
+                                          <span className="block break-words text-sm font-medium">
+                                            {courseName(course)}
+                                          </span>
+                                          <span className="block text-xs text-muted-foreground">
+                                            <bdi>{course.code}</bdi> ·{" "}
+                                            {text("المستوى", "Level")}{" "}
+                                            {course.level} ·{" "}
+                                            {course.creditHours || 3}{" "}
+                                            {text("ساعة", "credits")}
+                                            {course.department && (
+                                              <>
+                                                {" "}
+                                                ·{" "}
+                                                {curriculumDepartmentLabel(
+                                                  course.department,
+                                                  locale,
+                                                )}
+                                              </>
+                                            )}
+                                          </span>
+                                        </span>
+                                      </label>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                              {!listed.length && (
                                 <p className="py-4 text-center text-sm text-muted-foreground">
                                   {text(
-                                    "لا توجد مواد متاحة تطابق البحث والترم.",
-                                    "No available courses match this search and term.",
+                                    "لا توجد مقررات متاحة تطابق الفلاتر.",
+                                    "No available courses match these filters.",
                                   )}
                                 </p>
                               )}
@@ -559,8 +779,48 @@ export function StudentCourseEnrollmentDialog({
                 )}
               </>
             )}
-          </div>
-          <div className="flex border-t pt-3">
+          </DialogBody>
+          <DialogFooter className="px-4 sm:flex-wrap sm:px-6">
+            {student &&
+              editable &&
+              detail.data &&
+              selectedCourses.length > 0 && (
+                <>
+                  <div
+                    role="status"
+                    className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground sm:me-auto"
+                  >
+                    <span>
+                      {text(
+                        `المقررات المحددة (${selectedCourses.length})`,
+                        `Selected courses (${selectedCourses.length})`,
+                      )}{" "}
+                      · {selectedHours} {text("ساعة", "credits")}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={mutation.isPending}
+                      onClick={resetSelection}
+                    >
+                      {text("إلغاء التحديد", "Clear selection")}
+                    </Button>
+                  </div>
+                  <Button
+                    disabled={mutation.isPending || detail.isFetching}
+                    onClick={() =>
+                      setConfirmation({
+                        action: "add",
+                        courses: selectedCourses,
+                        expectedVersion: detail.data!.version,
+                      })
+                    }
+                  >
+                    <ClipboardList aria-hidden="true" />
+                    {text("تسجيل المقررات المحددة", "Enroll selected courses")}
+                  </Button>
+                </>
+              )}
             <Button
               variant="outline"
               disabled={mutation.isPending}
@@ -569,7 +829,7 @@ export function StudentCourseEnrollmentDialog({
               <X className="size-4" />
               {text("إغلاق", "Close")}
             </Button>
-          </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
       <ConfirmDialog
@@ -581,15 +841,42 @@ export function StudentCourseEnrollmentDialog({
         title={
           confirmation?.action === "withdraw"
             ? text("سحب المادة من الطالب؟", "Withdraw this course?")
-            : text("تسجيل المادة للطالب؟", "Enroll this student?")
+            : text(
+                `تأكيد تسجيل المقررات (${confirmation?.courses.length ?? 0})`,
+                `Confirm enrollment (${confirmation?.courses.length ?? 0} courses)`,
+              )
         }
         description={
           <>
             {student && name(student)} · <bdi>{student?.studentCode}</bdi>
             <br />
-            {confirmation && courseName(confirmation.course)} ·{" "}
-            <bdi>{confirmation?.course.code}</bdi>
-            <br />
+            {confirmation?.action === "withdraw" && (
+              <>
+                {courseName(confirmation.course)} ·{" "}
+                <bdi>{confirmation.course.code}</bdi>
+                <br />
+              </>
+            )}
+            {confirmation?.action === "add" && (
+              <>
+                <span
+                  role="list"
+                  className="my-2 block max-h-48 overflow-y-auto"
+                >
+                  {confirmation.courses.map((course) => (
+                    <span role="listitem" className="block" key={course._id}>
+                      {courseName(course)} · <bdi>{course.code}</bdi>
+                    </span>
+                  ))}
+                </span>
+                {text("إجمالي الساعات المضافة", "Total credits to add")} ·{" "}
+                {confirmation.courses.reduce(
+                  (sum, course) => sum + (course.creditHours || 3),
+                  0,
+                )}
+                <br />
+              </>
+            )}
             <bdi>{academicYear}</bdi> ·{" "}
             {text("الترم المحدد أعلاه", "The semester selected above")}
             <br />
@@ -609,12 +896,8 @@ export function StudentCourseEnrollmentDialog({
         cancelLabel={text("إلغاء", "Cancel")}
         disabled={mutation.isPending || !detail.data}
         onConfirm={() => {
-          if (!confirmation?.course._id || !detail.data) return;
-          mutation.mutate({
-            action: confirmation.action,
-            courseId: confirmation.course._id,
-            expectedVersion: detail.data.version,
-          });
+          if (!confirmation || !detail.data || mutation.isPending) return;
+          mutation.mutate(confirmation);
           setConfirmation(null);
         }}
       />

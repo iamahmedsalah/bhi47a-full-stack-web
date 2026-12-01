@@ -13,6 +13,7 @@ export function courseCurriculumFilter(
     QueryCourseDto,
     'level' | 'academicLevel' | 'semester' | 'department'
   >,
+  { includeGeneral = true }: { includeGeneral?: boolean } = {},
 ): FilterQuery<CourseDocument> {
   const department = normalizeDepartment(query.department);
   const level = query.academicLevel ?? query.level;
@@ -25,7 +26,7 @@ export function courseCurriculumFilter(
   const branches: FilterQuery<CourseDocument>[] = [
     { curricula: { $elemMatch: explicit } },
   ];
-  if (department && department !== 'GENERAL') {
+  if (includeGeneral && department && department !== 'GENERAL') {
     branches.push({
       $and: [
         { curricula: { $elemMatch: { ...placement, department: 'GENERAL' } } },
@@ -54,7 +55,9 @@ export function courseCurriculumFilter(
     });
   if (department) {
     const names = departmentAliases(department).concat(
-      department === 'GENERAL' ? [] : departmentAliases('GENERAL'),
+      department === 'GENERAL' || !includeGeneral
+        ? []
+        : departmentAliases('GENERAL'),
     );
     legacyConditions.push({
       $or: [
@@ -69,7 +72,7 @@ export function courseCurriculumFilter(
             ),
           },
         },
-        ...(department === 'GENERAL'
+        ...(department === 'GENERAL' || !includeGeneral
           ? []
           : [
               {

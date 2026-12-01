@@ -78,12 +78,17 @@ function fixture() {
     ),
   };
   const cache = { delPattern: jest.fn(() => Promise.resolve()) };
+  const rules = {
+    prepareAdministrativeEnrollment: jest.fn(() => Promise.resolve({})),
+    assertAdministrativeCourseAddition: jest.fn(() => Promise.resolve()),
+  };
   const service = new StudentEnrollmentService(
     profiles as never,
     courses as never,
     registrations as never,
     enrollment as never,
     cache as never,
+    rules as never,
   );
   const input = async () => ({
     ...term,
@@ -103,11 +108,124 @@ function fixture() {
     registrations,
     enrollment,
     cache,
+    rules,
     input,
     studentQuery,
     courseQuery,
   };
 }
+
+describe('Administrative enrollment batches', () => {
+  const prepare = async () => {
+    const f = fixture();
+    const courses = ['113', '114'].map((code) => ({
+      ...f.course,
+      _id: new Types.ObjectId(),
+      code,
+      department: 'BIS',
+      level: '1',
+      semester: 'first',
+    }));
+    f.courses.find.mockReturnValue(query(courses));
+    const dto = {
+      ...(await f.input()),
+      courseIds: courses.map((course) => String(course._id)),
+    };
+    return { ...f, dto };
+  };
+
+  it('validates the cumulative selection and writes once with the reviewed version', async () => {
+    const f = await prepare();
+    await expect(
+      f.service.addBatch(f.actor, String(f.studentId), f.dto),
+    ).resolves.toEqual({ enrolled: 2 });
+    expect(f.rules.assertAdministrativeCourseAddition).toHaveBeenNthCalledWith(
+      2,
+      String(f.studentId),
+      expect.objectContaining({ code: '114' }),
+      ['111', '112', '113'],
+      'first',
+      false,
+      {},
+      { requirePrerequisites: true, existingCreditHours: 9 },
+    );
+    expect(f.registrations.updateOne).toHaveBeenCalledTimes(1);
+    expect(f.registrations.updateOne).toHaveBeenCalledWith(
+      expect.objectContaining({ courses: ['111', '112'], totalCreditHours: 6 }),
+      expect.objectContaining({
+        $inc: { editCount: 1, totalCreditHours: 6 },
+        $set: expect.objectContaining({
+          courses: ['111', '112', '113', '114'],
+        }),
+        $push: {
+          administrativeChanges: {
+            $each: [
+              expect.objectContaining({ courseCode: '113' }),
+              expect.objectContaining({ courseCode: '114' }),
+            ],
+          },
+        },
+      }),
+    );
+  });
+
+  it('keeps the original registration when the last course fails validation', async () => {
+    const f = await prepare();
+    f.rules.assertAdministrativeCourseAddition
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new BadRequestException('Limit exceeded'));
+    await expect(
+      f.service.addBatch(f.actor, String(f.studentId), f.dto),
+    ).rejects.toThrow('Limit exceeded');
+    expect(f.registrations.updateOne).not.toHaveBeenCalled();
+    expect(f.cache.delPattern).not.toHaveBeenCalled();
+  });
+
+  it('reports a version conflict if another operator updated the registration', async () => {
+    const f = await prepare();
+    f.registrations.updateOne.mockResolvedValueOnce({ matchedCount: 0 });
+    await expect(
+      f.service.addBatch(f.actor, String(f.studentId), f.dto),
+    ).rejects.toThrow('ADMIN_ENROLLMENT_STALE');
+    expect(f.cache.delPattern).not.toHaveBeenCalled();
+  });
+
+  it('filters the same curriculum placement before applying the result limit', async () => {
+    const f = fixture();
+    await f.service.availableCourses(String(f.studentId), {
+      ...f.term,
+      level: '2',
+      department: 'BIS',
+    });
+    const [[filter]] = f.courses.find.mock.calls as unknown as [
+      [{ $and: unknown[] }],
+    ];
+    expect(filter.$and).toContainEqual(
+      expect.objectContaining({
+        $or: expect.arrayContaining([
+          {
+            curricula: {
+              $elemMatch: {
+                department: 'BIS',
+                academicLevel: '2',
+                semester: 'first',
+              },
+            },
+          },
+        ]),
+      }),
+    );
+    expect(f.courseQuery.limit).toHaveBeenCalledWith(31);
+    f.courses.find.mockClear();
+    await expect(
+      f.service.availableCourses(String(f.studentId), {
+        ...f.term,
+        department: 'ACCOUNTING',
+      }),
+    ).resolves.toEqual({ items: [], hasMore: false });
+    expect(f.courses.find).not.toHaveBeenCalled();
+  });
+});
 
 describe('Individual administrative student enrollment', () => {
   it('protects all routes with the new permission and admin/staff roles', () => {

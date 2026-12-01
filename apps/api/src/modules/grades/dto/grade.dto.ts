@@ -13,6 +13,8 @@ import {
   IsIn,
   IsDateString,
   ArrayMaxSize,
+  ArrayMinSize,
+  IsMongoId,
   ValidateNested,
   MaxLength,
   ValidateIf,
@@ -149,7 +151,17 @@ export class QueryGradeDto {
   limit?: number;
 }
 
-export class PublishGradesDto {
+class OptionalReleaseCoursesDto {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @ArrayUnique((id) => (typeof id === 'string' ? id.toLowerCase() : id))
+  @IsMongoId({ each: true })
+  courseIds?: string[];
+}
+
+export class PublishGradesDto extends OptionalReleaseCoursesDto {
   @IsOptional()
   @IsObject()
   releaseDigests?: Record<string, string>;
@@ -209,7 +221,7 @@ export class HistoricalPublicationScopeDto {
   level!: string;
 }
 
-export class PreviewStudentReleaseDto {
+export class PreviewStudentReleaseDto extends OptionalReleaseCoursesDto {
   @Matches(/^\d{4}-\d{4}$/)
   academicYear!: string;
 

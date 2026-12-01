@@ -8,6 +8,7 @@ import { ParseObjectIdPipe } from '../../common/pipes/parse-objectid.pipe';
 import { StudentEnrollmentService } from './student-enrollment.service';
 import {
   EnrollmentSearchDto,
+  StudentEnrollmentBatchDto,
   StudentEnrollmentCourseQueryDto,
   StudentEnrollmentMutationDto,
   StudentEnrollmentTermDto,
@@ -42,6 +43,14 @@ export class StudentEnrollmentController {
     @Body() dto: StudentEnrollmentMutationDto,
   ) {
     return this.service.add(actor, studentId, dto);
+  }
+  @Post(':studentId/add-batch')
+  addBatch(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('studentId', ParseObjectIdPipe) studentId: string,
+    @Body() dto: StudentEnrollmentBatchDto,
+  ) {
+    return this.service.addBatch(actor, studentId, dto);
   }
   @Post(':studentId/withdraw')
   withdraw(
