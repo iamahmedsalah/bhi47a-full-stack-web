@@ -28,7 +28,7 @@ export default function StudentLayout({
   }
 
   return (
-    <div className="min-h-screen">
+    <div className="min-h-dvh">
       {/* FCM push notifications initializer */}
       <FcmInitializer />
       
@@ -38,12 +38,12 @@ export default function StudentLayout({
       {/* Main Content — offset by sidebar width from start */}
       <div
         className={cn(
-          'flex min-h-screen flex-col transition-all duration-300',
-          sidebarOpen ? 'md:ms-72' : 'md:ms-26',
+          'flex min-h-dvh min-w-0 flex-col motion-safe:transition-[margin] motion-safe:duration-300',
+          sidebarOpen ? 'lg:ms-72' : 'lg:ms-28',
         )}
       >
         <StudentHeader />
-        <main className="flex-1 p-4 pt-6 md:p-6">
+        <main className="w-full min-w-0 flex-1 px-3 py-4 sm:p-4 md:p-6">
           {children}
         </main>
 

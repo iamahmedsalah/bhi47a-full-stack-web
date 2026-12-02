@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { AlertCircle, ArrowDown, ArrowUp, ArrowUpDown, Inbox, Loader2 } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Inbox, Loader2 } from 'lucide-react';
 import { getApiErrorDetails } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { GlassCard } from '@/components/ui/glass-card';
@@ -9,6 +9,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import {
   Table,
   TableBody,
+  TableCell,
   TableHead,
   TableHeader,
   TableRow,
@@ -113,6 +114,12 @@ interface DataTableShellProps<T> {
   enableSelection?: boolean;
   selectedKeys?: string[];
   onSelectedKeysChange?: (keys: string[]) => void;
+  mobileCourseList?: boolean;
+  selectionLabels?: {
+    all: string;
+    row: (item: T) => string;
+    details: (item: T) => string;
+  };
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
   onSortChange?: (field: string, order: 'asc' | 'desc') => void;
@@ -140,11 +147,14 @@ export function DataTableShell<T>({
   enableSelection = false,
   selectedKeys = [],
   onSelectedKeysChange,
+  mobileCourseList = false,
+  selectionLabels,
   sortBy,
   sortOrder,
   onSortChange,
   bulkActions = [],
 }: DataTableShellProps<T>) {
+  const [expandedRows, setExpandedRows] = React.useState<Set<string>>(() => new Set());
   const allKeys = data.map(keyExtractor);
   const isAllSelected = data.length > 0 && selectedKeys.length === data.length;
   const isSomeSelected = selectedKeys.length > 0 && selectedKeys.length < data.length;
@@ -164,7 +174,7 @@ export function DataTableShell<T>({
   };
 
   return (
-    <GlassCard className={cn('p-0', className)}>
+    <GlassCard className={cn('min-w-0 max-w-full p-0', className)}>
       {enableSelection && selectedKeys.length > 0 && bulkActions.length > 0 && (
         <div className="flex flex-col gap-2 border-b border-border/70 bg-primary/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-xs font-semibold text-foreground">
@@ -209,18 +219,18 @@ export function DataTableShell<T>({
       ) : data.length === 0 ? (
         <TableEmpty message={emptyMessage} />
       ) : (
-        <div className="overflow-x-auto">
-          <Table>
+          <Table className={mobileCourseList ? 'control-course-list' : undefined} role="table">
             <TableHeader className="border-b border-border/70 bg-surface/45">
-              <TableRow className="hover:bg-transparent">
+              <TableRow className="hover:bg-transparent" role="row">
                 {enableSelection && (
-                  <TableHead className="w-12 px-4 py-3 text-center">
+                  <TableHead className="w-12 px-4 py-3 text-center" data-column="selection" role="columnheader">
                     <Checkbox
-                      aria-label="Select all rows"
+                      aria-label={selectionLabels?.all ?? 'Select all rows'}
                       checked={isAllSelected ? true : isSomeSelected ? "indeterminate" : false}
                       onCheckedChange={toggleAll}
                       className="mx-auto"
                     />
+                    {mobileCourseList && <span className="control-course-select-label">{selectionLabels?.all}</span>}
                   </TableHead>
                 )}
                 {columns.map((column) => {
@@ -231,6 +241,8 @@ export function DataTableShell<T>({
                   return (
                     <TableHead
                       key={column.key}
+                      data-column={mobileCourseList ? column.key : undefined}
+                      role="columnheader"
                       className={cn('px-4 py-3 text-start text-xs font-semibold text-foreground whitespace-nowrap', column.className)}
                     >
                       {column.sortable && onSortChange ? (
@@ -272,36 +284,69 @@ export function DataTableShell<T>({
               {data.map((item, index) => {
                 const key = keyExtractor(item);
                 const isSelected = selectedKeys.includes(key);
+                const expanded = expandedRows.has(key);
 
                 return (
                   <TableRow
                     key={key}
+                    role="row"
+                    data-expanded={mobileCourseList ? expanded : undefined}
                     className={cn(
                       'border-b border-border/50 text-sm transition-colors hover:bg-surface/40',
                       isSelected && 'bg-primary/5 hover:bg-primary/10',
                     )}
                   >
                     {enableSelection && (
-                      <td className="w-12 px-4 py-3 text-center">
+                      <td className="w-12 px-4 py-3 text-center" data-column="selection">
                         <Checkbox
-                          aria-label="Select row"
+                          aria-label={selectionLabels?.row(item) ?? 'Select row'}
                           checked={isSelected}
                           onCheckedChange={() => toggleOne(key)}
                           className="mx-auto"
                         />
                       </td>
                     )}
-                    {columns.map((column) => (
-                      <React.Fragment key={column.key}>
-                        {column.render(item, index)}
-                      </React.Fragment>
-                    ))}
+                    {columns.map((column) => {
+                      const cell = column.render(item, index);
+                      return (
+                        <React.Fragment key={column.key}>
+                          {mobileCourseList && React.isValidElement<{
+                            'data-column'?: string;
+                            'data-mobile-label'?: string;
+                            role?: string;
+                          }>(cell)
+                            ? React.cloneElement(cell, {
+                                'data-column': column.key,
+                                'data-mobile-label': typeof column.header === 'string' ? column.header : undefined,
+                                role: 'cell',
+                              })
+                            : cell}
+                        </React.Fragment>
+                      );
+                    })}
+                    {mobileCourseList && (
+                      <TableCell data-column="details" role="cell">
+                        <button
+                          type="button"
+                          aria-label={selectionLabels?.details(item)}
+                          aria-expanded={expanded}
+                          className="flex size-11 cursor-pointer items-center justify-center rounded-squircle border border-border bg-background/60 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                          onClick={() => setExpandedRows((current) => {
+                            const next = new Set(current);
+                            if (next.has(key)) next.delete(key);
+                            else next.add(key);
+                            return next;
+                          })}
+                        >
+                          <ChevronDown aria-hidden="true" className={cn('size-4 motion-safe:transition-transform', expanded && 'rotate-180')} />
+                        </button>
+                      </TableCell>
+                    )}
                   </TableRow>
                 );
               })}
             </TableBody>
           </Table>
-        </div>
       )}
     </GlassCard>
   );

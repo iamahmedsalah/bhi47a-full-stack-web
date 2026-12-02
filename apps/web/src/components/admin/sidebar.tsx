@@ -63,7 +63,7 @@ export default function AdminSidebar() {
   const locale = params.locale as string;
 
   useEffect(() => {
-    const desktop = window.matchMedia("(min-width: 768px)");
+    const desktop = window.matchMedia("(min-width: 1024px)");
     const closeOnDesktop = () => {
       if (desktop.matches) setMobileOpen(false);
     };
@@ -441,7 +441,7 @@ export default function AdminSidebar() {
     <>
       <aside
         className={cn(
-          "fixed inset-y-0 inset-s-0 z-40 hidden p-4 md:block transition-all duration-300",
+          "fixed inset-y-0 inset-s-0 z-40 hidden p-4 lg:block motion-safe:transition-[width] motion-safe:duration-300",
           sidebarOpen ? "w-72" : "w-28",
         )}
       >
@@ -454,7 +454,7 @@ export default function AdminSidebar() {
           side={locale === "ar" ? "right" : "left"}
           dir={locale === "ar" ? "rtl" : "ltr"}
           aria-describedby={undefined}
-          className="flex h-dvh w-80 max-w-[88vw] flex-col gap-0 overflow-hidden bg-[#0d1821] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden [&>button]:hidden"
+          className="flex h-dvh w-80 max-w-[88vw] flex-col gap-0 overflow-hidden bg-[#0d1821] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:hidden [&>button]:hidden"
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             document.getElementById("admin-navigation-trigger")?.focus();

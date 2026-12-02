@@ -666,8 +666,8 @@ function StudentSchedulesContent() {
       ) : (
         /* Table View */
         <div className="rounded-2xl border border-border/80 bg-card/60 backdrop-blur-md shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-start text-xs">
+          <div className="max-w-full overflow-x-auto overscroll-x-contain">
+            <table className="mobile-identity-table w-full text-start text-xs">
               <thead className="bg-secondary/40 text-muted-foreground font-semibold border-b border-border/80">
                 <tr>
                   <th className="px-4 py-3.5 text-start">{isAr ? 'المقرر الدراسي' : 'COURSE'}</th>
@@ -687,7 +687,7 @@ function StudentSchedulesContent() {
                     <tr key={item._id} className="hover:bg-secondary/30 transition-colors">
                       <td className="px-4 py-3.5">
                         <div className="flex items-center gap-2.5">
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-primary/30 bg-primary/10 text-primary">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-primary/30 bg-primary/10 text-primary max-sm:hidden">
                             <BookOpen className="h-4 w-4" />
                           </div>
                           <div>

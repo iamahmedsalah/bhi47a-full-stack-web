@@ -464,6 +464,188 @@
   }
 }
 
+.control-course-select-label,
+.control-course-list [data-column="details"] {
+  display: none;
+}
+
+@media (width < 48rem) {
+  body:not(:has([data-mobile-density="workbook"])) {
+    :where([data-ui-button]:not(td *), [data-ui-input]:not(td *), [aria-haspopup="listbox"]:not(td *)) {
+      min-inline-size: 0;
+      min-block-size: 2.75rem;
+      max-inline-size: 100%;
+    }
+
+    :where([data-ui-button]:not(td *)) {
+      white-space: normal;
+      block-size: auto;
+      text-align: center;
+      overflow-wrap: anywhere;
+      line-height: 1.25;
+    }
+
+    :where([data-ui-button="icon"]:not(td *)) {
+      min-inline-size: 2.75rem;
+    }
+
+    :where(input[data-ui-input]:not(td *), textarea:not(td *)) {
+      font-size: 1rem;
+    }
+  }
+
+  .portal-header-actions > button,
+  .portal-header-actions > [role="button"] {
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+  }
+
+  .mobile-identity-table tr > :first-child {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+    inline-size: 8rem;
+    min-inline-size: 7rem;
+    max-inline-size: 8rem;
+    border-inline-end: 1px solid var(--border);
+    background-color: var(--card);
+    padding-inline: .625rem;
+    overflow-wrap: anywhere;
+  }
+
+}
+
+@media (width < 64rem) {
+  .control-course-list {
+    display: block;
+  }
+
+  .control-course-list thead,
+  .control-course-list tbody {
+    display: block;
+  }
+
+  .control-course-list thead tr {
+    display: block;
+  }
+
+  .control-course-list thead th:not([data-column="selection"]) {
+    display: none;
+  }
+
+  .control-course-list thead [data-column="selection"] {
+    display: flex;
+    inline-size: 100%;
+    align-items: center;
+    gap: .75rem;
+    padding-inline: 1rem;
+  }
+
+  .control-course-list [data-column="selection"] button {
+    position: relative;
+    margin-inline: 0;
+  }
+
+  .control-course-list [data-column="selection"] button::after {
+    content: "";
+    position: absolute;
+    inset: -.875rem;
+  }
+
+  .control-course-select-label {
+    display: inline;
+  }
+
+  .control-course-list tbody tr {
+    display: grid;
+    grid-template-columns: 1.5rem minmax(0, 1fr) 2.75rem 2.75rem;
+    align-items: start;
+    gap: .25rem .5rem;
+    padding-block: .75rem;
+    padding-inline: 1rem .75rem;
+  }
+
+  .control-course-list tbody td {
+    inline-size: auto;
+    min-inline-size: 0;
+    padding: 0;
+    text-align: start;
+  }
+
+  .control-course-list tbody [data-column="selection"] {
+    grid-area: 1 / 1 / span 2;
+    align-self: center;
+  }
+
+  .control-course-list [data-column="code"] {
+    grid-area: 1 / 2;
+    font-size: .75rem;
+  }
+
+  .control-course-list [data-column="name"] {
+    grid-area: 2 / 2;
+    overflow-wrap: anywhere;
+  }
+
+  .control-course-list [data-column="name"] bdi {
+    white-space: normal;
+  }
+
+  .control-course-list tbody [data-column="actions"] {
+    grid-area: 1 / 4 / span 2;
+  }
+
+  .control-course-list tbody :is([data-column="actions"], [data-column="details"]) button {
+    inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+  }
+
+  .control-course-list [data-column="details"] {
+    display: block;
+    grid-area: 1 / 3 / span 2;
+  }
+
+  .control-course-list [data-column="workflow"] {
+    grid-column: 2 / -1;
+    grid-row: 3;
+    padding-block-start: .25rem;
+  }
+
+  .control-course-list [data-column="workflow"] button {
+    min-block-size: 2.75rem;
+  }
+
+  .control-course-list [data-column="progress"] {
+    grid-column: 2 / -1;
+    grid-row: 4;
+    padding-block-start: .25rem;
+  }
+
+  .control-course-list tbody :is([data-column="passRate"], [data-column="component"], [data-column="status"], [data-column="visibility"]) {
+    display: none;
+  }
+
+  .control-course-list tbody [data-expanded="true"] :is([data-column="passRate"], [data-column="component"], [data-column="status"], [data-column="visibility"]) {
+    display: flex;
+    grid-column: 2 / -1;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    border-top: 1px solid var(--border);
+    padding-block: .375rem;
+  }
+
+  .control-course-list tbody [data-expanded="true"] [data-mobile-label]::before {
+    content: attr(data-mobile-label);
+    color: var(--muted-foreground);
+    font-size: .75rem;
+  }
+
+  .control-course-list [data-column="status"] button {
+    min-block-size: 2.75rem;
+  }
+}
+
 @media (pointer: coarse) {
   *::-webkit-scrollbar {
     width: 14px;

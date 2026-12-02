@@ -360,7 +360,7 @@ function AdminLoginContent() {
 
   return (
     <div
-      className="min-h-screen flex flex-col items-center justify-center p-4 md:p-8 relative overflow-hidden"
+      className="relative flex min-h-dvh flex-col items-center justify-center overflow-hidden p-3 sm:p-4 md:p-8"
       style={{ background: "var(--gradient-primary)" }}
       dir={locale === 'ar' ? 'rtl' : 'ltr'}
     >
@@ -370,30 +370,28 @@ function AdminLoginContent() {
         <div className="absolute -bottom-1/2 -left-1/2 w-full h-full rounded-full bg-accent/5 blur-3xl" />
       </div>
 
-      {/* Language Switcher */}
-      <div className="absolute top-6 end-6 z-20">
-        <LangToggle />
-      </div>
-
-      <Card className="w-full max-w-md bg-card/95 backdrop-blur-sm border-border shadow-[var(--shadow-glow)] p-6 md:p-8 z-10">
-        <div className="flex flex-col items-center gap-6">
-          <Button
-            variant="ghost"
-            onClick={() => router.push(`/${locale}/login`)}
-            className="self-start gap-2 text-muted-foreground hover:text-foreground cursor-pointer"
-          >
-            {locale === 'ar' ? (
-              <>
-                <ArrowRight className="w-4 h-4" />
-                الرجوع
-              </>
-            ) : (
-              <>
-                <ArrowRight className="w-4 h-4 rotate-180" />
-                Back
-              </>
-            )}
-          </Button>
+      <Card className="z-10 w-full max-w-md border-border bg-card/95 p-4 shadow-[var(--shadow-glow)] backdrop-blur-sm sm:p-6 md:p-8">
+        <div className="flex flex-col items-center gap-4 sm:gap-6">
+          <div className="portal-header-actions flex w-full items-center justify-between gap-2">
+            <Button
+              variant="ghost"
+              onClick={() => router.push(`/${locale}/login`)}
+              className="self-start gap-2 text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              {locale === 'ar' ? (
+                <>
+                  <ArrowRight className="w-4 h-4" />
+                  الرجوع
+                </>
+              ) : (
+                <>
+                  <ArrowRight className="w-4 h-4 rotate-180" />
+                  Back
+                </>
+              )}
+            </Button>
+            <LangToggle />
+          </div>
 
           <NextImage unoptimized
             src="https://res.cloudinary.com/dkocrxpu4/image/upload/v1770685642/logo_k8bbtk.webp"
@@ -401,11 +399,11 @@ function AdminLoginContent() {
             width={144}
             height={144}
             loading="eager"
-            className="w-28 h-28 md:w-36 md:h-36 object-contain rounded-full shadow-[var(--shadow-glow)]"
+            className="size-24 rounded-full object-contain shadow-[var(--shadow-glow)] sm:size-28 md:size-36"
           />
 
           <div className="text-center">
-            <h1 className="text-xl md:text-2xl font-bold text-foreground mb-1">
+            <h1 className="mb-1 text-xl font-bold leading-tight text-foreground md:text-2xl">
               {locale === 'ar' ? 'لوحة الإدارة - البوابة الإلكترونية' : 'Admin & Staff Portal'}
             </h1>
             <p className="text-sm text-muted-foreground">

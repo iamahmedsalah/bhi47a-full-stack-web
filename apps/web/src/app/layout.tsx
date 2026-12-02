@@ -14,6 +14,7 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
+  interactiveWidget: 'resizes-content',
 };
 
 export const metadata: Metadata = {

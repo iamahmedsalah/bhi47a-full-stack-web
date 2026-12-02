@@ -22,6 +22,7 @@ await write('auth.ts', `
     mustChangePassword: false, permissions: [
       ...(params.has('delete') ? ['attendance.delete'] : []),
       ...(location.pathname.endsWith('/students') ? ['students.read'] : []),
+      ...(location.pathname.endsWith('/control') ? ['control.access', 'control.sheets.view'] : []),
       ...(params.has('levelOne') ? ['registration.level_one.register'] : []),
     ],
   } });
@@ -32,7 +33,9 @@ await write('link.tsx', `import React from 'react';export default function Link(
 await write('api.ts', `
   import { AxiosError } from 'axios';
   const request = async ({ url, params, method, data }) => {
-    const response = await fetch('/fixture' + url + (params ? '?' + new URLSearchParams(params) : ''), {
+    const query = new URLSearchParams(params);
+    if (url.startsWith('/admin/control')) query.set('fixtureApproval', new URLSearchParams(location.search).get('approval') ?? '');
+    const response = await fetch('/fixture' + url + (query.size ? '?' + query : ''), {
       method, ...(data ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : {}),
     });
     const body = await response.json();
@@ -50,6 +53,7 @@ await write('api-client.ts', `import api from './api';export const apiGet=async(
 await write('entry.tsx', `
   import React from 'react';import {createRoot} from 'react-dom/client';import {NextIntlClientProvider} from 'next-intl';
   import Attendance from '@/app/[locale]/admin/attendance/page';
+  import Control from '@/app/[locale]/admin/control/page';
   import Students from '@/app/[locale]/admin/students/page';
   import Courses from '@/app/[locale]/dashboard/courses/page';
   import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
@@ -64,7 +68,7 @@ await write('entry.tsx', `
     React.useEffect(()=>{const t=setInterval(()=>tick(n=>n+1),30);return()=>clearInterval(t)},[]);
     return <>{view==='search'?<><FilterBar search={search} onSearchChange={setSearch} searchPlaceholder="Search fixture"/><button onClick={()=>setSearch('external')}>External reset</button><output>{search}</output></>:view==='home'?<Dashboard/>:view==='quizzes'?<Quizzes/>:<PasswordRequirementDialog summary={{totalStudents:8020,mustChangeCount:83,allEnabled:false,anyEnabled:true}} isAr={locale==='ar'} busy={false} onClose={()=>{}} onSave={async enabled=>{window.saved=enabled}}/>}</>;
   }
-  const content = location.pathname.endsWith('/students') ? <Students/> : location.pathname.endsWith('/attendance') ? <Attendance/> : location.pathname.endsWith('/courses') ? <Courses/> : <App/>;
+  const content = location.pathname.endsWith('/control') ? <Control/> : location.pathname.endsWith('/students') ? <Students/> : location.pathname.endsWith('/attendance') ? <Attendance/> : location.pathname.endsWith('/courses') ? <Courses/> : <App/>;
   createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}><MaterialUploadProvider locale={locale}>{content}</MaterialUploadProvider></QueryClientProvider></NextIntlClientProvider>);
 `);
 await new Promise((resolve, reject) => webpack({
@@ -110,6 +114,19 @@ const levelOneStudent = {
 };
 const registrations = [];
 const registrationOptions = [];
+const controlCourses = ['PENDING_APPROVAL', 'APPROVED', 'PENDING_APPROVAL', 'PENDING_APPROVAL'].map((workflowState, index) => ({
+  courseId: String(index + 1).padStart(24, '0'),
+  code: String(111 + index),
+  name: `Control fixture course ${index + 1}`,
+  nameAr: `مقرر تجريبي ${index + 1}`,
+  level: '1',
+  rosterCount: 50,
+  components: ['midterm', 'final'].map((key) => ({
+    key, sheetId: `${key}-${index}`, workflowState, locked: index === 2, entered: 48, published: 0,
+  })),
+}));
+const approvalPreviews = [];
+const approvalWrites = [];
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/attendance/sessions/session-fixture/live') {
@@ -126,6 +143,35 @@ const server = http.createServer(async (req, res) => {
     else if (endpoint === '/students/me/attendance-history') data = { summary: { totalSessions: 0, presentCount: 0, lateCount: 0, attendanceRate: 0 } };
     else if (endpoint === '/attendance/student/live-sessions') data = { sessions: [] };
     else if (endpoint === '/attendance/my-classes') data = [];
+    else if (endpoint === '/admin/control/me') {
+      const approval = url.searchParams.get('fixtureApproval');
+      data = { canView: true, canApprove: approval === 'midterm', canApproveFinal: approval === 'final' };
+    } else if (endpoint === '/admin/control/courses') {
+      data = { items: controlCourses };
+    } else if (endpoint.startsWith('/admin/control/sheets/bulk-approve')) {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const payload = JSON.parse(body);
+      if (endpoint.endsWith('/preview')) {
+        approvalPreviews.push(payload);
+        data = { rows: controlCourses.filter((course) => payload.courseIds.includes(course.courseId)).map((course) => {
+          const component = payload.components[0];
+          const sheet = course.components.find((entry) => entry.key === component);
+          const reason = sheet.locked ? 'SHEET_LOCKED'
+            : sheet.workflowState === 'APPROVED' ? 'ALREADY_APPROVED'
+              : !payload.allowMissing ? 'RESULT_INCOMPLETE' : undefined;
+          return { courseId: course.courseId, component, ...(reason ? { reason } : { sheetId: sheet.sheetId, expectedRevision: 7 }) };
+        }) };
+      } else {
+        approvalWrites.push(payload);
+        data = { results: payload.sheets.map(({ sheetId }) => {
+          if (sheetId === 'midterm-3') return { sheetId, approved: false, reason: 'STALE_REVISION' };
+          const sheet = controlCourses.flatMap((course) => course.components).find((entry) => entry.sheetId === sheetId);
+          sheet.workflowState = 'APPROVED';
+          return { sheetId, approved: true };
+        }) };
+      }
+    }
     else if (endpoint === '/attendance/sessions') {
       const stats = { totalCheckedIn: attendanceRecords.length, presentCount: attendanceRecords.length, lateCount: 0 };
       const total = Number(attendanceSessionAvailable);
@@ -202,7 +248,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname.endsWith('.js')) {res.setHeader('Content-Type','text/javascript');res.end(await fs.readFile(path.join(output,path.basename(url.pathname))));return;}
   if (url.pathname === '/courses.css') {res.setHeader('Content-Type','text/css');res.end(css.css);return;}
-  const styles = url.pathname.endsWith('/courses') ? '<link rel="stylesheet" href="/courses.css">' : '';
+  const styles = /\/(courses|control)$/.test(url.pathname) ? '<link rel="stylesheet" href="/courses.css">' : '';
   res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'+ styles +'<div id="root"></div><script src="/app.js"></script>');
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -372,6 +418,57 @@ try {
     await page.close();
   }
   console.log('Mobile course catalog verified at 320px in Arabic and English.');
+  const controlUrl = `http://127.0.0.1:${server.address().port}`;
+  const controlPage = await browser.newPage({ viewport: { width: 320, height: 780 }, isMobile: true, hasTouch: true });
+  await controlPage.goto(`${controlUrl}/en/admin/control?role=staff&approval=midterm&academicYear=2026-2027`);
+  const firstCourse = controlPage.getByRole('row').filter({ has: controlPage.getByRole('checkbox', { name: 'Select course 111', exact: true }) });
+  await firstCourse.getByRole('button', { name: 'Control fixture course 1' }).waitFor();
+  assert.equal(await firstCourse.locator('[data-column="component"]').isVisible(), false);
+  await firstCourse.getByRole('button', { name: 'Details for course 111' }).click();
+  await firstCourse.locator('[data-column="component"]').waitFor();
+  await firstCourse.getByRole('button', { name: 'Details for course 111' }).click();
+  assert.equal(await firstCourse.locator('[data-column="component"]').isVisible(), false);
+  assert.equal(await controlPage.locator('.control-course-list').evaluate((table) => table.parentElement.scrollWidth <= table.parentElement.clientWidth), true);
+  await controlPage.getByRole('checkbox', { name: 'Select all visible courses' }).click();
+  await controlPage.getByRole('button', { name: 'Approve selected (2)', exact: true }).click();
+  const bulk = controlPage.getByRole('dialog', { name: 'Bulk sheet approval' });
+  await bulk.getByText('112 · Control fixture course 2', { exact: true }).waitFor();
+  await bulk.getByRole('button', { name: 'Preview sheets' }).click();
+  await bulk.getByText('Already approved', { exact: true }).waitFor();
+  await bulk.getByText('Sheet is locked', { exact: true }).waitFor();
+  assert.equal(await bulk.getByRole('button', { name: 'Approve 0 sheets' }).isDisabled(), true);
+  await bulk.getByRole('button', { name: 'Edit approval options' }).click();
+  await bulk.getByRole('checkbox', { name: /unentered grades/i }).check();
+  await bulk.getByRole('button', { name: 'Preview sheets' }).click();
+  await bulk.getByRole('button', { name: 'Approve 2 sheets' }).click();
+  await bulk.getByText('1 sheets approved', { exact: true }).waitFor();
+  await bulk.getByText('Sheet changed after preview', { exact: true }).waitFor();
+  assert.deepEqual(approvalPreviews.map(({ allowMissing }) => allowMissing), [false, true]);
+  assert.deepEqual(approvalPreviews[1].components, ['midterm']);
+  assert.deepEqual(approvalWrites[0].sheets, [
+    { sheetId: 'midterm-0', expectedRevision: 7 },
+    { sheetId: 'midterm-3', expectedRevision: 7 },
+  ]);
+  await bulk.getByRole('button', { name: 'Close', exact: true }).last().click();
+  assert.equal(await firstCourse.getByRole('checkbox').isChecked(), false);
+  assert.equal(await controlPage.getByRole('checkbox', { name: 'Select course 114', exact: true }).isChecked(), true);
+  assert.equal(await firstCourse.locator('[data-column="visibility"]').textContent(), 'Hidden');
+  await controlPage.close();
+
+  for (const [component, permission, expected] of [
+    ['final', 'midterm', false], ['midterm', 'final', false], ['final', 'final', true],
+    ['midterm', 'none', false],
+  ]) {
+    const page = await browser.newPage();
+    await page.goto(`${controlUrl}/ar/admin/control?role=staff&academicYear=2026-2027&component=${component}&approval=${permission}`);
+    await page.getByRole('columnheader', { name: 'كود المقرر', exact: true }).waitFor();
+    await page.getByRole('checkbox', { name: 'تحديد المقرر 114', exact: true }).click();
+    const action = page.getByRole('button', { name: 'اعتماد المحدد (1)', exact: true });
+    if (expected) await action.waitFor();
+    else assert.equal(await action.count(), 0);
+    await page.close();
+  }
+  console.log('Selected Control approval verified for approval-only staff, final permission, held/approved sheets, blank opt-in, stale revision, and a 320px course list.');
   const restrictedPage = await browser.newPage();
   const catalogUrl = `http://127.0.0.1:${server.address().port}/en/dashboard/courses`;
   studentBlocked = true;

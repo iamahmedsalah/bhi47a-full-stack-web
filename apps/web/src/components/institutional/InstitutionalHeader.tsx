@@ -135,13 +135,13 @@ export function InstitutionalHeader({ locale }: InstitutionalHeaderProps) {
       </div>
 
       {/* Main Navigation Bar */}
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
+      <div className="mx-auto flex min-w-0 max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:px-6 sm:py-3">
         {/* Brand / Logo */}
         <Link
           href={`/${locale}`}
-          className="group flex items-center gap-3 transition-opacity hover:opacity-95 shrink-0"
+          className="group flex min-w-0 items-center gap-2 transition-opacity hover:opacity-95 sm:gap-3"
         >
-          <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-full border border-primary/20 bg-primary/10 p-0.5 shadow-sm sm:h-12 sm:w-12">
+          <div className="relative size-9 shrink-0 overflow-hidden rounded-full border border-primary/20 bg-primary/10 p-0.5 shadow-sm sm:size-12">
             <Image
               src="/logo.webp"
               alt="Institute Logo"
@@ -151,11 +151,11 @@ export function InstitutionalHeader({ locale }: InstitutionalHeaderProps) {
               className="h-full w-full object-contain"
             />
           </div>
-          <div className="flex flex-col text-start">
-            <span className="text-xs font-bold leading-tight tracking-tight text-foreground sm:text-sm md:text-base">
+          <div className="flex min-w-0 flex-col text-start">
+            <span className="text-xs font-bold leading-tight wrap-anywhere text-foreground sm:text-sm md:text-base">
               {isAr ? INSTITUTE_INFO.nameAr : INSTITUTE_INFO.nameEn}
             </span>
-            <span className="text-[10px] font-semibold text-primary sm:text-xs">
+            <span className="hidden text-xs font-semibold text-primary sm:inline">
               {isAr ? 'طريق مصر إسكندرية الصحراوي - ك 47 | محافظة البحيرة' : 'Cairo-Alex Desert Rd, Km 47 | Beheira'}
             </span>
           </div>
@@ -168,12 +168,12 @@ export function InstitutionalHeader({ locale }: InstitutionalHeaderProps) {
             type="button"
             onClick={handleLanguageToggle}
             disabled={isLanguageChanging}
-            className="flex items-center gap-1.5 rounded-squircle border border-border/80 bg-muted/40 px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:border-primary hover:bg-muted hover:text-primary disabled:cursor-wait disabled:opacity-75 cursor-pointer"
+            className="flex size-11 items-center justify-center gap-1.5 rounded-squircle border border-border/80 bg-muted/40 text-xs font-semibold text-foreground transition-colors hover:border-primary hover:bg-muted hover:text-primary disabled:cursor-wait disabled:opacity-75 cursor-pointer sm:h-auto sm:w-auto sm:px-2.5 sm:py-1.5"
             title={isAr ? 'Switch to English' : 'التحويل إلى اللغة العربية'}
             aria-label={isAr ? 'Switch to English' : 'التحويل إلى اللغة العربية'}
           >
             <Globe className="h-3.5 w-3.5" />
-            <span>{isAr ? 'English' : 'عربي'}</span>
+            <span className="hidden sm:inline">{isAr ? 'English' : 'عربي'}</span>
           </button>
 
           {/* Primary Portal CTA */}
@@ -192,9 +192,10 @@ export function InstitutionalHeader({ locale }: InstitutionalHeaderProps) {
           <button
             type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-squircle border border-border bg-muted/40 text-foreground transition-colors hover:bg-muted lg:hidden"
+            className="inline-flex size-11 items-center justify-center rounded-squircle border border-border bg-muted/40 text-foreground transition-colors hover:bg-muted lg:hidden"
             aria-label={isAr ? 'فتح القائمة الرئيسية' : 'Open Main Navigation'}
             aria-expanded={mobileMenuOpen}
+            aria-controls="public-mobile-navigation"
           >
             {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
@@ -203,7 +204,7 @@ export function InstitutionalHeader({ locale }: InstitutionalHeaderProps) {
 
       {/* Mobile Menu Dropdown */}
       {mobileMenuOpen && (
-        <div className="border-b border-border bg-background/98 px-4 pb-6 pt-3 shadow-lg backdrop-blur-xl lg:hidden">
+        <nav id="public-mobile-navigation" className="max-h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain border-b border-border bg-background/98 px-4 pb-6 pt-3 shadow-lg backdrop-blur-xl lg:hidden">
           <div className="flex flex-col gap-1.5">
             {navLinks.map((link) => {
               const href = isHomePage ? `#${link.section}` : link.href;
@@ -218,8 +219,9 @@ export function InstitutionalHeader({ locale }: InstitutionalHeaderProps) {
                 <Link
                   key={link.href}
                   href={href}
+                  onClick={() => setMobileMenuOpen(false)}
                   className={cn(
-                    'rounded-squircle px-3 py-2 text-sm font-semibold transition-colors',
+                    'flex min-h-11 items-center rounded-squircle px-3 py-2 text-sm font-semibold transition-colors',
                     isActive
                       ? 'bg-primary/10 font-bold text-primary border border-primary/20'
                       : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -242,7 +244,7 @@ export function InstitutionalHeader({ locale }: InstitutionalHeaderProps) {
               </Button>
             </div>
           </div>
-        </div>
+        </nav>
       )}
     </header>
 

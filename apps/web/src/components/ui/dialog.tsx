@@ -87,7 +87,7 @@ const DialogHeader = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "shrink-0 flex flex-col space-y-1.5 border-b border-border/70 bg-background/60 px-6 pt-5 pb-4 pe-12 text-center sm:text-start rtl:sm:text-right",
+      "shrink-0 flex flex-col space-y-1.5 border-b border-border/70 bg-background/60 px-4 pt-4 pb-3 pe-16 text-start sm:px-6 sm:pt-5 sm:pb-4 sm:pe-12",
       className,
     )}
     {...props}
@@ -101,7 +101,7 @@ const DialogBody = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "flex-1 overflow-y-auto px-6 py-4 space-y-4 min-h-0",
+      "flex-1 overflow-y-auto overscroll-contain px-4 py-4 space-y-4 min-h-0 sm:px-6",
       className,
     )}
     {...props}
@@ -115,7 +115,7 @@ const DialogFooter = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "shrink-0 flex flex-col-reverse gap-2 border-t border-border/70 bg-background/80 backdrop-blur-xs px-6 py-3.5 sm:flex-row sm:items-center sm:justify-end rtl:sm:justify-start",
+      "shrink-0 flex flex-wrap items-center justify-end gap-2 border-t border-border/70 bg-background/80 backdrop-blur-xs px-4 py-3 sm:px-6 sm:py-3.5 rtl:sm:justify-start",
       stripWrapperMarginClasses(className),
     )}
     {...props}
@@ -263,13 +263,13 @@ const DialogContent = React.forwardRef<
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 flex w-[calc(100%-1.5rem)] sm:w-full max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col gap-0 p-0 overflow-hidden border border-border/80 bg-card shadow-2xl duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] rounded-2xl sm:rounded-2xl max-h-[90vh] min-w-0",
+          "fixed left-1/2 top-1/2 z-50 flex w-[calc(100%-1.5rem)] sm:w-full max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col gap-0 p-0 overflow-hidden border border-border/80 bg-card shadow-2xl duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] rounded-2xl max-h-[90dvh] min-w-0",
           contentClassName,
         )}
         {...props}
       >
         {isExplicitFlush ? children : partitionDialogChildren(children)}
-        <DialogPrimitive.Close className="absolute end-4 top-4 z-30 flex size-8 items-center justify-center rounded-squircle text-muted-foreground opacity-80 ring-offset-background transition-all hover:bg-muted/60 hover:text-foreground hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none cursor-pointer">
+        <DialogPrimitive.Close className="absolute end-2 top-2 z-30 flex size-11 items-center justify-center rounded-squircle text-muted-foreground opacity-80 ring-offset-background transition-all hover:bg-muted/60 hover:text-foreground hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none cursor-pointer sm:end-4 sm:top-4 sm:size-8">
           <X className="h-4 w-4" />
           <span className="sr-only">Close</span>
         </DialogPrimitive.Close>

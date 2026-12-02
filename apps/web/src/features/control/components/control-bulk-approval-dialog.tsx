@@ -44,6 +44,7 @@ import {
   type BulkApprovalPreviewRow,
   type BulkApprovalResultRow,
 } from "../api";
+import type { ControlCourseSummary } from "../types";
 
 import { ControlReviewCounts } from "./control-review-counts";
 
@@ -116,8 +117,10 @@ export function ControlBulkApprovalDialog({
   semester,
   component,
   courseIds,
+  fixedSelection,
   canApprove,
   canApproveFinal,
+  onApproved,
   onClose,
 }: {
   locale: string;
@@ -125,8 +128,10 @@ export function ControlBulkApprovalDialog({
   semester: Semester;
   component: ControlComponentKey;
   courseIds: string[];
+  fixedSelection?: ControlCourseSummary[];
   canApprove: boolean;
   canApproveFinal: boolean;
+  onApproved?: (courseIds: string[]) => void;
   onClose: () => void;
 }) {
   const isAr = locale === "ar";
@@ -154,9 +159,9 @@ export function ControlBulkApprovalDialog({
   const courses = useQuery({
     queryKey: controlKeys.courses(term.academicYear, term.semester),
     queryFn: () => listControlCourses(term),
-    enabled: Boolean(term.academicYear),
+    enabled: !fixedSelection && Boolean(term.academicYear),
   });
-  const courseList = courses.data?.items ?? [];
+  const courseList = fixedSelection ?? courses.data?.items ?? [];
   const courseNames = new Map(
     courseList.map((course) => [
       course.courseId,
@@ -220,6 +225,17 @@ export function ControlBulkApprovalDialog({
       }
       return results;
     },
+    onSuccess: (results) => {
+      if (!fixedSelection || !onApproved) return;
+      const approvedIds = new Set(
+        results.filter((row) => row.approved).map((row) => row.sheetId),
+      );
+      onApproved(
+        ready
+          .filter((row) => approvedIds.has(row.sheetId))
+          .map((row) => row.courseId),
+      );
+    },
     onSettled: () =>
       void queryClient.invalidateQueries({ queryKey: controlKeys.all }),
   });
@@ -243,9 +259,11 @@ export function ControlBulkApprovalDialog({
             {isAr ? "اعتماد الكشوف جماعيًا" : "Bulk sheet approval"}
           </DialogTitle>
           <DialogDescription>
-            {isAr
-              ? "اختر المقررات والمكوّنات، ثم راجع الكشوف الجاهزة قبل تأكيد الاعتماد."
-              : "Select courses and components, then review eligible sheets before confirming."}
+            {fixedSelection
+              ? `${text(component)} · ${text(semester)} · ${academicYear}`
+              : isAr
+                ? "اختر المقررات والمكوّنات، ثم راجع الكشوف الجاهزة قبل تأكيد الاعتماد."
+                : "Select courses and components, then review eligible sheets before confirming."}
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
@@ -300,169 +318,196 @@ export function ControlBulkApprovalDialog({
             </>
           ) : (
             <>
-              <div className="grid grid-cols-2 items-end gap-3">
-                <AcademicYearSelect
-                  value={term.academicYear}
-                  disabled={busy}
-                  onChange={(value) =>
-                    updateTerm({ ...term, academicYear: value })
-                  }
-                />
-                <Select
-                  value={term.semester}
-                  disabled={busy}
-                  onValueChange={(value) =>
-                    updateTerm({ ...term, semester: value as Semester })
-                  }
+              {fixedSelection ? (
+                <ul
+                  className="max-h-52 space-y-2 overflow-y-auto"
+                  aria-label={isAr ? "المقررات المحددة" : "Selected courses"}
                 >
-                  <SelectTrigger aria-label={isAr ? "الترم" : "Semester"}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent dir={dir}>
-                    {SEMESTER_VALUES.map((value) => (
-                      <SelectItem key={value} value={value}>
-                        {text(value)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <fieldset
-                disabled={busy}
-                className="flex flex-wrap gap-3 rounded-xl border p-3"
-              >
-                <legend className="px-1 text-sm font-semibold">
-                  {isAr ? "المكوّنات" : "Components"}
-                </legend>
-                {enabledComponents.map((key) => (
-                  <label key={key} className="flex items-center gap-2 text-sm">
-                    <Checkbox
-                      checked={components.includes(key)}
-                      onCheckedChange={(checked) =>
-                        setComponents((current) =>
-                          checked === true
-                            ? [...current, key]
-                            : current.filter((value) => value !== key),
-                        )
+                  {selectedInTerm.map((id) => (
+                    <li
+                      key={id}
+                      className="rounded-squircle border px-3 py-2 text-sm wrap-anywhere"
+                    >
+                      <bdi>{courseNames.get(id)}</bdi>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 items-end gap-3">
+                    <AcademicYearSelect
+                      value={term.academicYear}
+                      disabled={busy}
+                      onChange={(value) =>
+                        updateTerm({ ...term, academicYear: value })
                       }
                     />
-                    {text(key)}
-                  </label>
-                ))}
-              </fieldset>
-              <div className="space-y-3 rounded-xl border p-3">
-                <div className="grid gap-2 sm:grid-cols-[1fr_10rem]">
-                  <Input
-                    aria-label={isAr ? "البحث عن مقرر" : "Find a course"}
-                    placeholder={
-                      isAr
-                        ? "ابحث بكود المقرر أو اسمه"
-                        : "Search by course code or name"
-                    }
-                    value={search}
+                    <Select
+                      value={term.semester}
+                      disabled={busy}
+                      onValueChange={(value) =>
+                        updateTerm({ ...term, semester: value as Semester })
+                      }
+                    >
+                      <SelectTrigger aria-label={isAr ? "الترم" : "Semester"}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent dir={dir}>
+                        {SEMESTER_VALUES.map((value) => (
+                          <SelectItem key={value} value={value}>
+                            {text(value)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <fieldset
                     disabled={busy}
-                    onChange={(event) => setSearch(event.target.value)}
-                  />
-                  <Select
-                    value={level}
-                    onValueChange={setLevel}
-                    disabled={busy}
+                    className="flex flex-wrap gap-3 rounded-xl border p-3"
                   >
-                    <SelectTrigger aria-label={isAr ? "المستوى" : "Level"}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent dir={dir}>
-                      <SelectItem value="all">
-                        {isAr ? "كل المستويات" : "All levels"}
-                      </SelectItem>
-                      {COURSE_LEVEL_VALUES.map((value) => (
-                        <SelectItem key={value} value={value}>
-                          {isAr ? `المستوى ${value}` : `Level ${value}`}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span>
-                    {isAr
-                      ? `المقررات المحددة (${selectedInTerm.length})`
-                      : `Selected courses (${selectedInTerm.length})`}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy || filtered.length === 0}
-                    onClick={() =>
-                      setSelected((current) => [
-                        ...new Set([
-                          ...current,
-                          ...filtered.map((course) => course.courseId),
-                        ]),
-                      ])
-                    }
-                  >
-                    {isAr ? "تحديد المعروض" : "Select visible"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy || selected.length === 0}
-                    onClick={() => setSelected([])}
-                  >
-                    {isAr ? "مسح التحديد" : "Clear selection"}
-                  </Button>
-                </div>
-                {courses.isError && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => void courses.refetch()}
-                  >
-                    {isAr ? "إعادة تحميل المقررات" : "Retry loading courses"}
-                  </Button>
-                )}
-                {courses.isLoading ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <div className="max-h-56 space-y-2 overflow-y-auto">
-                    {filtered.length === 0 && !courses.isError && (
-                      <p className="text-sm text-muted-foreground">
-                        {isAr ? "لا توجد مقررات مطابقة" : "No matching courses"}
-                      </p>
-                    )}
-                    {filtered.map((course) => (
+                    <legend className="px-1 text-sm font-semibold">
+                      {isAr ? "المكوّنات" : "Components"}
+                    </legend>
+                    {enabledComponents.map((key) => (
                       <label
-                        key={course.courseId}
-                        className="flex items-center gap-2 rounded-lg border p-2 text-sm"
+                        key={key}
+                        className="flex items-center gap-2 text-sm"
                       >
                         <Checkbox
-                          disabled={busy}
-                          checked={selected.includes(course.courseId)}
+                          checked={components.includes(key)}
                           onCheckedChange={(checked) =>
-                            setSelected((current) =>
+                            setComponents((current) =>
                               checked === true
-                                ? [...current, course.courseId]
-                                : current.filter(
-                                    (id) => id !== course.courseId,
-                                  ),
+                                ? [...current, key]
+                                : current.filter((value) => value !== key),
                             )
                           }
                         />
-                        <bdi>{courseNames.get(course.courseId)}</bdi>
+                        {text(key)}
                       </label>
                     ))}
+                  </fieldset>
+                  <div className="space-y-3 rounded-xl border p-3">
+                    <div className="grid gap-2 sm:grid-cols-[1fr_10rem]">
+                      <Input
+                        aria-label={isAr ? "البحث عن مقرر" : "Find a course"}
+                        placeholder={
+                          isAr
+                            ? "ابحث بكود المقرر أو اسمه"
+                            : "Search by course code or name"
+                        }
+                        value={search}
+                        disabled={busy}
+                        onChange={(event) => setSearch(event.target.value)}
+                      />
+                      <Select
+                        value={level}
+                        onValueChange={setLevel}
+                        disabled={busy}
+                      >
+                        <SelectTrigger aria-label={isAr ? "المستوى" : "Level"}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent dir={dir}>
+                          <SelectItem value="all">
+                            {isAr ? "كل المستويات" : "All levels"}
+                          </SelectItem>
+                          {COURSE_LEVEL_VALUES.map((value) => (
+                            <SelectItem key={value} value={value}>
+                              {isAr ? `المستوى ${value}` : `Level ${value}`}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span>
+                        {isAr
+                          ? `المقررات المحددة (${selectedInTerm.length})`
+                          : `Selected courses (${selectedInTerm.length})`}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy || filtered.length === 0}
+                        onClick={() =>
+                          setSelected((current) => [
+                            ...new Set([
+                              ...current,
+                              ...filtered.map((course) => course.courseId),
+                            ]),
+                          ])
+                        }
+                      >
+                        {isAr ? "تحديد المعروض" : "Select visible"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy || selected.length === 0}
+                        onClick={() => setSelected([])}
+                      >
+                        {isAr ? "مسح التحديد" : "Clear selection"}
+                      </Button>
+                    </div>
+                    {courses.isError && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => void courses.refetch()}
+                      >
+                        {isAr
+                          ? "إعادة تحميل المقررات"
+                          : "Retry loading courses"}
+                      </Button>
+                    )}
+                    {courses.isLoading ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <div className="max-h-56 space-y-2 overflow-y-auto">
+                        {filtered.length === 0 && !courses.isError && (
+                          <p className="text-sm text-muted-foreground">
+                            {isAr
+                              ? "لا توجد مقررات مطابقة"
+                              : "No matching courses"}
+                          </p>
+                        )}
+                        {filtered.map((course) => (
+                          <label
+                            key={course.courseId}
+                            className="flex items-center gap-2 rounded-lg border p-2 text-sm"
+                          >
+                            <Checkbox
+                              disabled={busy}
+                              checked={selected.includes(course.courseId)}
+                              onCheckedChange={(checked) =>
+                                setSelected((current) =>
+                                  checked === true
+                                    ? [...current, course.courseId]
+                                    : current.filter(
+                                        (id) => id !== course.courseId,
+                                      ),
+                                )
+                              }
+                            />
+                            <bdi>{courseNames.get(course.courseId)}</bdi>
+                          </label>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                </>
+              )}
               <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-muted/20 p-3">
                 <Checkbox
                   className="mt-0.5"
                   checked={allowMissing}
                   disabled={busy}
-                  onCheckedChange={(checked) => setAllowMissing(checked === true)}
+                  onCheckedChange={(checked) =>
+                    setAllowMissing(checked === true)
+                  }
                 />
                 <span className="space-y-1 text-sm">
                   <span className="block font-medium">
@@ -529,7 +574,13 @@ export function ControlBulkApprovalDialog({
               disabled={busy}
               onClick={() => preview.reset()}
             >
-              {isAr ? "تعديل الاختيار" : "Edit selection"}
+              {fixedSelection
+                ? isAr
+                  ? "تعديل خيارات الاعتماد"
+                  : "Edit approval options"
+                : isAr
+                  ? "تعديل الاختيار"
+                  : "Edit selection"}
             </Button>
           )}
           <Button

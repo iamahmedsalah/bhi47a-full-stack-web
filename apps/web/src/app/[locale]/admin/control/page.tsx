@@ -159,7 +159,9 @@ function ControlHomeContent() {
   const [staffAccessTarget, setStaffAccessTarget] =
     useState<ControlCourseSummary | null>(null);
   const [bulkLockOpen, setBulkLockOpen] = useState(false);
-  const [bulkApprovalOpen, setBulkApprovalOpen] = useState(false);
+  const [bulkApprovalScope, setBulkApprovalScope] = useState<
+    { mode: "all" } | { mode: "selected"; courses: ControlCourseSummary[] } | null
+  >(null);
   const [bulkSubmit, setBulkSubmit] = useState<{
     action: BulkSubmitAction;
     component: ControlComponentKey;
@@ -272,6 +274,19 @@ function ControlHomeContent() {
     selectedCourses.some((course) =>
       getBulkSubmitTarget(course, component, "SUBMIT_APPROVAL"),
     );
+  const approvalReadyCount = (component === "final"
+    ? caps?.canApproveFinal
+    : caps?.canApprove)
+    ? selectedCourses.filter((course) =>
+        course.components.some(
+          (sheet) =>
+            sheet.key === component &&
+            sheet.sheetId &&
+            sheet.workflowState === "PENDING_APPROVAL" &&
+            !sheet.locked,
+        ),
+      ).length
+    : 0;
 
   const columns = useMemo<ColumnDef<ControlCourseSummary>[]>(
     () => [
@@ -883,7 +898,7 @@ function ControlHomeContent() {
             : undefined}
           petitionCount={totalPetitionNotifications}
           onBulkLock={caps?.canLock || caps?.canUnlock ? () => setBulkLockOpen(true) : undefined}
-          onBulkApprove={caps?.canApprove || caps?.canApproveFinal ? () => setBulkApprovalOpen(true) : undefined}
+          onBulkApprove={caps?.canApprove || caps?.canApproveFinal ? () => setBulkApprovalScope({ mode: "all" }) : undefined}
         />
 
         <FilterBar
@@ -992,18 +1007,29 @@ function ControlHomeContent() {
           </div>
         </FilterBar>
 
-        {selectedCourses.length > 0 &&
-          (caps?.canLock ||
-            caps?.canUnlock ||
-            caps?.canSubmit ||
-            caps?.canSubmitApproval) && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/10 px-4 py-2.5 text-xs">
+        {selectedCourses.length > 0 && (
+            <div className="flex flex-col gap-2 rounded-squircle border border-primary/30 bg-primary/10 p-3 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
               <span className="font-bold text-foreground">
                 {isAr
                   ? `تم تحديد ${selectedCourses.length} مقرر دراسي`
                   : `${selectedCourses.length} course(s) selected`}
               </span>
-              <div className="flex flex-wrap items-center gap-2 rtl:mr-auto ltr:order-first">
+              <div className="flex min-w-0 flex-wrap items-center gap-2 self-end rtl:sm:mr-auto ltr:sm:order-first">
+                {approvalReadyCount > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="gap-1.5 font-bold"
+                    onClick={() =>
+                      setBulkApprovalScope({ mode: "selected", courses: selectedCourses })
+                    }
+                  >
+                    <ShieldCheck aria-hidden="true" />
+                    {isAr
+                      ? `اعتماد المحدد (${approvalReadyCount})`
+                      : `Approve selected (${approvalReadyCount})`}
+                  </Button>
+                )}
                 {canSendSelectedForReview && (
                   <Button
                     type="button"
@@ -1049,7 +1075,7 @@ function ControlHomeContent() {
                     <Lock className="size-3.5" />
                     <span>
                       {isAr
-                        ? "قفل / فك قفل المقررات المحددة (ميدتيرم / أعمال سنة / فاينل)"
+                        ? "قفل / فك قفل المحدد"
                         : "Lock / Unlock Selected Courses"}
                     </span>
                   </Button>
@@ -1087,6 +1113,12 @@ function ControlHomeContent() {
         ) : (
           <DataTableShell
             columns={columns}
+            mobileCourseList
+            selectionLabels={{
+              all: isAr ? "تحديد كل المقررات الظاهرة" : "Select all visible courses",
+              row: (course) => isAr ? `تحديد المقرر ${course.code}` : `Select course ${course.code}`,
+              details: (course) => isAr ? `تفاصيل المقرر ${course.code}` : `Details for course ${course.code}`,
+            }}
             data={filteredItems}
             keyExtractor={(item) => item.courseId}
             isError={isError}
@@ -1111,16 +1143,24 @@ function ControlHomeContent() {
           />
         )}
 
-        {bulkApprovalOpen && (caps?.canApprove || caps?.canApproveFinal) && (
+        {bulkApprovalScope && (caps?.canApprove || caps?.canApproveFinal) && (
           <ControlBulkApprovalDialog
             locale={locale}
             academicYear={academicYear}
             semester={semester}
             component={component}
-            courseIds={selectedKeys}
+            courseIds={bulkApprovalScope.mode === "selected"
+              ? bulkApprovalScope.courses.map((course) => course.courseId)
+              : selectedKeys}
+            fixedSelection={bulkApprovalScope.mode === "selected" ? bulkApprovalScope.courses : undefined}
             canApprove={Boolean(caps?.canApprove)}
             canApproveFinal={Boolean(caps?.canApproveFinal)}
-            onClose={() => setBulkApprovalOpen(false)}
+            onApproved={(courseIds) =>
+              setSelectedKeys((current) =>
+                current.filter((id) => !courseIds.includes(id)),
+              )
+            }
+            onClose={() => setBulkApprovalScope(null)}
           />
         )}
 

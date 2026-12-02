@@ -160,15 +160,15 @@ export default function StudentHeader() {
 
   return (
     <>
-      <header className="z-30 bg-card/90 backdrop-blur-xl border border-white/10 shadow-2xl p-3 sm:p-4 rounded-2xl mx-3 mt-3 md:mx-6 md:mt-6 flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4">
+      <header className="z-30 bg-card/90 backdrop-blur-xl border border-white/10 shadow-2xl min-w-0 rounded-2xl mx-3 mt-3 flex flex-col justify-between gap-2.5 p-2.5 sm:p-4 md:mx-6 md:mt-6 lg:flex-row lg:items-center lg:gap-4">
         {/* Right/Start section: Logo & Institute Name */}
-        <div className="flex items-center gap-3 min-w-0 md:flex-1">
+        <div className="flex min-w-0 items-center gap-2.5 lg:flex-1 lg:gap-3">
           <Image
             src="https://res.cloudinary.com/dkocrxpu4/image/upload/w_112,h_112,c_limit,f_auto,q_auto/v1770685642/logo_k8bbtk.webp"
             alt={isAr ? 'شعار المعهد' : 'Institute Logo'}
             width={44}
             height={44}
-            className="object-contain rounded shrink-0"
+            className="size-9 shrink-0 rounded object-contain sm:size-11"
             priority
           />
           <div className="text-start min-w-0 flex-1">
@@ -190,7 +190,7 @@ export default function StudentHeader() {
             id="student-navigation-trigger"
             type="button"
             onClick={() => setMobileOpen(true)}
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-squircle border border-white/10 bg-card/95 text-foreground md:hidden"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-squircle border border-white/10 bg-card/95 text-foreground lg:hidden"
             aria-label={tNav('openNavigation')}
             aria-expanded={mobileOpen}
             aria-controls="student-mobile-navigation"
@@ -201,9 +201,9 @@ export default function StudentHeader() {
         </div>
 
         {/* Left/End section: Controls bar */}
-        <div className="flex items-center justify-end gap-2 sm:gap-3 w-full md:w-auto pt-2.5 border-t border-white/10 md:border-t-0 md:pt-0">
-          <div className="flex items-center gap-2">
-            <div className="h-6 w-[1px] bg-white/10 hidden md:block" />
+        <div className="flex w-full min-w-0 items-center justify-end gap-2 border-t border-white/10 pt-2 sm:gap-3 lg:w-auto lg:border-t-0 lg:pt-0">
+          <div className="portal-header-actions flex items-center gap-2">
+            <div className="h-6 w-[1px] bg-white/10 hidden lg:block" />
             <LangToggle hideLabel />
             <Themes />
 
