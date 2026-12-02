@@ -310,17 +310,17 @@ export function CourseEnrolledStudentsDialog({
             <>
               {/* Desktop & Tablet Table View (hidden on very small mobile) */}
               <div className="hidden sm:block overflow-x-auto rounded-xl border border-border/80 bg-background/50">
-                <table className="w-full text-xs text-start border-collapse">
-                  <thead>
-                    <tr className="border-b border-border/80 bg-secondary/30 text-muted-foreground">
-                      <th className="py-2.5 px-3 font-semibold text-center w-12">#</th>
-                      <th className="py-2.5 px-3 font-semibold text-start w-32">{isAr ? 'كود الطالب' : 'Student Code'}</th>
-                      <th className="py-2.5 px-3 font-semibold text-start">{isAr ? 'اسم الطالب' : 'Student Name'}</th>
-                      <th className="py-2.5 px-3 font-semibold text-center w-28">{isAr ? 'المستوى' : 'Level'}</th>
-                      <th className="py-2.5 px-3 font-semibold text-center w-36">{isAr ? 'تاريخ التسجيل' : 'Enrolled At'}</th>
+                <table role="table" className="admin-record-table w-full text-xs text-start border-collapse">
+                  <thead role="rowgroup">
+                    <tr role="row" className="border-b border-border/80 bg-secondary/30 text-muted-foreground">
+                      <th role="columnheader" scope="col" className="py-2.5 px-3 font-semibold text-center w-12">#</th>
+                      <th role="columnheader" scope="col" className="py-2.5 px-3 font-semibold text-start w-32">{isAr ? 'كود الطالب' : 'Student Code'}</th>
+                      <th role="columnheader" scope="col" className="py-2.5 px-3 font-semibold text-start">{isAr ? 'اسم الطالب' : 'Student Name'}</th>
+                      <th role="columnheader" scope="col" className="py-2.5 px-3 font-semibold text-center w-28">{isAr ? 'المستوى' : 'Level'}</th>
+                      <th role="columnheader" scope="col" className="py-2.5 px-3 font-semibold text-center w-36">{isAr ? 'تاريخ التسجيل' : 'Enrolled At'}</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border/60">
+                  <tbody role="rowgroup" className="divide-y divide-border/60">
                     {paginatedStudents.map((student, idx) => {
                       const globalIndex = (safeCurrentPage - 1) * PAGE_SIZE + idx + 1;
                       const regDate = student.enrolledAt
@@ -331,25 +331,25 @@ export function CourseEnrolledStudentsDialog({
                         : '—';
 
                       return (
-                        <tr
+                        <tr role="row"
                           key={student.registrationId || student.studentId || idx}
                           className="hover:bg-secondary/20 transition-colors"
                         >
-                          <td className="py-2.5 px-3 text-center text-muted-foreground font-mono">
+                          <td role="cell" data-record-cell="field" data-record-label="#" className="py-2.5 px-3 text-center text-muted-foreground font-mono">
                             {globalIndex}
                           </td>
-                          <td className="py-2.5 px-3 font-mono font-bold text-foreground">
+                          <td role="cell" data-record-cell="field" data-record-label={isAr ? 'كود الطالب' : 'Student Code'} className="py-2.5 px-3 font-mono font-bold text-foreground">
                             <bdi dir="ltr">{student.studentCode}</bdi>
                           </td>
-                          <td className="py-2.5 px-3 font-semibold text-foreground">
+                          <td role="cell" data-record-cell="identity" className="py-2.5 px-3 font-semibold text-foreground">
                             {isAr ? student.nameAr || student.name : student.name}
                           </td>
-                          <td className="py-2.5 px-3 text-center">
+                          <td role="cell" data-record-cell="field" data-record-label={isAr ? 'المستوى' : 'Level'} className="py-2.5 px-3 text-center">
                             <span className="inline-flex rounded-md border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                               {student.level ? (isAr ? `فرقة ${student.level}` : `L${student.level}`) : '—'}
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 text-center text-muted-foreground font-mono text-[11px]">
+                          <td role="cell" data-record-cell="field" data-record-label={isAr ? 'تاريخ التسجيل' : 'Enrolled At'} className="py-2.5 px-3 text-center text-muted-foreground font-mono text-[11px]">
                             {regDate}
                           </td>
                         </tr>

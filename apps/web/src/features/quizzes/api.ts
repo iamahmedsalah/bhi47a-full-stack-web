@@ -334,6 +334,11 @@ export async function recordQuizExit(
   return res.data;
 }
 
+export async function getMyQuizSubmission(quizId: string, signal: AbortSignal) {
+  const response = await api.get<SubmitQuizResult | null>(`/students/me/quizzes/${quizId}/submission`, { signal });
+  return response.data;
+}
+
 export async function submitQuiz(quizId: string, payload: SubmitQuizPayload) {
   const res = await api.post<SubmitQuizResult>(
     `/students/me/quizzes/${quizId}/submit`,

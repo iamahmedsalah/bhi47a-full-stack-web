@@ -125,8 +125,10 @@ for (const isArabic of [false, true])
     const rows = [...body.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)];
     assert.equal(rows.length, 2);
     for (const [, row] of rows) {
-      const cells = [...row.matchAll(/<td\b[^>]*>[\s\S]*?<\/td>/g)];
+      const allCells = [...row.matchAll(/<td\b[^>]*>[\s\S]*?<\/td>/g)];
+      const cells = allCells.filter(([cell]) => !cell.includes('data-record-cell="details"'));
       assert.equal(cells.length, 8);
+      assert.equal(allCells.length - cells.length, 1, "One mobile details cell accompanies the desktop data columns");
       assert.equal(
         row.replace(/<td\b[^>]*>[\s\S]*?<\/td>/g, "").trim(),
         "",
@@ -144,5 +146,7 @@ for (const isArabic of [false, true])
       assert.match(cells[4][0], /<time/);
       assert.match(cells[7][0], /<button/);
     }
-    assert.equal([...html.matchAll(/<th\b/g)].length, 8);
+    const headers = [...html.matchAll(/<th\b[^>]*>/g)];
+    assert.equal(headers.filter(([header]) => !header.includes("admin-record-mobile-only")).length, 8);
+    assert.equal(headers.length, 9, "The details control has a matching mobile column header");
   });

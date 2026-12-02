@@ -18,6 +18,8 @@ function records() {
   const rows: Row[] = [];
   const matches = (row: Row, filter: Row) =>
     Object.entries(filter).every(([key, value]) => {
+      if (key === '$or')
+        return (value as Row[]).some((clause) => matches(row, clause));
       if (value && typeof value === 'object' && '$gt' in value)
         return row[key] > value.$gt;
       if (value && typeof value === 'object' && '$ne' in value)
@@ -41,6 +43,9 @@ function records() {
       }
       if (row) {
         Object.assign(row, update.$set);
+        for (const [key, value] of Object.entries(update.$max ?? {})) {
+          if (row[key] == null || row[key] < (value as Date)) row[key] = value;
+        }
         for (const key of Object.keys(update.$unset ?? {})) delete row[key];
       }
       return Promise.resolve({ matchedCount: row ? 1 : 0 });
@@ -136,8 +141,10 @@ describe('revocable session policy', () => {
     await expect(store.assertActive(token, 'raw')).rejects.toThrow(
       'Session expired due to inactivity',
     );
+    await expect(store.touch(token, 'raw')).resolves.toBeNull();
 
     // Touch slides idleExpiresAt forward (capped at absolute expiresAt)
+    model.rows[0].idleExpiresAt = new Date(Date.now() + 1000);
     const touched = await store.touch(token, 'raw');
     expect(touched).not.toBeNull();
     expect(touched!.idleTimeoutSeconds).toBe(24 * 3600);
@@ -167,6 +174,7 @@ describe('revocable session policy', () => {
     expect(model.rows[0].createdAt).toBe(createdAt);
     expect(model.rows[0].expiresAt).toBe(expiresAt);
     await store.revoke(token, 'raw');
+    await expect(store.touch(token, 'raw')).resolves.toBeNull();
     await expect(store.register(token)).rejects.toThrow(
       'Session revoked or expired',
     );

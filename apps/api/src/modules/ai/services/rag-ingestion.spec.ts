@@ -126,7 +126,7 @@ describe('RagIngestionService', () => {
       RAG_INGESTION_QUEUE,
       RAG_INGEST_SYLLABUS_JOB,
       { courseId, sha256: 'sha256-v1' },
-      expect.any(Function),
+      undefined,
       expect.objectContaining({
         jobId: `rag-syllabus:${courseId}:sha256-v1`,
         attempts: 3,

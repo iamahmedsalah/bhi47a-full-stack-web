@@ -918,6 +918,7 @@ export default function StudentCodesPage({
             </div>
           )}
           <DataTableShell
+            mobileCards={{ identity: "student", summary: ["student","studentCode","level","status"] }}
             columns={columns}
             data={rows}
             keyExtractor={(row) => row.studentCode}

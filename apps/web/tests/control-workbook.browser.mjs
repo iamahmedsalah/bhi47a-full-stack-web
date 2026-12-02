@@ -430,9 +430,11 @@ try {
   await page.getByRole('heading',{name:'نماذج الرصد',exact:true}).waitFor();
   await page.screenshot({path:path.join(output,'arabic-templates.png'),fullPage:true});
   await page.keyboard.press('Escape');
-  await page.getByRole('button',{name:'تقرير الكنترول',exact:true}).click();
-  await page.getByRole('heading',{name:'تقرير الكنترول',exact:true}).waitFor();
   await page.setViewportSize({width:390,height:844});
+  const tools = page.getByRole('button',{name:'المزيد من الأدوات',exact:true});
+  await tools.press('Enter');
+  await page.getByRole('menuitem',{name:'تقرير الكنترول',exact:true}).click();
+  await page.getByRole('heading',{name:'تقرير الكنترول',exact:true}).waitFor();
   await page.screenshot({path:path.join(output,'arabic-reports-mobile.png'),fullPage:true});
   const reportAction=await page.getByRole('dialog').getByRole('button',{name:'تنزيل Excel',exact:true}).boundingBox();
   assert.ok(reportAction && reportAction.y+reportAction.height<=844,'report download stays accessible on mobile');
@@ -447,7 +449,24 @@ try {
   await page.getByRole('textbox',{name:messages.search,exact:true}).fill('');
   await page.setViewportSize({width:390,height:844});
   await assertPassRateLayout(page, arabicRate);
+  for (const width of [320, 360, 390, 430, 768]) {
+    await page.setViewportSize({width,height:844});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `Workbook fits the page at ${width}px`);
+  }
+  await page.setViewportSize({width:320,height:844});
+  const grid = page.locator('[data-control-workbook-viewport]');
+  const scroll = await grid.evaluate((node) => {
+    node.scrollLeft = -(node.scrollWidth - node.clientWidth);
+    const frame = node.getBoundingClientRect();
+    const identity = node.querySelector('tbody [data-workbook-identity="name"]').getBoundingClientRect();
+    const result = { moved: node.scrollLeft < 0, pinned: identity.left >= frame.left && identity.right <= frame.right };
+    node.scrollLeft = 0;
+    return result;
+  });
+  assert.deepEqual(scroll, { moved:true, pinned:true }, 'The grade grid scrolls internally and keeps the student name visible');
+  await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:path.join(output,'arabic-mobile.png'),fullPage:true});
+  await page.setViewportSize({width:1280,height:900});
   for(const row of rows)if(!row.components.midterm)row.components.midterm={studentId:row.studentId,score:10,status:'present',rev:1,isPublished:false};
   rows[1].tuition={isBlocked:true,status:'unpaid'};
   rows[0].tuition={isBlocked:false,status:'paid'};

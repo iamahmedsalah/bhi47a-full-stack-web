@@ -395,7 +395,7 @@ function NotificationsPageContent() {
         ) : logs.length === 0 ? (
           <EmptyState title={tCommon('noData')} />
         ) : (
-          <DataTable rows={logs} columns={columns} />
+          <DataTable mobileCards rows={logs} columns={columns} />
         )}
       </section>
 

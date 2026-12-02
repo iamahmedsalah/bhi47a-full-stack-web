@@ -311,7 +311,7 @@ export function MetricsTable<T extends { _id: string }>({
       )}
       <div className="max-h-[600px] overflow-auto rounded-xl border border-border/60 bg-background/25">
         {rows.length ? (
-          <DataTable
+          <DataTable mobileCards
             rows={visible}
             columns={[selection, ...columns, actions]}
           />

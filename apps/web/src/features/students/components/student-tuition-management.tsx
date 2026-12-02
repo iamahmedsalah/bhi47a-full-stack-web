@@ -4,6 +4,7 @@ import { curriculumDepartmentLabel, PERMISSIONS } from "@student-portal/shared";
 
 import Link from 'next/link';
 import React, { useState } from 'react';
+import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -19,11 +20,16 @@ import {
   FileSpreadsheet,
   RefreshCw,
   Clock,
+  MoreVertical,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { getApiErrorMessage } from '@/lib/api';
 import { downloadFileBlob, EXCEL_MIME_TYPE } from '@/lib/export-utils';
 import { Button } from '@/components/ui/button';
+import { DataTableShell, type ColumnDef } from '@/components/ui/data-table-shell';
+import { TableCell } from '@/components/ui/table';
+import { TableActionButton } from '@/components/ui/table-action-button';
+import { cn } from '@/lib/cn';
 import {
   Select,
   SelectContent,
@@ -169,6 +175,8 @@ export function StudentTuitionManagement({
   const {
     data: listData,
     isLoading: isListLoading,
+    isError: isListError,
+    error: listError,
     isFetching,
     refetch: refetchList,
   } = useQuery<{
@@ -347,19 +355,116 @@ export function StudentTuitionManagement({
   };
 
   // Selection helpers
-  const handleSelectAll = (checked: boolean) => {
-    if (checked) {
-      setSelectedIds(students.map((s) => s._id));
-    } else {
-      setSelectedIds([]);
-    }
-  };
+  const columns: ColumnDef<TuitionStudent>[] = [
+    {
+      key: 'code',
+      header: isAr ? 'كود الطالب' : 'Student code',
+      render: (student) => (
+        <TableCell><bdi className="font-mono text-sm font-medium">{student.studentCode}</bdi></TableCell>
+      ),
+    },
+    {
+      key: 'name',
+      header: isAr ? 'اسم الطالب' : 'Student name',
+      render: (student) => (
+        <TableCell className="font-semibold">
+          <bdi>{isAr ? student.fullNameAr || student.fullName : student.fullName}</bdi>
+          {student.fullNameAr && !isAr && <bdi className="block text-xs text-muted-foreground">{student.fullNameAr}</bdi>}
+        </TableCell>
+      ),
+    },
+    {
+      key: 'academic',
+      header: isAr ? 'المستوى / القسم' : 'Level / Department',
+      render: (student) => (
+        <TableCell>
+          <span>{isAr ? `المستوى ${student.level || 1}` : `Level ${student.level || 1}`}</span>
+          {student.department && <span className="block text-xs text-muted-foreground">{curriculumDepartmentLabel(student.department, locale)}</span>}
+        </TableCell>
+      ),
+    },
+    {
+      key: 'tuition',
+      header: isAr ? 'المصروفات' : 'Tuition',
+      render: (student) => {
+        const tuition = {
+          paid: { label: isAr ? 'مسدد' : 'Paid', tone: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' },
+          exempt: { label: isAr ? 'معفى' : 'Exempt', tone: 'bg-sky-500/10 text-sky-700 dark:text-sky-400' },
+          unpaid: { label: isAr ? 'غير مسدد' : 'Unpaid', tone: 'bg-rose-500/10 text-rose-700 dark:text-rose-400' },
+        };
+        const status = tuition[student.tuitionFeesStatus] ?? tuition.unpaid;
+        return (
+          <TableCell>
+            <span className={cn('inline-flex rounded-squircle px-2 py-1 text-xs font-semibold', status.tone)}>{status.label}</span>
+          </TableCell>
+        );
+      },
+    },
+    {
+      key: 'block',
+      header: isAr ? 'حالة الحساب' : 'Account status',
+      render: (student) => (
+        <TableCell>
+          <span className={cn(
+            'inline-flex items-center gap-1 rounded-squircle px-2 py-1 text-xs font-semibold',
+            student.isBlocked ? 'bg-rose-500/10 text-rose-700 dark:text-rose-400' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+          )}>
+            {student.isBlocked ? <ShieldAlert aria-hidden="true" className="size-4 shrink-0" /> : <ShieldCheck aria-hidden="true" className="size-4 shrink-0" />}
+            {student.isBlocked ? (isAr ? 'محجوب' : 'Blocked') : (isAr ? 'مفعّل' : 'Active')}
+          </span>
+        </TableCell>
+      ),
+    },
+    {
+      key: 'reason',
+      header: isAr ? 'السبب وتاريخ التحديث' : 'Reason / Updated',
+      render: (student) => (
+        <TableCell>
+          {student.isBlocked ? student.blockReason || (isAr ? 'عدم سداد المصروفات' : 'Unpaid tuition') : '—'}
+          {student.hasRecentChange && student.recentChange && (
+            <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground" title={student.recentChange.changedAt}>
+              <Clock aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>{isAr ? `تعديل حديث: ${student.recentChange.performedByName || 'مشرف'}` : `Updated: ${student.recentChange.performedByName || 'Staff'}`}</span>
+            </div>
+          )}
+        </TableCell>
+      ),
+    },
+  ];
 
-  const handleToggleSelectOne = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id],
-    );
-  };
+  if (canWrite) columns.push({
+    key: 'actions',
+    header: isAr ? 'الإجراءات' : 'Actions',
+    render: (student) => (
+      <TableCell>
+        <Menu.Root dir={isAr ? 'rtl' : 'ltr'}>
+          <Menu.Trigger asChild>
+            <TableActionButton aria-label={isAr ? `إجراءات الطالب ${student.studentCode}` : `Actions for student ${student.studentCode}`}>
+              <MoreVertical aria-hidden="true" className="size-4" />
+            </TableActionButton>
+          </Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Content asChild align="end" sideOffset={6}>
+              <div dir={isAr ? 'rtl' : 'ltr'} className="z-50 min-w-36 rounded-xl border bg-popover p-1.5 shadow-lg">
+                <Menu.Item
+                  disabled={toggleStatusMutation.isPending}
+                  onSelect={() => toggleStatusMutation.mutate({
+                    studentId: student._id,
+                    isBlocked: !student.isBlocked,
+                    tuitionFeesStatus: student.isBlocked ? 'paid' : 'unpaid',
+                  })}
+                  className={cn('flex min-h-11 cursor-pointer items-center gap-2 rounded-squircle px-2 py-1 text-sm outline-none data-disabled:opacity-50 data-highlighted:bg-primary/10', !student.isBlocked && 'text-destructive')}
+                >
+                  {student.isBlocked ? <ShieldCheck aria-hidden="true" className="size-4" /> : <ShieldAlert aria-hidden="true" className="size-4" />}
+                  {student.isBlocked ? (isAr ? 'إلغاء الحجب' : 'Unblock') : (isAr ? 'حجب' : 'Block')}
+                </Menu.Item>
+              </div>
+            </Menu.Content>
+          </Menu.Portal>
+        </Menu.Root>
+      </TableCell>
+    ),
+  });
 
   return (
     <div className="space-y-6">
@@ -585,7 +690,7 @@ export function StudentTuitionManagement({
 
       {/* 3. Bulk Action Bar (Visible when rows selected) */}
       {selectedIds.length > 0 && canWrite && (
-        <div className="flex items-center justify-between rounded-xl border border-primary/30 bg-primary/10 p-3 text-xs animate-in fade-in">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/10 p-3 text-xs animate-in fade-in">
           <div className="flex items-center gap-2">
             <span className="font-bold text-primary">
               {isAr
@@ -594,7 +699,7 @@ export function StudentTuitionManagement({
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
@@ -630,216 +735,34 @@ export function StudentTuitionManagement({
         </div>
       )}
 
-      {/* 4. Tuition Table */}
-      <div className="overflow-hidden rounded-2xl border border-border/80 bg-card/60 shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full text-start text-xs">
-            <thead className="border-b border-border/80 bg-secondary/30 font-semibold text-muted-foreground">
-              <tr>
-                {canWrite && (
-                  <th className="w-10 px-3 py-3 text-center">
-                    <input
-                      type="checkbox"
-                      checked={students.length > 0 && selectedIds.length === students.length}
-                      onChange={(e) => handleSelectAll(e.target.checked)}
-                      className="h-3.5 w-3.5 rounded text-primary focus:ring-primary cursor-pointer"
-                    />
-                  </th>
-                )}
-                <th className="px-4 py-3 text-start">{isAr ? 'كود الطالب' : 'Student Code'}</th>
-                <th className="px-4 py-3 text-start">{isAr ? 'اسم الطالب' : 'Student Name'}</th>
-                <th className="px-4 py-3 text-start">{isAr ? 'المستوى / القسم' : 'Level / Dept'}</th>
-                <th className="px-4 py-3 text-start">{isAr ? 'حالة المصروفات' : 'Tuition Status'}</th>
-                <th className="px-4 py-3 text-start">{isAr ? 'حالة الحجب' : 'Block Status'}</th>
-                <th className="px-4 py-3 text-start">{isAr ? 'السبب وتاريخ التحديث' : 'Reason / Updated'}</th>
-                {canWrite && (
-                  <th className="px-4 py-3 text-center">{isAr ? 'إجراء سريع' : 'Quick Action'}</th>
-                )}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {isListLoading ? (
-                <tr>
-                  <td colSpan={canWrite ? 8 : 7} className="py-12 text-center text-muted-foreground">
-                    <Loader2 className="mx-auto h-6 w-6 animate-spin text-primary mb-2" />
-                    <span>{isAr ? 'جاري تحميل سجلات المصروفات...' : 'Loading tuition records...'}</span>
-                  </td>
-                </tr>
-              ) : students.length === 0 ? (
-                <tr>
-                  <td colSpan={canWrite ? 8 : 7} className="py-12 text-center text-muted-foreground">
-                    <CreditCard className="mx-auto h-8 w-8 text-muted-foreground/40 mb-2" />
-                    <p className="text-sm font-semibold">
-                      {isAr ? 'لا توجد سجلات مطابقة للبحث' : 'No matching tuition records found'}
-                    </p>
-                  </td>
-                </tr>
-              ) : (
-                students.map((student) => {
-                  const isSelected = selectedIds.includes(student._id);
-                  const isBlocked = student.isBlocked === true;
-
-                  return (
-                    <tr
-                      key={student._id}
-                      className={`transition-colors hover:bg-secondary/30 ${
-                        isSelected ? 'bg-primary/5' : ''
-                      } ${isBlocked ? 'bg-rose-500/[0.02]' : ''}`}
-                    >
-                      {canWrite && (
-                        <td className="px-3 py-3 text-center">
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => handleToggleSelectOne(student._id)}
-                            className="h-3.5 w-3.5 rounded text-primary focus:ring-primary cursor-pointer"
-                          />
-                        </td>
-                      )}
-
-                      {/* Student Code */}
-                      <td className="px-4 py-3 font-mono font-bold text-foreground">
-                        <span className="bg-secondary/50 px-2 py-0.5 rounded-squircle border border-border/50">
-                          {student.studentCode}
-                        </span>
-                      </td>
-
-                      {/* Full Name */}
-                      <td className="px-4 py-3 font-medium text-foreground">
-                        <div>
-                          <span>{isAr ? student.fullNameAr || student.fullName : student.fullName}</span>
-                          {student.fullNameAr && !isAr && (
-                            <span className="block text-[10px] text-muted-foreground">{student.fullNameAr}</span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Level & Department */}
-                      <td className="px-4 py-3 text-muted-foreground">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-semibold text-foreground">
-                            {isAr ? `المستوى ${student.level || 1}` : `L${student.level || 1}`}
-                          </span>
-                          {student.department && (
-                            <span className="text-[10px] bg-secondary/60 px-1.5 py-0.5 rounded border border-border/40">
-                              {curriculumDepartmentLabel(student.department, locale)}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Tuition Status Badge */}
-                      <td className="px-4 py-3">
-                        {student.tuitionFeesStatus === 'paid' ? (
-                          <span className="inline-flex items-center gap-1 rounded-squircle bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                            {isAr ? 'مسدد المصروفات' : 'Paid'}
-                          </span>
-                        ) : student.tuitionFeesStatus === 'exempt' ? (
-                          <span className="inline-flex items-center gap-1 rounded-squircle bg-sky-500/10 px-2.5 py-1 text-[11px] font-bold text-sky-600 dark:text-sky-400 border border-sky-500/20">
-                            <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
-                            {isAr ? 'معفي من المصروفات' : 'Exempt'}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-squircle bg-rose-500/10 px-2.5 py-1 text-[11px] font-bold text-rose-600 dark:text-rose-400 border border-rose-500/20">
-                            <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-                            {isAr ? 'غير مسدد' : 'Unpaid'}
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Account Block Status */}
-                      <td className="px-4 py-3">
-                        {isBlocked ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-squircle bg-rose-600/15 px-2.5 py-1 text-[11px] font-black text-rose-600 dark:text-rose-400 border border-rose-500/30">
-                            <ShieldAlert className="h-3 w-3 text-rose-500" />
-                            <span>{isAr ? 'محجوب' : 'Blocked'}</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 rounded-squircle bg-emerald-600/15 px-2.5 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                            <ShieldCheck className="h-3 w-3 text-emerald-500" />
-                            <span>{isAr ? 'مفعل' : 'Active'}</span>
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Reason & Date / Recent Audit Info */}
-                      <td className="px-4 py-3 text-[11px] text-muted-foreground">
-                        <div className="space-y-1">
-                          {isBlocked ? (
-                            <span className="text-rose-500/90 font-medium block">
-                              {student.blockReason || (isAr ? 'عدم سداد المصروفات' : 'Unpaid tuition')}
-                            </span>
-                          ) : (
-                            <span className="text-muted-foreground/60 block">—</span>
-                          )}
-
-                          {student.hasRecentChange && student.recentChange && (
-                            <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-medium" title={student.recentChange.changedAt}>
-                              <Clock className="h-2.5 w-2.5 shrink-0" />
-                              <span>
-                                {isAr
-                                  ? `تعديل حديث: ${student.recentChange.performedByName || 'مشرف'}`
-                                  : `Updated: ${student.recentChange.performedByName || 'Staff'}`}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Quick Action Button */}
-                      {canWrite && (
-                        <td className="px-4 py-3 text-center">
-                          {isBlocked ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                toggleStatusMutation.mutate({
-                                  studentId: student._id,
-                                  isBlocked: false,
-                                  tuitionFeesStatus: 'paid',
-                                })
-                              }
-                              disabled={toggleStatusMutation.isPending}
-                              className="h-7 rounded-squircle border-emerald-500/40 text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400 text-[11px] font-bold gap-1 cursor-pointer"
-                            >
-                              <ShieldCheck className="h-3 w-3" />
-                              <span>{isAr ? 'إلغاء الحجب' : 'Unblock'}</span>
-                            </Button>
-                          ) : (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                toggleStatusMutation.mutate({
-                                  studentId: student._id,
-                                  isBlocked: true,
-                                  tuitionFeesStatus: 'unpaid',
-                                })
-                              }
-                              disabled={toggleStatusMutation.isPending}
-                              className="h-7 rounded-squircle border-rose-500/40 text-rose-600 hover:bg-rose-500/10 dark:text-rose-400 text-[11px] font-bold gap-1 cursor-pointer"
-                            >
-                              <ShieldAlert className="h-3 w-3" />
-                              <span>{isAr ? 'حجب' : 'Block'}</span>
-                            </Button>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+      <div className="min-w-0 overflow-hidden rounded-2xl border border-border/80 bg-card/60">
+        <DataTableShell
+          className="rounded-none border-0 shadow-none"
+          columns={columns}
+          data={students}
+          keyExtractor={(student) => student._id}
+          mobileCards={{ identity: 'name', summary: ['name', 'code', 'tuition', 'block'] }}
+          enableSelection={canWrite}
+          selectedKeys={selectedIds}
+          onSelectedKeysChange={setSelectedIds}
+          selectionLabels={{
+            all: isAr ? 'تحديد كل الطلبة' : 'Select all students',
+            row: (student) => isAr ? `تحديد الطالب ${student.studentCode}` : `Select student ${student.studentCode}`,
+            details: (student) => isAr ? `تفاصيل المصروفات ${student.studentCode}` : `Tuition details for ${student.studentCode}`,
+          }}
+          isLoading={isListLoading}
+          isError={isListError}
+          error={listError}
+          loadingMessage={isAr ? 'جاري تحميل سجلات المصروفات…' : 'Loading tuition records…'}
+          emptyMessage={isAr ? 'لا توجد سجلات مطابقة للبحث' : 'No matching tuition records found'}
+          errorMessage={isAr ? 'تعذّر تحميل سجلات المصروفات' : 'Unable to load tuition records'}
+          retryLabel={isAr ? 'إعادة المحاولة' : 'Retry'}
+          onRetry={() => void refetchList()}
+        />
 
         {/* Pagination Footer */}
         {totalPages > 1 && (
-          <div className="flex items-center justify-between border-t border-border/80 px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/80 px-3 py-3 text-sm">
             <span className="text-muted-foreground">
               {isAr
                 ? `صفحة ${page} من ${totalPages} (إجمالي ${totalStudents} طالب)`

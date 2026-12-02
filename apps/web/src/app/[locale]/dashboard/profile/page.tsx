@@ -84,7 +84,7 @@ interface StudentProfile {
 interface GoogleLinkStartResponse {
   googleEmail?: string;
   googleLinkPending?: boolean;
-  emailDeliveryStatus?: 'sent' | 'failed';
+  emailDeliveryStatus?: 'sent' | 'queued' | 'pending' | 'failed';
   devOtp?: string;
   message?: string;
 }

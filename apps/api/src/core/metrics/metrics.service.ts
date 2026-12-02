@@ -153,6 +153,7 @@ export class MetricsService implements OnModuleInit, OnModuleDestroy {
   public readonly httpRequestsTotal: Counter<string>;
   public readonly httpRequestDurationSeconds: Histogram<string>;
   public readonly httpOutcomesTotal: Counter<string>;
+  public readonly queueEventsTotal: Counter<string>;
   public readonly poolCheckoutSeconds: Histogram<string>;
   public readonly poolCheckedOut: Gauge<string>;
   public readonly poolWaiters: Gauge<string>;
@@ -253,6 +254,12 @@ export class MetricsService implements OnModuleInit, OnModuleDestroy {
   constructor(@Optional() private readonly cacheService?: CacheService) {
     this.registry = new Registry();
     this.mongoDiagnostics = new MongoDriverDiagnostics(this.registry);
+    this.queueEventsTotal = new Counter({
+      name: 'student_portal_queue_events_total',
+      help: 'Queue producer and worker outcomes by workload',
+      labelNames: ['queue', 'event'],
+      registers: [this.registry],
+    });
     let previousUtilization = performance.eventLoopUtilization();
     new Gauge({
       name: 'student_portal_nodejs_eventloop_utilization_ratio',
@@ -682,6 +689,7 @@ export class MetricsService implements OnModuleInit, OnModuleDestroy {
         summedDatabaseMs: context.durationSeconds * 1000,
         operationCounts: Object.fromEntries(context.operations),
         queryFingerprints: Object.fromEntries(context.fingerprints),
+        timeline: context.timeline?.spans,
         stageOperations: Object.fromEntries(
           [...context.stages].map(([stage, value]) => [
             stage,

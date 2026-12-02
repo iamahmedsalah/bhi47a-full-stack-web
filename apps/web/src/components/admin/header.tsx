@@ -33,6 +33,9 @@ import {
   Trash2,
   CheckCheck,
   Menu,
+  FileEdit,
+  List,
+  Upload,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { toast } from 'sonner';
@@ -143,10 +146,10 @@ export default function AdminHeader() {
   const { tasks: uploadTasks } = useMaterialUploads();
   const uploadCount = uploadTasks.filter(task => isUploadActive(task) || task.status === 'failed').length;
   const categories = [
-    { id: 'all', label: isAr ? 'الكل' : 'All', allowed: true },
-    { id: 'petitions', label: isAr ? 'الالتماسات' : 'Petitions', allowed: canReadPetitions },
-    { id: 'uploads', label: isAr ? 'رفع الملفات' : 'Uploads', allowed: uploadTasks.length > 0 || allowed(PERMISSIONS.COURSE_MATERIALS_WRITE) },
-    { id: 'sent', label: isAr ? 'الإشعارات المرسلة' : 'Sent notifications', allowed: canReadNotifications },
+    { id: 'all', label: isAr ? 'الكل' : 'All', icon: Inbox, allowed: true },
+    { id: 'petitions', label: isAr ? 'الالتماسات' : 'Petitions', icon: FileEdit, allowed: canReadPetitions },
+    { id: 'uploads', label: isAr ? 'الرفع' : 'Uploads', icon: Upload, allowed: uploadTasks.length > 0 || allowed(PERMISSIONS.COURSE_MATERIALS_WRITE) },
+    { id: 'sent', label: isAr ? 'المرسلة' : 'Sent', icon: Send, allowed: canReadNotifications },
   ] as const;
   const activeCategory = categories.some((item) => item.id === category && item.allowed) ? category : 'all';
   const showSent = canReadNotifications && (activeCategory === 'all' || activeCategory === 'sent');
@@ -234,8 +237,9 @@ export default function AdminHeader() {
           priority
         />
         <div className="text-start min-w-0 flex-1">
-          <h2 className="text-sm md:text-base font-bold text-foreground/90 leading-tight truncate">
-            {isAr ? 'المعهد العالى للعلوم الادارية المتقدمة والحاسبات' : 'Higher Institute for Advanced Administrative Sciences & Computer'}
+          <h2 className="text-sm md:text-base font-bold text-foreground/90 leading-tight">
+            <span className="lg:hidden">{isAr ? 'المعهد العالي للإدارة والحاسبات' : 'Institute of Management & Computing'}</span>
+            <span className="hidden lg:block">{isAr ? 'المعهد العالى للعلوم الادارية المتقدمة والحاسبات' : 'Higher Institute for Advanced Administrative Sciences & Computer'}</span>
           </h2>
           <span className="text-xs text-primary font-semibold flex items-center gap-1.5 mt-0.5">
             <span className="h-1.5 w-1.5 rounded-full bg-primary inline-block" />
@@ -257,7 +261,7 @@ export default function AdminHeader() {
       </div>
 
       {/* Left/End section: language switcher, themes, notifications */}
-      <div className="flex w-full min-w-0 items-center justify-end gap-2 border-t border-white/10 pt-2 sm:gap-3 lg:w-auto lg:border-t-0 lg:pt-0">
+      <div className="flex w-full min-w-0 items-center justify-end gap-2 border-t border-border/70 pt-2 sm:gap-3 lg:w-auto lg:border-t-0 lg:pt-0">
         {/* Action Controls */}
         <div className="portal-header-actions flex items-center gap-2">
           <div className="h-6 w-[1px] bg-white/10 hidden lg:block" />
@@ -277,7 +281,7 @@ export default function AdminHeader() {
               >
                 <Bell className="h-4 w-4" />
                 {notificationBadgeCount > 0 && (
-                  <span className="absolute top-1.5 end-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-primary text-[8px] font-bold text-white animate-pulse z-10">
+                  <span className="absolute top-1 end-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-primary px-0.5 text-[10px] font-bold text-primary-foreground">
                     {notificationBadgeCount > 9 ? '9+' : notificationBadgeCount}
                   </span>
                 )}
@@ -306,17 +310,18 @@ export default function AdminHeader() {
                 </div>
               </SheetHeader>
 
-              <nav aria-label={isAr ? 'أقسام الإشعارات' : 'Notification categories'} className="mb-3 flex flex-wrap gap-1.5">
+              <nav data-admin-tab-strip="" aria-label={isAr ? 'أقسام الإشعارات' : 'Notification categories'} className="mb-3 flex flex-wrap gap-1.5">
                 {categories.filter((item) => item.allowed).map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     aria-pressed={activeCategory === item.id}
                     onClick={() => setCategory(item.id)}
-                    className={cn('rounded-squircle border px-2.5 py-1.5 text-xs font-semibold', activeCategory === item.id
+                    className={cn('inline-flex items-center gap-1.5 rounded-squircle border px-2.5 py-1.5 text-xs font-semibold', activeCategory === item.id
                       ? 'border-primary/40 bg-primary/15 text-primary'
                       : 'border-border text-muted-foreground hover:text-foreground')}
                   >
+                    <item.icon aria-hidden="true" className="size-4" />
                     {item.label}
                   </button>
                 ))}
@@ -325,26 +330,30 @@ export default function AdminHeader() {
               {activeCategory !== 'uploads' && <div className="flex border-b border-border/70 mb-3 text-start">
                 <button
                   type="button"
+                  aria-pressed={activeTab === 'unread'}
                   onClick={() => setActiveTab('unread')}
                   className={cn(
-                    "flex-1 pb-2 text-xs font-bold text-center border-b-2 transition-all cursor-pointer",
+                    "flex min-h-11 flex-1 items-center justify-center gap-1.5 border-b-2 text-sm font-bold transition-all cursor-pointer",
                     activeTab === 'unread'
                       ? "border-primary text-primary"
                       : "border-transparent text-muted-foreground hover:text-foreground"
                   )}
                 >
+                  <Bell aria-hidden="true" className="size-4 shrink-0" />
                   {isAr ? `غير مقروءة (${categoryUnread})` : `Unread (${categoryUnread})`}
                 </button>
                 <button
                   type="button"
+                  aria-pressed={activeTab === 'all'}
                   onClick={() => setActiveTab('all')}
                   className={cn(
-                    "flex-1 pb-2 text-xs font-bold text-center border-b-2 transition-all cursor-pointer",
+                    "flex min-h-11 flex-1 items-center justify-center gap-1.5 border-b-2 text-sm font-bold transition-all cursor-pointer",
                     activeTab === 'all'
                       ? "border-primary text-primary"
                       : "border-transparent text-muted-foreground hover:text-foreground"
                   )}
                 >
+                  <List aria-hidden="true" className="size-4 shrink-0" />
                   {isAr ? `الكل (${categoryTotal})` : `All (${categoryTotal})`}
                 </button>
               </div>}

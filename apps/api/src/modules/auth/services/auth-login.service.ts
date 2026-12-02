@@ -1,3 +1,4 @@
+import { measureDatabaseStage } from '../../../core/metrics/request-query-context';
 import {
   BadRequestException,
   Injectable,
@@ -88,7 +89,9 @@ export class AuthLoginService {
   }
 
   async studentLogin(dto: StudentLoginDto) {
-    await this.assertStudentLoginOpen();
+    await measureDatabaseStage('auth.login.settings', () =>
+      this.assertStudentLoginOpen(),
+    );
     const cleanStudentCode = normalizeArabicNumerals(dto.studentCode);
     const cleanPassword = normalizeArabicNumerals(dto.password);
 
@@ -122,9 +125,9 @@ export class AuthLoginService {
       });
     }
 
-    const isPasswordValid = await this.usersService.validatePassword(
-      user,
-      cleanPassword,
+    const isPasswordValid = await measureDatabaseStage(
+      'auth.login.password',
+      () => this.usersService.validatePassword(user, cleanPassword),
     );
     if (!isPasswordValid) {
       await this.usersService.incrementLoginAttempts(user._id.toString());
@@ -399,15 +402,22 @@ export class AuthLoginService {
         this.configService.get<string>('APP_URL'),
     });
 
-    let emailDeliveryStatus: 'sent' | 'failed' = 'sent';
+    let emailDeliveryStatus: 'sent' | 'queued' | 'pending' | 'failed' =
+      'pending';
     let devOtp: string | undefined;
 
     try {
-      await this.emailsService.send({
-        to: [email],
-        ...emailContent,
-        event: 'google_linking_otp',
-      });
+      const delivery = await this.emailsService.send(
+        {
+          to: [email],
+          ...emailContent,
+          event: 'google_linking_otp',
+        },
+        undefined,
+        updatedUser.googleLinkOtpExpiresAt,
+      );
+      emailDeliveryStatus =
+        delivery.status === 'skipped' ? 'failed' : delivery.status;
     } catch (err) {
       emailDeliveryStatus = 'failed';
       if (this.configService.get<string>('NODE_ENV') !== 'production') {
@@ -423,8 +433,8 @@ export class AuthLoginService {
       devOtp,
       status: 'ready',
       message: isEn
-        ? 'A 6-digit verification code (OTP) was sent to your Google account'
-        : 'تم إرسال رمز التحقق (OTP) إلى بريد Google الخاص بك بنجاح',
+        ? 'Check your Google account for the 6-digit verification code.'
+        : 'تحقق من بريد Google للعثور على رمز التحقق المؤلف من 6 أرقام.',
     };
   }
 

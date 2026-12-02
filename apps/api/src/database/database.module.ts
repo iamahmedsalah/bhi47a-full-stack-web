@@ -189,6 +189,9 @@ const parseDatabaseError = (error: unknown): ParsedDatabaseError => {
             ? maxPoolSize
             : Number(defaultMaxPool),
           maxIdleTimeMS: 300000,
+          ...(configService.get<string>('MONGODB_AUTO_INDEX') === 'false'
+            ? { autoIndex: false, autoCreate: false }
+            : {}),
           monitorCommands: true,
           lookup: customLookup,
           connectionFactory: (connection: mongoose.Connection) => {

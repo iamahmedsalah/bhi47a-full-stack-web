@@ -29,6 +29,7 @@ import { Public, OptionalAuth } from './decorators/public.decorator';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { BrowserAuth } from './guards/auth-origin.guard';
 import { SensitiveOperation } from './guards/recent-auth.guard';
+import { measureDatabaseStage } from '../../core/metrics/request-query-context';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -45,13 +46,14 @@ export class AuthController {
     @Res({ passthrough: true }) res: express.Response,
     @Req() req: express.Request,
   ) {
-    const result = await this.authService.studentLogin(dto);
-    const csrfToken = await this.authService.setCookieToken(
-      res,
-      result.token,
-      req,
-    );
-    return { user: result.user, csrfToken };
+    return measureDatabaseStage('auth.login', async () => {
+      const result = await this.authService.studentLogin(dto);
+      const csrfToken = await measureDatabaseStage(
+        'auth.login.storeSession',
+        () => this.authService.setCookieToken(res, result.token, req),
+      );
+      return { user: result.user, csrfToken };
+    });
   }
 
   @Public()
@@ -274,12 +276,18 @@ export class AuthController {
     @Req() req?: express.Request,
   ) {
     if (!userId) return { ok: true };
-    const [, session] = await Promise.all([
-      this.authService.recordHeartbeat(userId, body, userAgent),
-      typeof this.authService.touchSession === 'function'
-        ? this.authService.touchSession(req?.cookies?.access_token)
-        : Promise.resolve(null),
-    ]);
+    const [, session] = await measureDatabaseStage('auth.heartbeat', () =>
+      Promise.all([
+        measureDatabaseStage('auth.heartbeat.activity', () =>
+          this.authService.recordHeartbeat(userId, body, userAgent),
+        ),
+        typeof this.authService.touchSession === 'function'
+          ? measureDatabaseStage('auth.heartbeat.touch', () =>
+              this.authService.touchSession(req?.cookies?.access_token),
+            )
+          : Promise.resolve(null),
+      ]),
+    );
     return session ? { ok: true, session } : { ok: true };
   }
 }

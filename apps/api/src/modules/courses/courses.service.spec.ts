@@ -233,6 +233,7 @@ describe('CoursesService Unit Tests', () => {
       const registeredCourse = {
         _id: new Types.ObjectId(),
         code: 'CS101',
+        doctorId,
         name: 'CS 101',
         syllabusPdfUrl: 'http://cdn/cs101.pdf',
       };
@@ -240,6 +241,7 @@ describe('CoursesService Unit Tests', () => {
       const levelCourse = {
         _id: new Types.ObjectId(),
         code: 'CS201',
+        doctorId,
         name: 'CS 201',
         department: 'BIS',
         semester: 'first',
@@ -272,6 +274,10 @@ describe('CoursesService Unit Tests', () => {
       expect(result.registeredCourses[0].code).toBe('CS101');
       expect(result.registeredCourses[0].isRegistered).toBe(true);
       expect(result.availableLevelCourses[0].code).toBe('CS201');
+      expect(mockUserModel.find).toHaveBeenCalledTimes(1);
+      expect(mockUserModel.find).toHaveBeenCalledWith({
+        _id: { $in: [new Types.ObjectId(doctorId)] },
+      });
     });
   });
 

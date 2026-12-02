@@ -411,31 +411,31 @@ function ControlDashboardResults({
             </div>
           </div>
         </div>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="text-start">{t("course")}</TableHead>
-              <TableHead className="text-start">
+        <Table role="table" className="admin-record-table">
+          <TableHeader role="rowgroup">
+            <TableRow role="row">
+              <TableHead role="columnheader" scope="col" className="text-start">{t("course")}</TableHead>
+              <TableHead role="columnheader" scope="col" className="text-start">
                 <span className="flex items-center gap-1.5 whitespace-nowrap">
                   <UsersRound className="size-3.5" aria-hidden="true" />
                   {t("registered")}
                 </span>
               </TableHead>
-              <TableHead className="text-start">
+              <TableHead role="columnheader" scope="col" className="text-start">
                 <span className="flex items-center gap-1.5 whitespace-nowrap">
                   <ClipboardCheck className="size-3.5" aria-hidden="true" />
                   {t("gradeRecords")}
                 </span>
               </TableHead>
-              <TableHead className="whitespace-nowrap text-start">
+              <TableHead role="columnheader" scope="col" className="whitespace-nowrap text-start">
                 {t("publicationStatus")}
               </TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody role="rowgroup">
             {!visibleCourses.length && (
-              <TableRow>
-                <TableCell
+              <TableRow role="row">
+                <TableCell role="cell"
                   colSpan={4}
                   className="py-6 text-center text-muted-foreground"
                 >
@@ -448,8 +448,8 @@ function ControlDashboardResults({
               .map((row) => {
                 const published = row.exams?.[exam]?.published;
                 return (
-                  <TableRow key={row.courseId}>
-                    <TableCell>
+                  <TableRow role="row" key={row.courseId}>
+                    <TableCell role="cell" data-record-cell="identity">
                       <div className="flex items-start gap-2">
                         <bdi
                           dir="ltr"
@@ -469,13 +469,13 @@ function ControlDashboardResults({
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell className="tabular-nums">
+                    <TableCell role="cell" data-record-cell="field" data-record-label={t("registered")} className="tabular-nums">
                       {number.format(row.rosterCount)}
                     </TableCell>
-                    <TableCell className="tabular-nums">
+                    <TableCell role="cell" data-record-cell="field" data-record-label={t("gradeRecords")} className="tabular-nums">
                       {number.format(row.recorded)}
                     </TableCell>
-                    <TableCell>
+                    <TableCell role="cell" data-record-cell="field" data-record-label={t("publicationStatus")}>
                       {published === undefined ? (
                         <span className="text-muted-foreground">—</span>
                       ) : (

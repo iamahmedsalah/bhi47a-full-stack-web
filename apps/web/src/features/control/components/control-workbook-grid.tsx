@@ -25,6 +25,8 @@ import {
   Download,
   FileCheck2,
   FileEdit,
+  FileSpreadsheet,
+  ClipboardList,
   GitCompareArrows,
   Upload,
   History,
@@ -60,6 +62,7 @@ import {
   type GradeStatus,
 } from "@student-portal/shared";
 import { Button } from "@/components/ui/button";
+import { AdminActionGroup, type AdminAction } from "@/components/admin/action-group";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -1683,6 +1686,74 @@ export function ControlWorkbookGrid({
     );
   }
 
+  const sheetTools: (AdminAction | null)[] = [
+    (caps.canReview || caps.canApproveFinal) ? {
+      id: "attempts",
+      label: t("attempts"),
+      icon: <GitCompareArrows className="size-4" />,
+      disabled: busy,
+      onSelect: async () => {
+        if (await save()) setAttemptDialog({ approval: false });
+      },
+    } : null,
+    (key === "midterm" && caps.canGrace) ? {
+      id: "grace",
+      label: sheet.grace
+        ? rtl ? `درجات الرأفة (+${sheet.grace.amount})` : `Grace marks (+${sheet.grace.amount})`
+        : rtl ? "درجات الرأفة" : "Grace marks",
+      icon: <CheckCircle2 className="size-4" />,
+      className: sheet.grace ? "border-primary/40 bg-primary/10 text-primary" : undefined,
+      disabled: busy || saving || sheet.locked || !["DRAFT", "RETURNED", "IN_REVIEW"].includes(sheet.workflowState),
+      onSelect: async () => {
+        if (await save()) setGraceOpen(true);
+      },
+    } : null,
+    caps.canManageSchemes ? {
+      id: "scheme",
+      label: t("scheme"),
+      icon: <SlidersHorizontal className="size-4" />,
+      disabled: pending,
+      onSelect: onOpenScheme,
+    } : null,
+    caps.canCreatePetitions ? {
+      id: "petition",
+      label: rtl ? "طلب التماس درجات" : "Grade Petition",
+      icon: <FileEdit className="size-4" />,
+      disabled: pending || busy,
+      className: "border-primary/35 text-primary",
+      onSelect: () => setPetitionCreateOpen(true),
+    } : null,
+    caps.canViewAudit ? {
+      id: "audit",
+      label: t("audit"),
+      icon: <History className="size-4" />,
+      onSelect: onOpenSheetAudit,
+    } : null,
+    caps.canExport ? {
+      id: "templates",
+      label: rtl ? "نماذج" : "Templates",
+      icon: <Download className="size-4" />,
+      disabled: pending || busy,
+      onSelect: () => setDownloadKind("templates"),
+    } : null,
+    caps.canExport ? {
+      id: "reports",
+      label: rtl ? "تقرير الكنترول" : "Control reports",
+      icon: <FileSpreadsheet className="size-4" />,
+      disabled: pending || busy,
+      onSelect: () => setDownloadKind("reports"),
+    } : null,
+    (caps.canImport && caps.canEdit && !isPartialOpen) ? {
+      id: "import",
+      label: t("import"),
+      icon: <Upload className="size-4" />,
+      disabled: pending || busy,
+      onSelect: async () => {
+        if (await save()) setImportOpen(true);
+      },
+    } : null,
+  ];
+
   return (
     <div className="space-y-3" dir={rtl ? "rtl" : "ltr"}>
       {!sheet.locked && graceOpen && (
@@ -2005,52 +2076,67 @@ export function ControlWorkbookGrid({
       )}
       <div
         inert={sheet.locked}
-        className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3"
+        className="grid min-w-0 items-center gap-2 rounded-xl border bg-card p-2 sm:p-3 md:flex md:flex-wrap"
       >
-        {CONTROL_COMPONENT_KEYS.map((component) => (
-          <Button
-            key={component}
-            aria-label={t(component)}
-            aria-describedby={`${sheet.id}-${component}-state`}
-            variant={key === component ? "default" : "outline"}
-            disabled={
-              busy ||
-              saving ||
-              !workbook.data?.scheme.components.find((c) => c.key === component)
-                ?.enabled
-            }
-            onClick={() => void switchComponent(component)}
-          >
-            {t(component)}
-            <span
-              className={`h-2 w-2 shrink-0 rounded-full ${
-                (component === key
-                  ? sheet.workflowState
-                  : workbook.data?.componentStates?.[component]) === "APPROVED"
-                  ? "bg-emerald-400"
-                  : ["IN_REVIEW", "PENDING_APPROVAL"].includes(
-                        component === key
-                          ? sheet.workflowState
-                          : (workbook.data?.componentStates?.[component] ??
-                              "DRAFT"),
-                      )
-                    ? "bg-sky-400"
-                    : "bg-rose-400"
-              }`}
-              aria-hidden="true"
-            />
-            <span
-              id={`${sheet.id}-${component}-state`}
-              className="text-[10px] font-normal"
+        <div
+          role="group"
+          aria-label={rtl ? "مكوّنات الدرجات" : "Grade components"}
+          className="grid min-w-0 grid-cols-3 gap-1.5 md:flex md:flex-wrap md:gap-2"
+        >
+          {CONTROL_COMPONENT_KEYS.map((component) => (
+            <Button
+              key={component}
+              aria-label={t(component)}
+              aria-pressed={key === component}
+              aria-describedby={`${sheet.id}-${component}-state`}
+              variant={key === component ? "default" : "outline"}
+              className="min-h-11 gap-1 px-1.5 text-[13px] sm:px-3 sm:text-sm"
+              disabled={
+                busy ||
+                saving ||
+                !workbook.data?.scheme.components.find((c) => c.key === component)
+                  ?.enabled
+              }
+              onClick={() => void switchComponent(component)}
             >
-              {t(
-                `workflow.${component === key ? sheet.workflowState : (workbook.data?.componentStates?.[component] ?? "DRAFT")}`,
+              {component === "coursework" ? (
+                <ClipboardList aria-hidden="true" className="size-4 shrink-0" />
+              ) : component === "midterm" ? (
+                <FileEdit aria-hidden="true" className="size-4 shrink-0" />
+              ) : (
+                <FileCheck2 aria-hidden="true" className="size-4 shrink-0" />
               )}
-            </span>
-          </Button>
-        ))}
+              <span>{t(component)}</span>
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  (component === key
+                    ? sheet.workflowState
+                    : workbook.data?.componentStates?.[component]) === "APPROVED"
+                    ? "bg-emerald-400"
+                    : ["IN_REVIEW", "PENDING_APPROVAL"].includes(
+                          component === key
+                            ? sheet.workflowState
+                            : (workbook.data?.componentStates?.[component] ??
+                                "DRAFT"),
+                        )
+                      ? "bg-sky-400"
+                      : "bg-rose-400"
+                }`}
+                aria-hidden="true"
+              />
+              <span
+                id={`${sheet.id}-${component}-state`}
+                className="sr-only md:not-sr-only md:text-xs md:font-normal"
+              >
+                {t(
+                  `workflow.${component === key ? sheet.workflowState : (workbook.data?.componentStates?.[component] ?? "DRAFT")}`,
+                )}
+              </span>
+            </Button>
+          ))}
+        </div>
         <span
-          className="ms-auto inline-flex items-center gap-1.5 text-xs"
+          className="inline-flex items-center gap-1.5 px-1 text-sm md:ms-auto md:text-xs"
           role="status"
           aria-live="polite"
         >
@@ -2138,15 +2224,6 @@ export function ControlWorkbookGrid({
             {t("refreshScheme")}
           </Button>
         </div>
-      )}
-      <ControlHelpNotes />
-      {key === "final" && (
-        <HelpNote
-          title={rtl ? "ملاحظات النتيجة الرسمية" : "Official result guidance"}
-          className="text-amber-500"
-        >
-          {t("finalDraftNote")}
-        </HelpNote>
       )}
       {sheet.reviewReason && (
         <p className="rounded-xl border p-3 text-sm">
@@ -2410,6 +2487,16 @@ export function ControlWorkbookGrid({
         </div>
       )}
 
+      <ControlHelpNotes />
+      {key === "final" && (
+        <HelpNote
+          title={rtl ? "ملاحظات النتيجة الرسمية" : "Official result guidance"}
+          className="text-amber-500"
+        >
+          {t("finalDraftNote")}
+        </HelpNote>
+      )}
+
       {/* Grid Search, Organized Filters & Sort Bar */}
       <div
         data-testid="control-workbook-toolbar"
@@ -2608,122 +2695,7 @@ export function ControlWorkbookGrid({
 
       {/* Sheet Tools & Live Pass Rate / Average Strip */}
       <div inert={sheet.locked} className="flex flex-wrap items-center gap-2">
-        {(caps.canReview || caps.canApproveFinal) && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-9 rounded-squircle text-xs font-medium gap-1.5"
-            disabled={busy}
-            onClick={async () => {
-              if (await save()) setAttemptDialog({ approval: false });
-            }}
-          >
-            <GitCompareArrows className="size-3.5" />
-            {t("attempts")}
-          </Button>
-        )}
-        {key === "midterm" && caps.canGrace && (
-          <Button
-            variant="outline"
-            size="sm"
-            className={cn(
-              "h-9 rounded-squircle text-xs font-medium gap-1.5",
-              sheet.grace &&
-                "border-primary/40 bg-primary/10 text-primary hover:bg-primary/15 font-semibold",
-            )}
-            disabled={
-              busy ||
-              saving ||
-              sheet.locked ||
-              !["DRAFT", "RETURNED", "IN_REVIEW"].includes(sheet.workflowState)
-            }
-            onClick={async () => {
-              if (await save()) setGraceOpen(true);
-            }}
-          >
-            <CheckCircle2 className="size-3.5" />
-            {sheet.grace
-              ? rtl
-                ? `درجات الرأفة (+${sheet.grace.amount})`
-                : `Grace marks (+${sheet.grace.amount})`
-              : rtl
-                ? "درجات الرأفة"
-                : "Grace marks"}
-          </Button>
-        )}
-        {caps.canManageSchemes && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-9 rounded-squircle text-xs font-medium gap-1.5"
-            disabled={pending}
-            onClick={onOpenScheme}
-          >
-            <SlidersHorizontal className="size-3.5" />
-            {t("scheme")}
-          </Button>
-        )}
-        {caps.canCreatePetitions && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-9 rounded-squircle text-xs font-semibold gap-1.5 border-primary/35 text-primary hover:bg-primary/10"
-            disabled={pending || busy}
-            onClick={() => setPetitionCreateOpen(true)}
-          >
-            <FileEdit className="size-3.5" />
-            {rtl ? "طلب التماس درجات" : "Grade Petition"}
-          </Button>
-        )}
-        {caps.canViewAudit && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-9 rounded-squircle text-xs font-medium gap-1.5"
-            onClick={onOpenSheetAudit}
-          >
-            <History className="size-3.5" />
-            {t("audit")}
-          </Button>
-        )}
-        {caps.canExport && (
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-9 rounded-squircle text-xs font-medium gap-1.5"
-              disabled={pending || busy}
-              onClick={() => setDownloadKind("templates")}
-            >
-              <Download className="size-3.5" />
-              {rtl ? "نماذج" : "Templates"}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-9 rounded-squircle text-xs font-medium gap-1.5"
-              disabled={pending || busy}
-              onClick={() => setDownloadKind("reports")}
-            >
-              <Download className="size-3.5" />
-              {rtl ? "تقرير الكنترول" : "Control reports"}
-            </Button>
-          </>
-        )}
-        {caps.canImport && caps.canEdit && !isPartialOpen && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-9 rounded-squircle text-xs font-medium gap-1.5"
-            disabled={pending || busy}
-            onClick={async () => {
-              if (await save()) setImportOpen(true);
-            }}
-          >
-            <Upload className="size-3.5" />
-            {t("import")}
-          </Button>
-        )}
+        <AdminActionGroup actions={sheetTools} rtl={rtl} />
         {(passRate || scoreMetrics.mean !== null) &&
           workbook.data &&
           !workbook.isError && (
@@ -3183,7 +3155,12 @@ export function ControlWorkbookGrid({
       </div>
       {renderGradeSurface(<div
         ref={tableViewport}
-        className="max-h-[65vh] overflow-auto scroll-mt-6 rounded-xl border bg-card"
+        data-dense-grid=""
+        data-control-workbook-viewport=""
+        role="region"
+        aria-label={t("workbook")}
+        tabIndex={0}
+        className="max-h-[65dvh] w-full min-w-0 max-w-full overflow-auto overscroll-x-contain scroll-mt-6 rounded-xl border bg-card focus-visible:outline-2 focus-visible:outline-primary"
       >
         <table
           className="w-full text-sm border-collapse"
@@ -3209,10 +3186,10 @@ export function ControlWorkbookGrid({
                   }
                 />
               </th>
-              <th className="sticky start-0 z-10 bg-muted p-3 text-start">
+              <th data-workbook-identity="code" scope="col" className="sticky start-0 z-10 bg-muted p-3 text-start">
                 {t("code")}
               </th>
-              <th className="p-3 text-start min-w-48">{t("name")}</th>
+              <th data-workbook-identity="name" scope="col" className="p-3 text-start min-w-48">{t("name")}</th>
               <th className="p-3">
                 {t("attendance")} /
                 {workbook.data?.scheme.courseworkAttendanceMax}
@@ -3273,6 +3250,7 @@ export function ControlWorkbookGrid({
                   />
                 </td>
                 <td
+                  data-workbook-identity="code"
                   className={cn(
                     "sticky start-0 z-10 p-3 font-mono",
                     !row.tuition?.isBlocked && "bg-card",
@@ -3280,8 +3258,8 @@ export function ControlWorkbookGrid({
                 >
                   <bdi dir="ltr">{row.studentCode}</bdi>
                 </td>
-                <td className="p-3">
-                  {rtl ? row.nameAr || row.name : row.name}
+                <td data-workbook-identity="name" className="p-3">
+                  <bdi>{rtl ? row.nameAr || row.name : row.name}</bdi>
                   {isPartialOpen && partialAllowedSet.has(row.studentId) && (
                     <span className="mt-1 inline-flex items-center gap-1 rounded-squircle border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-300 ms-1.5">
                       <UserCheck className="size-3 shrink-0" aria-hidden="true" />

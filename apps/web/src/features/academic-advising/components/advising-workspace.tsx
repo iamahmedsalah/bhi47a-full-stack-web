@@ -1394,31 +1394,38 @@ export function AdvisingWorkspace() {
                 </p>
               </div>
             ) : null}
-            <Tabs defaultValue="canvas">
-              <TabsList className="h-auto flex-wrap">
+            <Tabs defaultValue="canvas" dir={isArabic ? "rtl" : "ltr"} className="min-w-0">
+              <TabsList data-admin-tab-strip="" aria-label={isArabic ? "مساحة الإرشاد" : "Advising workspace"} className="h-auto max-w-full gap-1 md:flex-wrap">
                 <TabsTrigger value="overview">
+                  <LayoutGrid aria-hidden="true" className="size-4" />
                   {isArabic ? "نظرة عامة" : "Overview"}
                 </TabsTrigger>
                 <TabsTrigger value="canvas">
-                  {isArabic ? "مساحة الخطة" : "Advising Canvas"}
+                  <Workflow aria-hidden="true" className="size-4" />
+                  {isArabic ? "الخطة" : "Plan"}
                 </TabsTrigger>
                 <TabsTrigger value="recommended">
+                  <Lightbulb aria-hidden="true" className="size-4" />
                   {isArabic ? "التوصيات" : "Recommendations"}
                 </TabsTrigger>
                 {user?.role === "admin" ? (
                   <TabsTrigger value="history">
-                    {isArabic ? "السجل الدراسي" : "History"}
+                    <Archive aria-hidden="true" className="size-4" />
+                    {isArabic ? "السجل" : "History"}
                   </TabsTrigger>
                 ) : null}
                 <TabsTrigger value="registration">
-                  {isArabic ? "التسجيل والطباعة" : "Registration & Print"}
+                  <FileText aria-hidden="true" className="size-4" />
+                  {isArabic ? "التسجيل" : "Registration"}
                 </TabsTrigger>
                 <TabsTrigger value="notes">
+                  <MessageSquarePlus aria-hidden="true" className="size-4" />
                   {isArabic ? "الملاحظات" : "Notes"}
                 </TabsTrigger>
                 {user?.role === "admin" ? (
                   <TabsTrigger value="audit">
-                    {isArabic ? "سجل العمليات" : "Audit"}
+                    <ClipboardCheck aria-hidden="true" className="size-4" />
+                    {isArabic ? "التدقيق" : "Audit"}
                   </TabsTrigger>
                 ) : null}
               </TabsList>

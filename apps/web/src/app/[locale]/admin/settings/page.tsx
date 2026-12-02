@@ -61,6 +61,7 @@ function AdminSettingsContent() {
               ? "إعدادات البوابة والتحكم الأكاديمي"
               : "Portal & Academic Controls",
             icon: SlidersHorizontal,
+            shortLabel: isAr ? "البوابة" : "Portal",
             description: isAr
               ? "التحكم في ظهور صفحات وخدمات الطلاب، وتصفير السجلات والمعدلات"
               : "Control student portal feature visibility and perform bulk academic resets",
@@ -75,6 +76,7 @@ function AdminSettingsContent() {
               ? "قواعد الإرشاد والساعات والمعدل"
               : "Advising & Course Rules",
             icon: GraduationCap,
+            shortLabel: isAr ? "الإرشاد" : "Advising",
             description: isAr
               ? "ضوابط التوصية التلقائية، الساعات المعتمدة، وشرائح المعدل التراكمي"
               : "Academic advising policies, credit hours, and GPA limits",
@@ -87,6 +89,7 @@ function AdminSettingsContent() {
             id: "terms" as const,
             label: isAr ? "فصول وسنوات التسجيل" : "Registration Terms",
             icon: Calendar,
+            shortLabel: isAr ? "التسجيل" : "Registration",
             description: isAr
               ? "مواعيد فتح وغلق فصول التسجيل والسنة المعتمدة"
               : "Semesters & authoritative year",
@@ -99,6 +102,7 @@ function AdminSettingsContent() {
             id: "complaints" as const,
             label: isAr ? "توزيع الشكاوى والبلاغات" : "Complaint Routing",
             icon: GitPullRequest,
+            shortLabel: isAr ? "الشكاوى" : "Complaints",
             description: isAr
               ? "التوزيع التلقائي للبلاغات حسب الأقسام وتعيين الموظف المسؤول"
               : "Automated ticket routing by department & designated staff",
@@ -111,6 +115,7 @@ function AdminSettingsContent() {
             id: "ai" as const,
             label: isAr ? "المرشد الذكي" : "AI Advisor",
             icon: Bot,
+            shortLabel: isAr ? "المرشد الذكي" : "AI Advisor",
             description: isAr
               ? "إعدادات واستخدام المرشد الآلي للطلاب"
               : "Chatbot & token usage settings",
@@ -169,7 +174,7 @@ function AdminSettingsContent() {
       {/* Modern Tabs Navigation Bar */}
       <nav
         aria-label={t("pageTitle")}
-        className="grid min-w-0 gap-2 rounded-2xl border border-border/70 bg-card/60 p-2 sm:grid-cols-2 xl:grid-cols-5"
+        className="grid min-w-0 grid-cols-2 gap-1.5 rounded-2xl border border-border/70 bg-card/60 p-2 xl:grid-cols-5"
       >
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -179,22 +184,25 @@ function AdminSettingsContent() {
               key={tab.id}
               type="button"
               aria-current={isActive ? "page" : undefined}
+              aria-label={tab.label}
               aria-controls="settings-panel"
               onClick={() => setSelectedTab(tab.id)}
               className={cn(
-                "flex min-w-0 items-center gap-3 rounded-squircle px-3 py-3 text-start text-xs font-semibold leading-relaxed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "flex min-h-11 min-w-0 items-center gap-2 rounded-squircle px-2.5 py-2 text-start text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:gap-3 md:px-3 md:py-3",
                 isActive
                   ? "bg-primary text-primary-foreground shadow-md ring-1 ring-primary/30"
                   : "text-muted-foreground hover:bg-white/5 hover:text-foreground",
               )}
             >
               <Icon
+                aria-hidden="true"
                 className={cn(
-                  "h-5 w-5 shrink-0",
+                  "size-4 shrink-0 md:size-5",
                   isActive ? "text-primary-foreground" : "text-primary",
                 )}
               />
-              <span className="min-w-0">{tab.label}</span>
+              <span className="min-w-0 md:hidden">{tab.shortLabel}</span>
+              <span className="hidden min-w-0 md:inline">{tab.label}</span>
             </button>
           );
         })}
@@ -208,12 +216,13 @@ function AdminSettingsContent() {
         {activeTab === "rules" ? (
           <div className="space-y-6">
             {/* Sub-tabs switcher */}
-            <div className="grid gap-1 rounded-xl border border-border/70 bg-secondary/15 p-1 sm:grid-cols-2">
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-border/70 bg-secondary/15 p-1">
               <button
                 type="button"
+                aria-pressed={rulesSubTab === "advising"}
                 onClick={() => setRulesSubTab("advising")}
                 className={cn(
-                  "flex min-w-0 items-center gap-2 rounded-squircle px-3 py-3 text-start text-xs font-medium leading-relaxed transition-colors cursor-pointer",
+                  "flex min-h-11 min-w-0 items-center gap-2 rounded-squircle px-2 py-2 text-start text-sm font-medium transition-colors cursor-pointer",
                   rulesSubTab === "advising"
                     ? "bg-primary text-primary-foreground shadow-sm"
                     : "text-muted-foreground hover:bg-white/5 hover:text-foreground",
@@ -227,9 +236,10 @@ function AdminSettingsContent() {
 
               <button
                 type="button"
+                aria-pressed={rulesSubTab === "gpa"}
                 onClick={() => setRulesSubTab("gpa")}
                 className={cn(
-                  "flex min-w-0 items-center gap-2 rounded-squircle px-3 py-3 text-start text-xs font-medium leading-relaxed transition-colors cursor-pointer",
+                  "flex min-h-11 min-w-0 items-center gap-2 rounded-squircle px-2 py-2 text-start text-sm font-medium transition-colors cursor-pointer",
                   rulesSubTab === "gpa"
                     ? "bg-primary text-primary-foreground shadow-sm"
                     : "text-muted-foreground hover:bg-white/5 hover:text-foreground",

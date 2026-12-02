@@ -264,9 +264,10 @@ export interface StudentResultsStatusData {
   isLevelPublished: boolean;
 }
 
-export async function getStudentResultsStatus(): Promise<StudentResultsStatusData> {
+export async function getStudentResultsStatus(signal?: AbortSignal): Promise<StudentResultsStatusData> {
   const response = await api.get<StudentResultsStatusData>(
     "/students/me/results-window",
+    { signal },
   );
   return response.data;
 }

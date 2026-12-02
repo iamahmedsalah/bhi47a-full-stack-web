@@ -1,5 +1,7 @@
 "use client";
 
+import '@xyflow/react/dist/style.css';
+
 import { curriculumDepartmentLabel } from "@student-portal/shared";
 
 import { memo, useCallback, useMemo, useState } from "react";

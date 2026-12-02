@@ -287,6 +287,7 @@ export function AdmissionAccessPanel() {
         </p>
       )}
       <DataTableShell
+        mobileCards={{ identity: "label", summary: ["label","year","uses","status"] }}
         data={rows}
         columns={columns}
         keyExtractor={(row) => row._id}
@@ -922,6 +923,7 @@ export function AdmissionGroupsPanel() {
         )}
       </div>
       <DataTableShell
+        mobileCards={{ identity: "name", summary: ["name","level","department","enabled"] }}
         data={rows}
         columns={columns}
         keyExtractor={(row) => row._id}
@@ -1085,30 +1087,30 @@ function GroupStudentsDialog({
           </div>
         ) : (studentsQuery.data?.length ?? 0) > 0 ? (
           <div className="max-h-[350px] overflow-y-auto rounded-xl border border-border/60">
-            <table className="w-full text-xs" dir={dir}>
-              <thead className="bg-surface/80 border-b border-border/60 text-muted-foreground sticky top-0 backdrop-blur-sm">
-                <tr>
-                  <th className="p-2.5 text-start font-semibold">
+            <table role="table" className="admin-record-table w-full text-xs" dir={dir}>
+              <thead role="rowgroup" className="bg-surface/80 border-b border-border/60 text-muted-foreground sticky top-0 backdrop-blur-sm">
+                <tr role="row">
+                  <th role="columnheader" scope="col" className="p-2.5 text-start font-semibold">
                     {t("studentCode")}
                   </th>
-                  <th className="p-2.5 text-start font-semibold">
+                  <th role="columnheader" scope="col" className="p-2.5 text-start font-semibold">
                     {t("fields.name")}
                   </th>
-                  <th className="p-2.5 text-start font-semibold">
+                  <th role="columnheader" scope="col" className="p-2.5 text-start font-semibold">
                     {t("fields.department")}
                   </th>
-                  <th className="p-2.5 text-center font-semibold">
+                  <th role="columnheader" scope="col" className="p-2.5 text-center font-semibold">
                     {t("statusLabel")}
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/40">
+              <tbody role="rowgroup" className="divide-y divide-border/40">
                 {studentsQuery.data!.map((st) => (
-                  <tr
+                  <tr role="row"
                     key={st._id}
                     className="hover:bg-surface/60 transition-colors"
                   >
-                    <td className="p-2.5 font-mono font-bold text-primary">
+                    <td role="cell" data-record-cell="field" data-record-label={t("studentCode")} className="p-2.5 font-mono font-bold text-primary">
                       <a
                         href={`/${locale}/admin/students?search=${encodeURIComponent(st.studentCode)}`}
                         target="_blank"
@@ -1121,13 +1123,13 @@ function GroupStudentsDialog({
                         {st.studentCode}
                       </a>
                     </td>
-                    <td className="p-2.5 font-medium text-foreground">
+                    <td role="cell" data-record-cell="identity" className="p-2.5 font-medium text-foreground">
                       {locale === "ar"
                         ? st.fullNameAr || st.fullName
                         : st.fullName}
                     </td>
-                    <td className="p-2.5">{curriculumDepartmentLabel(st.department, locale)}</td>
-                    <td className="p-2.5 text-center">
+                    <td role="cell" data-record-cell="field" data-record-label={t("fields.department")} className="p-2.5">{curriculumDepartmentLabel(st.department, locale)}</td>
+                    <td role="cell" data-record-cell="field" data-record-label={t("statusLabel")} className="p-2.5 text-center">
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                         {t("enabled")}
                       </span>

@@ -3,6 +3,7 @@
 import { curriculumDepartmentLabel, SEMESTER_VALUES } from "@student-portal/shared";
 
 import React from 'react';
+import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import {
@@ -25,8 +26,8 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { TableCell } from '@/components/ui/table';
+import { TableActionButton } from '@/components/ui/table-action-button';
 import { CopyButton } from '@/components/ui/copy-button';
-import { CustomDropdown, type CustomDropdownOption } from '@/components/ui/custom-dropdown';
 import { useAuth } from '@/providers/auth-provider';
 import { deleteStudent } from '../api';
 import { toast } from 'sonner';
@@ -230,19 +231,19 @@ export function StudentTable({
                 <GraduationCap className="h-4 w-4 text-primary/80" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="font-semibold text-foreground leading-tight truncate">
+                <bdi className="block font-semibold leading-tight text-foreground max-md:whitespace-normal max-md:wrap-anywhere md:truncate">
                   {primaryName}
-                </div>
+                </bdi>
                 {secondaryName && secondaryName !== primaryName ? (
-                  <div className="text-[11px] text-muted-foreground/80 mt-0.5 truncate max-w-[240px]">
+                  <bdi data-record-identity-detail="" className="mt-0.5 block max-w-[240px] text-xs text-muted-foreground md:truncate">
                     {secondaryName}
-                  </div>
+                  </bdi>
                 ) : null}
-                <div className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground truncate max-w-[240px]">
+                <div data-record-identity-detail="" className="mt-0.5 flex max-w-[240px] items-center gap-1 text-xs text-muted-foreground md:truncate">
                   {student.academicEmail ? (
                     <>
                       <Mail className="h-2.5 w-2.5 shrink-0 opacity-70" />
-                      <span className="truncate font-mono text-[11px]" dir="ltr">
+                      <span className="min-w-0 font-mono text-xs max-md:wrap-anywhere md:truncate" dir="ltr">
                         {student.academicEmail}
                       </span>
                     </>
@@ -350,7 +351,7 @@ export function StudentTable({
       header: tCommon('actions'),
       className: 'w-14 text-center',
       render: (student) => {
-        const actionOptions: CustomDropdownOption[] = [
+        const actionOptions: { value: string; label: React.ReactNode }[] = [
           {
             value: 'profile',
             label: (
@@ -452,28 +453,42 @@ export function StudentTable({
             : []),
         ];
 
+        const selectAction = (value: string) => {
+          if (value === 'profile') onViewStudent(student);
+          else if (value === 'edit') onEditStudent(student);
+          else if (value === 'resetPassword') onResetPassword(student);
+          else if (value === 'transfer') onTransferDepartment?.(student);
+          else if (value === 'advising') router.push(`/${locale}/admin/academic-advising?student=${student.studentCode}`);
+          else if (value === 'deactivate') setStudentToDeactivate(student);
+          else if (value === 'activate') onActivateStudent(student);
+          else if (value === 'delete') setStudentToDelete(student);
+        };
+        const dir = locale === 'ar' ? 'rtl' : 'ltr';
+
         return (
           <TableCell className="w-14 py-2.5 px-2 text-center">
-            <div className="inline-flex justify-center" onClick={(e) => e.stopPropagation()}>
-              <CustomDropdown
-                value=""
-                ariaLabel={tCommon('actions')}
-                placeholder={<MoreVertical className="h-4 w-4 text-muted-foreground hover:text-primary transition-colors" />}
-                options={actionOptions}
-                onValueChange={(val) => {
-                  if (val === 'profile') onViewStudent(student);
-                  else if (val === 'edit') onEditStudent(student);
-                  else if (val === 'resetPassword') onResetPassword(student);
-                  else if (val === 'transfer') onTransferDepartment?.(student);
-                  else if (val === 'advising') router.push(`/${locale}/admin/academic-advising?student=${student.studentCode}`);
-                  else if (val === 'deactivate') setStudentToDeactivate(student);
-                  else if (val === 'activate') onActivateStudent(student);
-                  else if (val === 'delete') setStudentToDelete(student);
-                }}
-                className="h-8 w-8 min-w-8 p-0 justify-center rounded-lg border border-border/60 hover:bg-primary/10 hover:border-primary/40 [&>svg]:hidden cursor-pointer"
-                menuClassName="w-52"
-              />
-            </div>
+            <Menu.Root dir={dir}>
+              <Menu.Trigger asChild>
+                <TableActionButton aria-label={`${tCommon('actions')} · ${student.studentCode}`} className="size-9 p-0">
+                  <MoreVertical aria-hidden="true" className="size-4" />
+                </TableActionButton>
+              </Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Content asChild align="end" sideOffset={6} collisionPadding={12}>
+                  <div dir={dir} className="z-50 min-w-48 max-w-[calc(100vw-1.5rem)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto rounded-xl border border-border bg-popover p-1.5 shadow-lg">
+                    {actionOptions.map(({ value, label }) => (
+                      <Menu.Item
+                        key={value}
+                        onSelect={() => selectAction(value)}
+                        className="flex min-h-11 cursor-pointer items-center rounded-squircle px-2 py-1 outline-none data-highlighted:bg-primary/10"
+                      >
+                        {label}
+                      </Menu.Item>
+                    ))}
+                  </div>
+                </Menu.Content>
+              </Menu.Portal>
+            </Menu.Root>
           </TableCell>
         );
       },
@@ -483,7 +498,7 @@ export function StudentTable({
   return (
     <>
       {isAdmin && selectedKeys.length > 0 && (
-        <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-danger/25 bg-danger/5 p-3 text-sm">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/25 bg-danger/5 p-3 text-sm">
           <span>
             {locale === "ar"
               ? `حذف نهائي للمحددين (${selectedKeys.length})`
@@ -555,6 +570,17 @@ export function StudentTable({
       />
       <DataTableShell
         columns={columns}
+        mobileCards={{
+          identity: 'fullName',
+          summary: ['fullName', 'studentCode', 'academic', 'status'],
+          wide: ['nationalId'],
+          sortInToolbar: true,
+        }}
+        selectionLabels={{
+          all: locale === 'ar' ? 'تحديد كل الطلبة' : 'Select all students',
+          row: (student) => locale === 'ar' ? `تحديد الطالب ${student.studentCode}` : `Select student ${student.studentCode}`,
+          details: (student) => locale === 'ar' ? `تفاصيل الطالب ${student.studentCode}` : `Details for student ${student.studentCode}`,
+        }}
         data={students}
         keyExtractor={(student) => student._id}
         isLoading={isLoading}

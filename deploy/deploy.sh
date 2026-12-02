@@ -16,7 +16,56 @@ if [[ "${DEPLOY_CHECKOUT_LOCKED:-}" != 1 ]]; then
 fi
 exec 9>.deploy/deploy.lock
 flock -n 9 || { echo 'Another deployment is running' >&2; exit 1; }
-dc=(docker compose --env-file .env.prod -f docker-compose.prod.yml)
+project_dir=$PWD
+compose=(docker compose --project-directory "$project_dir" --env-file "$project_dir/.env.prod")
+manifest() { printf '%s/.deploy/releases/%s/compose.yml' "$project_dir" "$1"; }
+
+remember_topology() {
+  local tag=$1 source=$2 file
+  file=$(manifest "$tag")
+  mkdir -p "$(dirname "$file")"
+  if [[ -f "$file" ]]; then
+    cmp -s "$source" "$file" || { echo "Compose differs from recorded release $tag" >&2; return 1; }
+  else
+    cp "$source" "$file.tmp"
+    mv "$file.tmp" "$file"
+  fi
+}
+
+ensure_topology() {
+  local tag=$1 file
+  file=$(manifest "$tag")
+  [[ -f "$file" ]] && return 0
+  mkdir -p "$(dirname "$file")"
+  if ! git show "$tag:docker-compose.prod.yml" > "$file.tmp"; then
+    rm -f "$file.tmp"
+    echo "Missing verified Compose for release $tag. Restore it before deployment." >&2
+    return 1
+  fi
+  mv "$file.tmp" "$file"
+}
+
+verify_release_images() {
+  local tag=$1 service expected actual file
+  file="$(dirname "$(manifest "$tag")")/images"
+  [[ -f "$file" ]] || return 0
+  while read -r service expected; do
+    actual=$(docker image inspect --format '{{.Id}}' "student-portal-${service}:${tag}")
+    [[ "$actual" == "$expected" ]] || { echo "Image mismatch for $service/$tag" >&2; return 1; }
+  done < "$file"
+}
+record_release_images() {
+  local tag=$1 service image_id file
+  file="$(dirname "$(manifest "$tag")")/images"
+  if [[ -f "$file" ]]; then verify_release_images "$tag"; return; fi
+  for service in api web; do
+    image_id=$(docker image inspect --format '{{.Id}}' "student-portal-${service}:${tag}") || return 1
+    [[ -n "$image_id" ]] || return 1
+    printf '%s %s\n' "$service" "$image_id"
+  done > "$file.tmp"
+  mv "$file.tmp" "$file"
+}
+
 previous=$(cat .deploy/current-release 2>/dev/null || true)
 [[ -z "$previous" || "$previous" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || {
   echo 'Invalid recorded release SHA' >&2; exit 1;
@@ -36,8 +85,22 @@ else
   release=$(git rev-parse HEAD)
 fi
 [[ "$release" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || { echo 'Invalid release SHA' >&2; exit 1; }
+if [[ -n "$previous" ]]; then
+  ensure_topology "$previous"
+  record_release_images "$previous"
+fi
+if [[ "${1:-}" == --rollback ]]; then
+  ensure_topology "$release"
+  record_release_images "$release"
+else
+  remember_topology "$release" docker-compose.prod.yml
+  verify_release_images "$release"
+fi
 export RELEASE_TAG="$release"
+dc=("${compose[@]}" -f "$(manifest "$release")")
 "${dc[@]}" config --quiet
+services=$("${dc[@]}" config --services)
+mapfile -t deployed_services <<< "$services"
 if [[ "${1:-}" != --rollback ]]; then
   if [[ "${VPS_USE_PREBUILT_IMAGES:-0}" == 1 ]]; then
     printf 'Validating CI-built images against VPS public build settings.\n'
@@ -60,7 +123,9 @@ print(hashlib.sha256(("".join(str(args.get(key) or "") + "\n" for key in keys)).
       fi
     done
     for service in api web; do
-      docker tag "student-portal-${service}:ci-${release}" "student-portal-${service}:${release}"
+      if [[ ! -f "$(dirname "$(manifest "$release")")/images" ]]; then
+        docker tag "student-portal-${service}:ci-${release}" "student-portal-${service}:${release}"
+      fi
     done
   fi
   # Sequential builds reduce peak RAM on a single VPS.
@@ -69,23 +134,29 @@ print(hashlib.sha256(("".join(str(args.get(key) or "") + "\n" for key in keys)).
       "${dc[@]}" build "$service"
     fi
   done
+  record_release_images "$release"
+fi
+if grep -Fxq worker <<< "$services"; then
+  docker run --rm --entrypoint sh "student-portal-api:$release" \
+    -c 'test -f dist/worker.js && test -f dist/worker-health.js && test -f dist/rag-queue-processor.js'
 fi
 if ! "${dc[@]}" up -d --no-build --wait --wait-timeout 240; then
   echo 'Release failed its health checks.' >&2
   # Capture state before rollback replaces the failed containers. Do not dump
   # container configuration: it contains production environment secrets.
   "${dc[@]}" ps --all >&2 || true
-  for service in api web redis; do
+  for service in "${deployed_services[@]}"; do
     container=$("${dc[@]}" ps --all --quiet "$service") || container=''
     if [[ -n "$container" ]]; then
       echo "Failed release diagnostics: $service" >&2
       docker inspect --format '{{json .State}}' "$container" >&2 || true
     fi
   done
-  "${dc[@]}" logs --no-color --tail 100 api web redis >&2 || true
+  "${dc[@]}" logs --no-color --tail 100 "${deployed_services[@]}" >&2 || true
   if [[ -n "$previous" && "$previous" != "$release" ]]; then
     echo "Restoring previous application images: $previous" >&2
-    RELEASE_TAG="$previous" "${dc[@]}" up -d --no-build --wait --wait-timeout 240 || {
+    verify_release_images "$previous"
+    RELEASE_TAG="$previous" "${compose[@]}" -f "$(manifest "$previous")" up -d --no-build --wait --wait-timeout 240 || {
       echo 'Rollback failed; inspect container state and logs on the server.' >&2; exit 1;
     }
   fi

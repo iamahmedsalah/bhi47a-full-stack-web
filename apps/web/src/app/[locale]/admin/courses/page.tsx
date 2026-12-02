@@ -1920,6 +1920,7 @@ function CoursesPageContent() {
 
       {/* Data Table */}
       <DataTableShell
+        mobileCards={{ identity: "name", summary: ["name","level","semester","status"] }}
         columns={columns}
         data={courses}
         keyExtractor={(c) => c._id}

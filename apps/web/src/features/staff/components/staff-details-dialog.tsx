@@ -213,9 +213,10 @@ export function StaffDetailsDialog({
           </div>
 
           {/* Navigation tabs */}
-          <div className="mt-4 flex border-b border-border/50 text-xs font-semibold">
+          <div data-admin-tab-strip="" role="group" aria-label={t('details.overview')} className="mt-4 flex gap-1 border-b border-border/50 text-xs font-semibold">
             <button
               type="button"
+              aria-pressed={activeTab === 'overview'}
               onClick={() => setActiveTab('overview')}
               className={`pb-2.5 px-3 transition-colors border-b-2 -mb-px flex items-center gap-1.5 ${
                 activeTab === 'overview'
@@ -228,6 +229,7 @@ export function StaffDetailsDialog({
             </button>
             <button
               type="button"
+              aria-pressed={activeTab === 'courses'}
               onClick={() => setActiveTab('courses')}
               className={`pb-2.5 px-3 transition-colors border-b-2 -mb-px flex items-center gap-1.5 ${
                 activeTab === 'courses'
@@ -245,6 +247,7 @@ export function StaffDetailsDialog({
             </button>
             <button
               type="button"
+              aria-pressed={activeTab === 'permissions'}
               onClick={() => setActiveTab('permissions')}
               className={`pb-2.5 px-3 transition-colors border-b-2 -mb-px flex items-center gap-1.5 ${
                 activeTab === 'permissions'

@@ -3,9 +3,20 @@ import type { MetricsService } from './metrics.service';
 import { randomUUID } from 'node:crypto';
 import {
   getRequestQueryContext,
+  markRequestTiming,
   measureSynchronousStage,
   runWithRequestQueryMetrics,
 } from './request-query-context';
+
+const TIMED_ROUTES = new Set([
+  '/api/students/me/results',
+  '/api/students/me/results-page',
+  '/api/students/me/results-window',
+  '/api/students/me/quizzes/:id/submit',
+  '/api/students/me/syllabi',
+  '/api/auth/heartbeat',
+  '/api/auth/student/login',
+]);
 
 export function normalizeMetricRoute(url: string): string {
   return (url.split('?')[0] || '/')
@@ -38,15 +49,21 @@ export function createHttpMetricsMiddleware(
       const context = getRequestQueryContext()!.request;
       context.method = req.method;
       context.route = route;
+      if (TIMED_ROUTES.has(route)) {
+        context.timeline = { start: performance.now(), spans: [] };
+        markRequestTiming(context, 'request.arrival');
+      }
       const originalJson = res.json;
       if (originalJson) {
         res.json = function (body) {
+          markRequestTiming(context, 'response.ready');
           return measureSynchronousStage('response.serialization', () =>
             originalJson.call(this, body),
           );
         };
       }
       res.once('finish', () => {
+        markRequestTiming(context, 'response.finish');
         const matchedPath: unknown = req.route?.path;
         const recordedRoute =
           typeof matchedPath === 'string'

@@ -596,7 +596,7 @@ export function AiSettingsPanel({ locale }: { locale: string }) {
               </div>
             ) : (
               <div className="overflow-hidden rounded-xl border border-border/70 bg-background/40">
-                <DataTable
+                <DataTable mobileCards
                   rows={ragItems}
                   columns={ragColumns}
                   getRowKey={(row) => row.courseId}

@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { useTranslations } from 'next-intl';
 import { AlertCircle, ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Inbox, Loader2 } from 'lucide-react';
 import { getApiErrorDetails } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -98,6 +99,18 @@ export interface ColumnDef<T> {
   render: (item: T, index: number) => React.ReactNode;
 }
 
+type RecordCellProps = {
+  role?: string;
+  'data-record-cell'?: string;
+  'data-record-label'?: string;
+  'data-record-wide'?: string;
+  'data-column'?: string;
+};
+
+function isSelectionColumn(key: string) {
+  return key === 'selection' || key === 'select';
+}
+
 interface DataTableShellProps<T> {
   columns: ColumnDef<T>[];
   data: T[];
@@ -115,6 +128,7 @@ interface DataTableShellProps<T> {
   selectedKeys?: string[];
   onSelectedKeysChange?: (keys: string[]) => void;
   mobileCourseList?: boolean;
+  mobileCards?: { summary?: string[]; identity?: string; wide?: string[]; sortInToolbar?: boolean };
   selectionLabels?: {
     all: string;
     row: (item: T) => string;
@@ -148,20 +162,30 @@ export function DataTableShell<T>({
   selectedKeys = [],
   onSelectedKeysChange,
   mobileCourseList = false,
+  mobileCards,
   selectionLabels,
   sortBy,
   sortOrder,
   onSortChange,
   bulkActions = [],
 }: DataTableShellProps<T>) {
+  const t = useTranslations('common.table');
   const [expandedRows, setExpandedRows] = React.useState<Set<string>>(() => new Set());
   const allKeys = data.map(keyExtractor);
-  const isAllSelected = data.length > 0 && selectedKeys.length === data.length;
-  const isSomeSelected = selectedKeys.length > 0 && selectedKeys.length < data.length;
+  const selectedSet = new Set(selectedKeys);
+  const isAllSelected = allKeys.length > 0 && allKeys.every((key) => selectedSet.has(key));
+  const isSomeSelected = !isAllSelected && allKeys.some((key) => selectedSet.has(key));
+  const hasMobileDetails = Boolean(mobileCards?.summary && columns.some(
+    (column) => column.key !== 'actions' && !isSelectionColumn(column.key) && !mobileCards.summary?.includes(column.key),
+  ));
+  const selectAllLabel = selectionLabels?.all ?? t('selectAll');
 
   const toggleAll = () => {
     if (!onSelectedKeysChange) return;
-    onSelectedKeysChange(isAllSelected ? [] : allKeys);
+    const visibleKeys = new Set(allKeys);
+    onSelectedKeysChange(isAllSelected
+      ? selectedKeys.filter((key) => !visibleKeys.has(key))
+      : [...new Set([...selectedKeys, ...allKeys])]);
   };
 
   const toggleOne = (key: string) => {
@@ -178,7 +202,7 @@ export function DataTableShell<T>({
       {enableSelection && selectedKeys.length > 0 && bulkActions.length > 0 && (
         <div className="flex flex-col gap-2 border-b border-border/70 bg-primary/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-xs font-semibold text-foreground">
-            {selectedKeys.length} selected
+            {t('selected', { count: selectedKeys.length })}
           </span>
           <div className="flex flex-wrap items-center gap-2">
             {bulkActions.map((action) => (
@@ -219,18 +243,19 @@ export function DataTableShell<T>({
       ) : data.length === 0 ? (
         <TableEmpty message={emptyMessage} />
       ) : (
-          <Table className={mobileCourseList ? 'control-course-list' : undefined} role="table">
-            <TableHeader className="border-b border-border/70 bg-surface/45">
+          <Table className={cn(mobileCourseList && 'control-course-list', mobileCards && 'admin-record-table')} role="table">
+            <TableHeader className="border-b border-border/70 bg-surface/45" role="rowgroup">
               <TableRow className="hover:bg-transparent" role="row">
                 {enableSelection && (
                   <TableHead className="w-12 px-4 py-3 text-center" data-column="selection" role="columnheader">
                     <Checkbox
-                      aria-label={selectionLabels?.all ?? 'Select all rows'}
+                      aria-label={selectAllLabel}
                       checked={isAllSelected ? true : isSomeSelected ? "indeterminate" : false}
                       onCheckedChange={toggleAll}
                       className="mx-auto"
                     />
                     {mobileCourseList && <span className="control-course-select-label">{selectionLabels?.all}</span>}
+                    {mobileCards && <span className="admin-record-mobile-only" aria-hidden="true">{selectAllLabel}</span>}
                   </TableHead>
                 )}
                 {columns.map((column) => {
@@ -241,65 +266,76 @@ export function DataTableShell<T>({
                   return (
                     <TableHead
                       key={column.key}
-                      data-column={mobileCourseList ? column.key : undefined}
+                      data-column={mobileCourseList ? column.key : mobileCards && isSelectionColumn(column.key) ? 'selection' : undefined}
+                      data-record-sort={mobileCards && !mobileCards.sortInToolbar && column.sortable && onSortChange ? '' : undefined}
                       role="columnheader"
+                      aria-sort={isSorted ? (sortOrder === 'desc' ? 'descending' : 'ascending') : undefined}
                       className={cn('px-4 py-3 text-start text-xs font-semibold text-foreground whitespace-nowrap', column.className)}
                     >
                       {column.sortable && onSortChange ? (
-                        <button
-                          type="button"
-                          onClick={() => onSortChange(fieldKey, nextOrder)}
-                          className={cn(
-                            'group inline-flex items-center gap-1.5 transition-all cursor-pointer select-none rounded-squircle -ms-1 px-2 py-1 hover:bg-secondary/60 hover:text-foreground whitespace-nowrap',
-                            isSorted ? 'bg-primary/10 text-primary font-bold border border-primary/25 shadow-2xs' : 'text-foreground',
-                          )}
-                          title={
-                            isSorted
-                              ? sortOrder === 'asc'
-                                ? 'مرتب تصاعدياً (انقر للتنازلي)'
-                                : 'مرتب تنازلياً (انقر للتصاعدي)'
-                              : 'انقر للترتيب'
-                          }
-                        >
-                          <span className="whitespace-nowrap">{column.header}</span>
-                          {isSorted ? (
-                            sortOrder === 'asc' ? (
-                              <ArrowUp className="h-3.5 w-3.5 text-primary shrink-0" />
+                        <>
+                          {mobileCards?.sortInToolbar && <span className="md:hidden">{column.header}</span>}
+                          <button
+                            type="button"
+                            onClick={() => onSortChange(fieldKey, nextOrder)}
+                            className={cn(
+                              'group inline-flex items-center gap-1.5 transition-all cursor-pointer select-none rounded-squircle -ms-1 px-2 py-1 hover:bg-secondary/60 hover:text-foreground whitespace-nowrap',
+                              mobileCards?.sortInToolbar && 'max-md:hidden',
+                              isSorted ? 'bg-primary/10 text-primary font-bold border border-primary/25 shadow-2xs' : 'text-foreground',
+                            )}
+                            title={t(nextOrder === 'asc' ? 'sortAscending' : 'sortDescending')}
+                          >
+                            <span className="whitespace-nowrap">{column.header}</span>
+                            {isSorted ? (
+                              sortOrder === 'asc' ? (
+                                <ArrowUp className="h-3.5 w-3.5 text-primary shrink-0" />
+                              ) : (
+                                <ArrowDown className="h-3.5 w-3.5 text-primary shrink-0" />
+                              )
                             ) : (
-                              <ArrowDown className="h-3.5 w-3.5 text-primary shrink-0" />
-                            )
-                          ) : (
-                            <ArrowUpDown className="h-3.5 w-3.5 opacity-40 group-hover:opacity-100 transition-opacity shrink-0" />
-                          )}
-                        </button>
+                              <ArrowUpDown className="h-3.5 w-3.5 opacity-40 group-hover:opacity-100 transition-opacity shrink-0" />
+                            )}
+                          </button>
+                        </>
                       ) : (
                         <span className="whitespace-nowrap">{column.header}</span>
                       )}
                     </TableHead>
                   );
                 })}
+                {hasMobileDetails && (
+                  <TableHead className="admin-record-mobile-only" role="columnheader" scope="col">
+                    {t('details')}
+                  </TableHead>
+                )}
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody role="rowgroup">
               {data.map((item, index) => {
                 const key = keyExtractor(item);
-                const isSelected = selectedKeys.includes(key);
+                const isSelected = selectedSet.has(key);
                 const expanded = expandedRows.has(key);
 
                 return (
                   <TableRow
                     key={key}
                     role="row"
-                    data-expanded={mobileCourseList ? expanded : undefined}
+                    data-record-selected={mobileCards && isSelected ? '' : undefined}
+                    data-expanded={mobileCourseList || hasMobileDetails ? expanded : undefined}
                     className={cn(
                       'border-b border-border/50 text-sm transition-colors hover:bg-surface/40',
                       isSelected && 'bg-primary/5 hover:bg-primary/10',
                     )}
                   >
                     {enableSelection && (
-                      <td className="w-12 px-4 py-3 text-center" data-column="selection">
+                      <td
+                        className="w-12 px-4 py-3 text-center"
+                        data-column="selection"
+                        data-record-cell={mobileCards ? 'selection' : undefined}
+                        role="cell"
+                      >
                         <Checkbox
-                          aria-label={selectionLabels?.row(item) ?? 'Select row'}
+                          aria-label={selectionLabels?.row(item) ?? t('selectRow', { row: index + 1 })}
                           checked={isSelected}
                           onCheckedChange={() => toggleOne(key)}
                           className="mx-auto"
@@ -308,6 +344,25 @@ export function DataTableShell<T>({
                     )}
                     {columns.map((column) => {
                       const cell = column.render(item, index);
+                      if (mobileCards && React.isValidElement<RecordCellProps>(cell)) {
+                        const selection = isSelectionColumn(column.key);
+                        const kind = selection ? 'selection'
+                          : column.key === 'actions' ? 'actions'
+                          : column.key === mobileCards.identity ? 'identity'
+                            : mobileCards.summary && !mobileCards.summary.includes(column.key) ? 'extra' : 'field';
+                        return (
+                          <React.Fragment key={column.key}>
+                            {React.cloneElement(cell, {
+                              role: 'cell',
+                              'data-column': selection ? 'selection' : undefined,
+                              'data-record-cell': kind,
+                              'data-record-wide': mobileCards.wide?.includes(column.key) ? '' : undefined,
+                              'data-record-label': (kind === 'field' || kind === 'extra') && typeof column.header === 'string'
+                                ? column.header : undefined,
+                            })}
+                          </React.Fragment>
+                        );
+                      }
                       return (
                         <React.Fragment key={column.key}>
                           {mobileCourseList && React.isValidElement<{
@@ -324,11 +379,16 @@ export function DataTableShell<T>({
                         </React.Fragment>
                       );
                     })}
-                    {mobileCourseList && (
-                      <TableCell data-column="details" role="cell">
+                    {(mobileCourseList || hasMobileDetails) && (
+                      <TableCell
+                        data-column={mobileCourseList ? 'details' : undefined}
+                        data-record-cell={hasMobileDetails ? 'details' : undefined}
+                        className={hasMobileDetails ? 'admin-record-mobile-only' : undefined}
+                        role="cell"
+                      >
                         <button
                           type="button"
-                          aria-label={selectionLabels?.details(item)}
+                          aria-label={selectionLabels?.details(item) ?? t('rowDetails', { row: index + 1 })}
                           aria-expanded={expanded}
                           className="flex size-11 cursor-pointer items-center justify-center rounded-squircle border border-border bg-background/60 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                           onClick={() => setExpandedRows((current) => {

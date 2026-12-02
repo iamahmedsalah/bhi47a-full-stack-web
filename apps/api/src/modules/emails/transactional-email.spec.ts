@@ -15,8 +15,9 @@ describe('transactional complaint delivery', () => {
     };
     const findOneAndUpdate = jest.fn().mockResolvedValue(log);
     const findByIdAndUpdate = jest.fn().mockResolvedValue(log);
+    const updateOne = jest.fn().mockResolvedValue(log);
     const service = new EmailsService(
-      { findOneAndUpdate, findByIdAndUpdate } as never,
+      { findOneAndUpdate, findByIdAndUpdate, updateOne } as never,
       {} as never,
     );
     const send = jest
@@ -36,7 +37,15 @@ describe('transactional complaint delivery', () => {
       text: 'Changed text',
       event: 'complaint_reply',
     };
-    return { service, send, findOneAndUpdate, findByIdAndUpdate, options, dto };
+    return {
+      service,
+      send,
+      findOneAndUpdate,
+      findByIdAndUpdate,
+      updateOne,
+      options,
+      dto,
+    };
   }
 
   it('uses the persisted payload, support reply-to and provider idempotency key on retries', async () => {
@@ -56,6 +65,7 @@ describe('transactional complaint delivery', () => {
         status: 'sent',
         providerId: 'provider-accepted',
       }),
+      $unset: { dispatchPending: 1, error: 1 },
     });
   });
   it('does not resend an event already recorded as sent', async () => {
@@ -72,8 +82,9 @@ describe('transactional complaint delivery', () => {
     await expect(
       test.service.sendTransactional(test.dto, test.options),
     ).rejects.toThrow('delivery rejected');
-    expect(test.findByIdAndUpdate).toHaveBeenCalledWith(expect.anything(), {
+    expect(test.updateOne).toHaveBeenCalledWith(expect.anything(), {
       $set: expect.objectContaining({ status: 'failed' }),
+      $unset: { dispatchPending: 1 },
     });
   });
   it('rejects header injection before persisting or sending', async () => {

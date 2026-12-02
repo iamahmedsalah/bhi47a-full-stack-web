@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "@xyflow/react/dist/style.css";
 
 @keyframes control-sheet-scan {
   0% {
@@ -35,7 +34,7 @@
 
 @font-face {
   font-family: "Cairo";
-  src: url("/fonts/ar/Cairo-VariableFont_slnt,wght.ttf") format("truetype");
+  src: url("/fonts/ar/Cairo-VariableFont_slnt,wght.woff2") format("woff2");
   font-display: swap;
 }
 
@@ -469,15 +468,307 @@
   display: none;
 }
 
+.admin-record-mobile-only {
+  display: none;
+}
+
+@media screen and (width < 48rem) {
+  [data-admin-content] {
+    font-size: .875rem;
+    line-height: 1.5;
+  }
+
+  :where([data-admin-content]) h1 {
+    font-size: clamp(1.25rem, 5.2vw, 1.5rem);
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
+  [data-admin-content] [data-page-title-banner] {
+    padding: .875rem;
+  }
+
+  [data-admin-content] [data-page-title-eyebrow="duplicate"] {
+    padding: .5rem;
+  }
+
+  [data-admin-content] [data-page-title-identity]:has([data-page-title-eyebrow="duplicate"] svg) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: .625rem;
+  }
+
+  [data-admin-content] [data-page-title-identity]:has([data-page-title-eyebrow="duplicate"] svg) > * {
+    margin-block: 0;
+  }
+
+  [data-admin-content] [data-page-title-eyebrow="duplicate"] [data-page-title-eyebrow-label],
+  [data-admin-content] [data-page-title-eyebrow="duplicate"]:not(:has(svg)) {
+    display: none;
+  }
+
+  :where([data-admin-shell], [data-admin-overlay]) [data-ui-tab-list] {
+    justify-content: start;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    block-size: auto;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scroll-padding-inline: .25rem;
+  }
+
+  [data-admin-tab-strip] {
+    display: flex;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    padding-block-end: .25rem;
+  }
+
+  [data-admin-tab-strip] > :is(button, a) {
+    flex: 0 0 auto;
+    min-block-size: 2.75rem;
+    padding-inline: .625rem;
+    gap: .375rem;
+    font-size: .875rem;
+  }
+
+  :is([data-admin-tab-strip], [data-ui-tab-list]) svg {
+    flex-shrink: 0;
+  }
+
+  :where([data-admin-shell], [data-admin-overlay]) [data-ui-tab] {
+    flex: 0 0 auto;
+    min-block-size: 2.75rem;
+    gap: .375rem;
+    font-size: .875rem;
+  }
+
+  .admin-record-table,
+  .admin-record-table > thead {
+    display: block;
+  }
+
+  .admin-record-table > thead {
+    border: 0;
+  }
+
+  .admin-record-table > thead > tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .75rem;
+    padding-inline: .75rem;
+    border: 0;
+  }
+
+  .admin-record-table > thead th:not([data-record-sort], [data-column="selection"]) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    padding: 0;
+  }
+
+  .admin-record-table > thead :is([data-record-sort], [data-column="selection"]) {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    inline-size: auto;
+    block-size: auto;
+    min-block-size: 2.75rem;
+    padding: 0;
+  }
+
+  .admin-record-table > thead [data-record-sort] > button {
+    min-block-size: 2.75rem;
+    margin-inline: 0;
+  }
+
+  .admin-record-table > tbody {
+    display: grid;
+    gap: .625rem;
+    padding: .625rem;
+  }
+
+  .admin-record-table > tbody > tr:not(:has(> [data-record-cell])) > td[colspan] {
+    display: block;
+  }
+
+  .admin-record-table > tbody > tr:has(> [data-record-cell]) {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .375rem .75rem;
+    min-inline-size: 0;
+    padding: .75rem;
+    border: 1px solid var(--border);
+    border-radius: .75rem;
+    background-color: var(--card);
+  }
+
+  .admin-record-table > tbody > tr[data-record-selected] {
+    border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
+    background-color: color-mix(in srgb, var(--primary) 8%, var(--card));
+  }
+
+  .admin-record-table > tbody > tr:has(> :is([data-record-cell="actions"]:has([aria-haspopup="menu"]), [data-record-cell="details"])) {
+    padding-inline-end: 3.5rem;
+  }
+
+  .admin-record-table > tbody > tr:has(> [data-record-cell="details"]):has(> [data-record-cell="actions"] [aria-haspopup="menu"]) {
+    min-block-size: 6.25rem;
+  }
+
+  .admin-record-table > tbody > tr:has(> [data-record-cell="selection"]) {
+    padding-inline-start: 3.25rem;
+  }
+
+  .admin-record-table > tbody > tr:has(> [data-record-cell]) > td {
+    display: block;
+    inline-size: auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    padding: 0;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: .875rem;
+  }
+
+  .admin-record-table [data-record-cell] :is(bdi, .whitespace-nowrap) {
+    white-space: normal;
+  }
+
+  .admin-record-table > tbody > tr > [data-record-cell="identity"] {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    font-weight: 600;
+  }
+
+  .admin-record-table [data-record-wide] {
+    grid-column: 1 / -1;
+  }
+
+  .admin-record-table [data-record-cell="extra"] {
+    order: 1;
+  }
+
+  .admin-record-table [data-record-label]::before {
+    content: attr(data-record-label);
+    display: block;
+    font-size: .75rem;
+    font-weight: 500;
+    color: var(--muted-foreground);
+  }
+
+  .admin-record-table > tbody > tr:not([data-expanded="true"]) :is([data-record-cell="extra"], [data-record-identity-detail]) {
+    display: none;
+  }
+
+  .admin-record-table :is([data-record-cell="selection"], [data-record-cell="actions"]:has([aria-haspopup="menu"]), [data-record-cell="details"]) {
+    position: absolute;
+  }
+
+  .admin-record-table [data-record-cell="selection"] {
+    inset-block-start: .375rem;
+    inset-inline-start: .25rem;
+  }
+
+  .admin-record-table [data-record-cell="actions"] {
+    inset-block-start: .375rem;
+    inset-inline-end: .375rem;
+  }
+
+  .admin-record-table [data-record-cell="actions"]:not(:has([aria-haspopup="menu"])) {
+    grid-column: 1 / -1;
+  }
+
+  .admin-record-table [data-record-cell="details"] {
+    inset-block-start: .375rem;
+    inset-inline-end: .375rem;
+  }
+
+  .admin-record-table tr:has(> [data-record-cell="actions"] [aria-haspopup="menu"]) > [data-record-cell="details"] {
+    inset-block-start: 3.25rem;
+  }
+
+  .admin-record-table :is([data-record-cell="actions"], [data-record-cell="details"]) :where(button, a[role="button"]) {
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+  }
+
+  .admin-record-table [data-column="selection"] button {
+    position: relative;
+  }
+
+  .admin-record-table > tbody [data-column="selection"] button {
+    margin: .75rem;
+  }
+
+  .admin-record-table [data-column="selection"] button::after {
+    content: "";
+    position: absolute;
+    inset: -.875rem;
+  }
+
+  .admin-record-mobile-only {
+    display: initial;
+  }
+
+  [data-control-workbook-viewport] {
+    --control-code-width: 4.25rem;
+    --control-name-width: 6.25rem;
+    scroll-padding-inline-start: calc(var(--control-code-width) + var(--control-name-width) + .25rem);
+  }
+
+  [data-control-workbook-viewport] [data-workbook-identity] {
+    position: sticky;
+    z-index: 2;
+    padding-inline: .375rem;
+    background-color: var(--card);
+    overflow-wrap: anywhere;
+  }
+
+  [data-control-workbook-viewport] th[data-workbook-identity] {
+    background-color: var(--muted);
+  }
+
+  [data-control-workbook-viewport] [data-workbook-identity="code"] {
+    inset-inline-start: 0;
+    inline-size: var(--control-code-width);
+    min-inline-size: var(--control-code-width);
+    max-inline-size: var(--control-code-width);
+  }
+
+  [data-control-workbook-viewport] [data-workbook-identity="name"] {
+    inset-inline-start: var(--control-code-width);
+    inline-size: var(--control-name-width);
+    min-inline-size: var(--control-name-width);
+    max-inline-size: var(--control-name-width);
+    border-inline-end: 1px solid var(--border);
+  }
+
+  [data-control-workbook-viewport] input[data-cell] {
+    min-block-size: 2.75rem;
+    font-size: 1rem;
+  }
+}
+
 @media (width < 48rem) {
-  body:not(:has([data-mobile-density="workbook"])) {
-    :where([data-ui-button]:not(td *), [data-ui-input]:not(td *), [aria-haspopup="listbox"]:not(td *)) {
+  body {
+    :where([data-ui-button], [data-ui-input], [aria-haspopup="listbox"]):not(:where(td *, [data-dense-grid] *)) {
       min-inline-size: 0;
       min-block-size: 2.75rem;
       max-inline-size: 100%;
     }
 
-    :where([data-ui-button]:not(td *)) {
+    :where([data-ui-button]):not(:where(td *, [data-dense-grid] *)) {
       white-space: normal;
       block-size: auto;
       text-align: center;
@@ -485,11 +776,11 @@
       line-height: 1.25;
     }
 
-    :where([data-ui-button="icon"]:not(td *)) {
+    :where([data-ui-button="icon"]):not(:where(td *, [data-dense-grid] *)) {
       min-inline-size: 2.75rem;
     }
 
-    :where(input[data-ui-input]:not(td *), textarea:not(td *)) {
+    :where(input[data-ui-input], textarea):not(:where(td *, [data-dense-grid] *)) {
       font-size: 1rem;
     }
   }

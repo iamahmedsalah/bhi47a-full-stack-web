@@ -47,6 +47,7 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { ParseObjectIdPipe } from '../../common/pipes/parse-objectid.pipe';
 import { PERMISSIONS } from '@student-portal/shared';
 import { MAX_HTTP_UPLOAD_SIZE_BYTES } from '../../common/constants/platform-limits';
+import { measureDatabaseStage } from '../../core/metrics/request-query-context';
 
 @ApiTags('Courses')
 @Controller()
@@ -77,7 +78,9 @@ export class CoursesController {
   async getMySyllabi(
     @CurrentUser('_id') studentUserId: string,
   ): Promise<StudentSyllabiResponse> {
-    return this.coursesService.getStudentSyllabi(studentUserId);
+    return measureDatabaseStage('syllabi.handler', () =>
+      this.coursesService.getStudentSyllabi(studentUserId),
+    );
   }
 
   @Get('courses/:id/syllabus/download')

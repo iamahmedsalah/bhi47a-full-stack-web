@@ -133,7 +133,7 @@ export default function StudentDashboard() {
     queryKey: ["student-live-attendance-sessions"],
     queryFn: () => attendanceApi.getStudentLiveSessions(),
     staleTime: 30 * 1000,
-    refetchInterval: 45 * 1000,
+    refetchInterval: (query) => query.state.data?.sessions.length ? 45_000 : 120_000,
     refetchIntervalInBackground: false,
   });
 
@@ -198,7 +198,7 @@ export default function StudentDashboard() {
     queryKey: ["student-online-quizzes"],
     queryFn: getStudentQuizzesWithTiming,
     staleTime: 60 * 1000,
-    refetchInterval: 60000,
+    refetchInterval: (query) => query.state.data?.quizzes.length ? 60_000 : 120_000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
   });

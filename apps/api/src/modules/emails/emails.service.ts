@@ -1,10 +1,12 @@
-import { BadRequestException, Injectable, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Job } from 'bullmq';
 import { Model, Types } from 'mongoose';
 import { Resend } from 'resend';
 import { connect as connectTls, TLSSocket } from 'node:tls';
-import { QueueService } from '../../core/queues/queue.service';
+import {
+  QueueService,
+  QueueUnavailableError,
+} from '../../core/queues/queue.service';
 import {
   buildPaginationOptions,
   createPaginatedResult,
@@ -24,6 +26,8 @@ interface EmailJob {
   idempotencyKey?: string;
 }
 
+type QueuedEmail = { emailLogId: string; version: 1 } | EmailJob;
+
 /** Internal service options, deliberately absent from the public SendEmailDto. */
 export interface TransactionalEmailOptions {
   from: string;
@@ -34,7 +38,7 @@ export interface TransactionalEmailOptions {
 type SmtpCode = 220 | 221 | 235 | 250 | 334 | 354;
 
 @Injectable()
-export class EmailsService implements OnModuleInit {
+export class EmailsService {
   private readonly resend?: Resend;
   private readonly fromEmail = brandedEmailSender(
     process.env.SMTP_FROM_EMAIL ||
@@ -58,14 +62,17 @@ export class EmailsService implements OnModuleInit {
     }
   }
 
-  onModuleInit() {
-    this.queueService.registerWorker<EmailJob>(
-      'emails',
-      async (job: Job<EmailJob>) => this.deliverEmail(job.data),
+  registerQueueWorker() {
+    this.queueService.registerWorker<QueuedEmail>('emails', (job) =>
+      this.processDelivery(job.data),
     );
   }
 
-  async send(dto: SendEmailDto, requestedBy?: string) {
+  async send(
+    dto: SendEmailDto,
+    requestedBy?: string,
+    deliveryExpiresAt?: Date,
+  ) {
     if (!dto.text && !dto.html) {
       throw new BadRequestException('Email text or html body is required');
     }
@@ -77,28 +84,87 @@ export class EmailsService implements OnModuleInit {
       html: dto.html,
       event: dto.event || 'manual',
       requestedBy: requestedBy ? new Types.ObjectId(requestedBy) : undefined,
+      dispatchPending: true,
+      deliveryExpiresAt,
     });
 
     await log.save();
 
-    log.status = this.queueService.enabled ? 'queued' : 'pending';
-    log.queuedAt = new Date();
-    await log.save();
+    try {
+      await this.enqueueDelivery(String(log._id));
+    } catch (error) {
+      if (!(error instanceof QueueUnavailableError)) throw error;
+    }
+    return this.emailLogModel.findById(log._id).orFail();
+  }
 
-    await this.queueService.add<EmailJob>(
+  async dispatchPendingDeliveries() {
+    const pending = await this.emailLogModel
+      .find({ status: 'pending', dispatchPending: true })
+      .select('_id')
+      .sort({ _id: 1 })
+      .maxTimeMS(2000)
+      .limit(20)
+      .lean();
+    for (const log of pending) await this.enqueueDelivery(String(log._id));
+    return pending.length;
+  }
+
+  private async enqueueDelivery(emailLogId: string) {
+    const delivery = await this.queueService.add<QueuedEmail>(
       'emails',
       'send-email',
-      {
-        emailLogId: log._id.toString(),
-        to: dto.to,
-        subject: dto.subject,
-        text: dto.text,
-        html: dto.html,
-      },
-      (data) => this.deliverEmail(data),
+      { emailLogId, version: 1 },
+      !this.resend && !this.isSmtpConfigured()
+        ? (data) => this.processDelivery(data)
+        : undefined,
+      { jobId: `email-${emailLogId}` },
     );
+    if (delivery.queued) {
+      await this.emailLogModel.updateOne(
+        { _id: emailLogId, status: 'pending', dispatchPending: true },
+        {
+          $set: { status: 'queued', queuedAt: new Date() },
+          $unset: { dispatchPending: 1 },
+        },
+      );
+    }
+  }
 
-    return (await this.emailLogModel.findById(log._id)) || log;
+  private async processDelivery(data: QueuedEmail) {
+    const log = await this.emailLogModel
+      .findById(data.emailLogId)
+      .select('+deliveryExpiresAt')
+      .lean();
+    if (!log || log.status === 'sent' || log.status === 'skipped') return;
+    const expiresAt =
+      log.deliveryExpiresAt ??
+      (['password_reset_otp', 'google_linking_otp'].includes(log.event)
+        ? new Date(log._id.getTimestamp().getTime() + 15 * 60_000)
+        : undefined);
+    if (expiresAt && expiresAt.getTime() <= Date.now()) {
+      await this.emailLogModel.updateOne(
+        { _id: log._id, status: { $nin: ['sent', 'skipped'] } },
+        {
+          $set: { status: 'skipped', error: 'Delivery expired' },
+          $unset: { dispatchPending: 1 },
+        },
+      );
+      return;
+    }
+    await this.deliverEmail({
+      to: log.to,
+      subject: log.subject,
+      text: log.text,
+      html: log.html,
+      from: log.from,
+      replyTo: log.replyTo,
+      ...('version' in data ? {} : data),
+      emailLogId: data.emailLogId,
+      idempotencyKey:
+        ('idempotencyKey' in data ? data.idempotencyKey : undefined) ??
+        `email-${data.emailLogId}`,
+    });
   }
 
   async list(query: QueryEmailLogDto) {
@@ -181,25 +247,31 @@ export class EmailsService implements OnModuleInit {
           providerId,
           sentAt: new Date(),
         },
+        $unset: { dispatchPending: 1, error: 1 },
       });
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);
-      await this.emailLogModel.findByIdAndUpdate(data.emailLogId, {
-        $set: {
-          status: 'failed',
-          error: errorMessage,
-          sentAt: new Date(),
+      await this.emailLogModel.updateOne(
+        {
+          _id: data.emailLogId,
+          status: { $nin: ['sent', 'skipped'] },
         },
-      });
+        {
+          $set: {
+            status: 'failed',
+            error: errorMessage,
+            sentAt: new Date(),
+          },
+          $unset: { dispatchPending: 1 },
+        },
+      );
       throw err;
     }
   }
 
   private async deliverWithResend(data: EmailJob) {
     if (!this.resend) {
-      console.log(
-        `[Email Simulation] To: ${data.to.join(', ')} | Subject: "${data.subject}"`,
-      );
+      console.log('Email delivery skipped: provider not configured');
       return 'simulation';
     }
 

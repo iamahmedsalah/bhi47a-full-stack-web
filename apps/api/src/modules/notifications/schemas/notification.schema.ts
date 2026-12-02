@@ -53,6 +53,9 @@ export class Notification {
   @Prop()
   sentAt?: Date;
 
+  @Prop({ type: Boolean, select: false })
+  dispatchPending?: boolean;
+
   @Prop({
     type: [
       {

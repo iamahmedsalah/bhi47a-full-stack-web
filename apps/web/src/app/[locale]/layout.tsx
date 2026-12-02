@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { NextIntlClientProvider, hasLocale } from 'next-intl';
 import { notFound } from 'next/navigation';
 import { routing } from '@/i18n/routing';
+import { adminMessageNamespaces } from '@/i18n/admin-messages';
 import { AppQueryProvider } from '@/lib/query-client';
 import { Toaster as SonnerToaster } from '@/components/ui/sonner';
 import { LanguageProvider } from '@/providers/language-provider';
@@ -128,6 +129,9 @@ export default async function LocaleLayout({
   }
 
   const messages = (await import(`@/messages/${locale}.json`)).default;
+  const sharedMessages = Object.fromEntries(
+    Object.entries(messages).filter(([namespace]) => !adminMessageNamespaces.has(namespace)),
+  );
   const dir = locale === 'ar' ? 'rtl' : 'ltr';
   const fontClass = locale === 'ar' ? 'font-cairo' : 'font-dmsans';
 
@@ -140,7 +144,7 @@ export default async function LocaleLayout({
         />
       </head>
       <body className={`min-h-screen ${fontClass}`}>
-        <NextIntlClientProvider locale={locale} messages={messages}>
+        <NextIntlClientProvider locale={locale} messages={sharedMessages}>
           <AppQueryProvider>
             {process.env.NODE_ENV !== 'production' && <ConsoleBanner />}
             <LanguageProvider>

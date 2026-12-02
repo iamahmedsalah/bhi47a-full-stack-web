@@ -22,6 +22,7 @@ import {
   Injectable,
   NotFoundException,
   OnModuleInit,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -77,10 +78,8 @@ import { ControlAccessService } from '../control/services/control-access.service
 import { isConsecutiveAcademicYear } from '../registrations/utils/academic-year.util';
 import type { CourseRegistration } from '../registrations/schemas/course-registration.schema';
 
-import {
-  shouldRunStartupTasks,
-  shouldRunQueueWorkers,
-} from '../../common/utils/runtime.util';
+import { shouldRunStartupTasks } from '../../common/utils/runtime.util';
+import { measureDatabaseStage } from '../../core/metrics/request-query-context';
 
 type SelectedReleaseScope = Pick<
   PublishGradesDto,
@@ -179,22 +178,35 @@ export class GradesService implements OnModuleInit {
     private readonly controlAccess?: ControlAccessService,
   ) {}
 
-  private releaseTimer?: ReturnType<typeof setInterval>;
   private processingReleases = false;
-  private releaseWakeup?: ReturnType<typeof setImmediate>;
   scheduleControlReleases() {
-    if (!this.releaseWakeup) {
-      this.releaseWakeup = setImmediate(() => {
-        this.releaseWakeup = undefined;
-        void this.processControlReleases().catch(() =>
-          console.warn(
-            'Control reconciliation pending; durable retry retained',
-          ),
-        );
-      });
-    }
+    // Publication persists the outbox in the same transaction. The worker polls it.
     return { scheduled: true };
   }
+
+  private publicationRevisions() {
+    return this.gradeModel.db.collection<{ _id: string; revision?: number }>(
+      'student_result_revisions',
+    );
+  }
+
+  private async bumpPublicationRevision(
+    session?: import('mongoose').ClientSession,
+  ) {
+    await this.publicationRevisions().updateOne(
+      { _id: 'publication' },
+      { $inc: { revision: 1 } },
+      { session, upsert: true },
+    );
+  }
+
+  private async publicationRevision() {
+    const entry = await this.publicationRevisions().findOne({
+      _id: 'publication',
+    });
+    return entry?.revision ?? 0;
+  }
+
   get controlReleases() {
     return new ControlReleaseStore(this.gradeModel.db);
   }
@@ -282,20 +294,7 @@ export class GradesService implements OnModuleInit {
       this.processingReleases = false;
     }
   }
-  onModuleDestroy() {
-    if (this.releaseTimer) clearInterval(this.releaseTimer);
-    if (this.releaseWakeup) clearImmediate(this.releaseWakeup);
-  }
-
   async onModuleInit() {
-    if (process.env.NODE_ENV !== 'test' && shouldRunQueueWorkers()) {
-      this.releaseTimer = setInterval(() => {
-        void this.processControlReleases().catch(() =>
-          console.warn('Control release reconciliation pending; will retry'),
-        );
-      }, 10000);
-      this.releaseTimer.unref();
-    }
     if (!shouldRunStartupTasks()) {
       return;
     }
@@ -797,6 +796,7 @@ export class GradesService implements OnModuleInit {
       { new: true, upsert: true },
     );
 
+    if (gradeDoc) await this.bumpPublicationRevision();
     if (gradeDoc && gradeDoc.isPublished) {
       if (gradeDoc.examType === 'final')
         await this.syncPublishedAcademicProgress([gradeDoc.studentId]);
@@ -964,6 +964,8 @@ export class GradesService implements OnModuleInit {
     if (!updated) {
       throw new NotFoundException('الدرجة غير موجودة');
     }
+    if (existing.isPublished || updated.isPublished)
+      await this.bumpPublicationRevision();
     if (
       updated.examType === 'final' &&
       (existing.isPublished || updated.isPublished)
@@ -983,6 +985,7 @@ export class GradesService implements OnModuleInit {
       );
     }
     const deleted = await this.gradeModel.findByIdAndDelete(id);
+    if (deleted?.isPublished) await this.bumpPublicationRevision();
     if (!deleted) {
       throw new NotFoundException('الدرجة غير موجودة');
     }
@@ -1429,6 +1432,7 @@ export class GradesService implements OnModuleInit {
     let cleared = 0;
     try {
       await session.withTransaction(async () => {
+        await this.bumpPublicationRevision(session);
         // Serialize with academic reconciliation, as reset reverses published effects.
         const leases = db.collection('control_reconciliation_leases');
         const leaseId = new Types.ObjectId('0000000000000000000000c1');
@@ -1752,6 +1756,7 @@ export class GradesService implements OnModuleInit {
     let count = 0;
     try {
       await session.withTransaction(async () => {
+        await this.bumpPublicationRevision(session);
         const sheets = await this.controlSheetModel
           .find(scope)
           .session(session)
@@ -1857,6 +1862,7 @@ export class GradesService implements OnModuleInit {
     const snapshotGradeIds = new Set<string>();
     try {
       await session.withTransaction(async () => {
+        await this.bumpPublicationRevision(session);
         snapshotGradeIds.clear();
         const selected = await this.gradeModel
           .find(filter)
@@ -2148,11 +2154,18 @@ export class GradesService implements OnModuleInit {
     studentId: string,
     simulateOpenWindow = false,
   ): Promise<StudentResultsStatus> {
-    const settings = await this.getGradesSettings();
-    const profile = await this.studentProfileModel
-      .findOne({ userId: new Types.ObjectId(studentId) })
-      .select('level isBlocked tuitionFeesStatus officialEnrollmentStatus')
-      .lean();
+    const [settings, profile, revision] = await Promise.all([
+      measureDatabaseStage('results.settings', () => this.getGradesSettings()),
+      measureDatabaseStage('results.profile', () =>
+        this.studentProfileModel
+          .findOne({ userId: new Types.ObjectId(studentId) })
+          .select(
+            'level isBlocked tuitionFeesStatus officialEnrollmentStatus academicYear semester',
+          )
+          .lean(),
+      ),
+      this.publicationRevision(),
+    ]);
     const lastPolicy =
       profile?.officialEnrollmentStatus === 'PROVISIONAL'
         ? await provisionalPolicies(this.gradeModel.db).findOne(
@@ -2163,7 +2176,16 @@ export class GradesService implements OnModuleInit {
     const admissionVersion = profile?.officialEnrollmentStatus
       ? `:${profile.officialEnrollmentStatus}:${lastPolicy?.updatedAt?.toISOString() ?? ''}`
       : '';
-    const visibilityVersion = `${settings.visibilityVersion ?? ''}:${profile?.isBlocked === true ? 'blocked' : 'clear'}${admissionVersion}`;
+    const visibilityVersion = JSON.stringify([
+      revision,
+      settings.visibilityVersion,
+      profile?.isBlocked,
+      profile?.level,
+      profile?.tuitionFeesStatus,
+      profile?.academicYear,
+      profile?.semester,
+      admissionVersion,
+    ]);
     const studentLevel = profile?.level || '1';
     const publishedLevels = settings.gradesPublishedLevels ?? [
       '1',
@@ -2266,11 +2288,88 @@ export class GradesService implements OnModuleInit {
   // ─── Student Self Services ───────────────────────────────────────
 
   async findStudentResults(studentId: string): Promise<StudentResultRow[]> {
+    return measureDatabaseStage('results.handler', async () => {
+      const status = await this.getStudentResultsStatus(studentId);
+      if (!status.isOpen) return [];
+      return this.loadStudentResultRows(studentId);
+    });
+  }
+
+  async getStudentResultsPageStatus(
+    studentId: string,
+  ): Promise<StudentResultsStatus> {
     const status = await this.getStudentResultsStatus(studentId);
-    if (!status.isOpen) {
-      return [];
-    }
-    return this.loadStudentResultRows(studentId);
+    if (!status.isOpen) return status;
+    const academic = await this.studentAcademicProfileModel
+      .findOne({ studentId: new Types.ObjectId(studentId) })
+      .select('updatedAt')
+      .lean<{ updatedAt?: Date } | null>();
+    return {
+      ...status,
+      visibilityVersion: `${status.visibilityVersion ?? ''}:${academic?.updatedAt?.toISOString() ?? ''}`,
+    };
+  }
+
+  async getStudentResultsPage(studentId: string) {
+    return measureDatabaseStage('results.handler', async () => {
+      const status = await this.getStudentResultsStatus(studentId);
+      if (!status.isOpen) return { status, results: [], academic: null };
+      const userId = new Types.ObjectId(studentId);
+      const [results, academic, profile] = await Promise.all([
+        this.loadStudentResultRows(studentId),
+        this.studentAcademicProfileModel
+          .findOne({ studentId: userId })
+          .select(
+            'gpa completedCreditHours completedCourses academicWarnings updatedAt',
+          )
+          .lean<
+            | (Pick<
+                StudentAcademicProfile,
+                | 'gpa'
+                | 'completedCreditHours'
+                | 'completedCourses'
+                | 'academicWarnings'
+              > & { updatedAt?: Date })
+            | null
+          >(),
+        this.studentProfileModel
+          .findOne({ userId })
+          .select('level gpa academicWarnings')
+          .lean<
+            | (Pick<StudentProfile, 'level' | 'academicWarnings'> & {
+                gpa?: number;
+              })
+            | null
+          >(),
+      ]);
+      const latest = await this.getStudentResultsStatus(studentId);
+      if (
+        latest.visibilityVersion !== status.visibilityVersion ||
+        !latest.isOpen
+      ) {
+        if (!latest.isOpen)
+          return { status: latest, results: [], academic: null };
+        throw new ServiceUnavailableException(
+          'Results are changing. Please retry.',
+        );
+      }
+      return {
+        status: {
+          ...latest,
+          visibilityVersion: `${latest.visibilityVersion ?? ''}:${academic?.updatedAt?.toISOString() ?? ''}`,
+        },
+        results,
+        academic: {
+          level: profile?.level ?? status.studentLevel,
+          gpa: academic?.gpa ?? profile?.gpa ?? 0,
+          completedCreditHours:
+            academic?.completedCreditHours ??
+            (academic?.completedCourses?.length ?? 0) * 3,
+          academicWarnings:
+            academic?.academicWarnings ?? profile?.academicWarnings ?? 0,
+        },
+      };
+    });
   }
 
   private async loadStudentResultRows(
@@ -2281,30 +2380,42 @@ export class GradesService implements OnModuleInit {
   ): Promise<StudentResultRow[]> {
     // Student reads never mutate GPA/progression. Control midterm/coursework
     // releases are components, not official full-course outcomes.
-    const legacyGrades = await this.gradeModel
-      .find({
-        cleared: { $ne: true },
-        examType: { $in: CONTROL_RESULT_EXAM_TYPES },
-        studentId: new Types.ObjectId(studentId),
-        ...(term
-          ? { academicYear: term.academicYear, semester: term.semester }
-          : {}),
-        isPublished: true,
-        status: { $ne: 'withheld' },
-        $or: [
-          { controlManaged: { $ne: true } },
-          { $expr: { $eq: ['$controlApprovedRev', { $ifNull: ['$rev', 0] }] } },
-        ],
-      })
-      .sort({ courseCode: 1, examType: 1 })
-      .lean();
-    const released = await this.controlReleases.studentMarks(
-      new Types.ObjectId(studentId),
-      undefined,
-      drafts,
+    const [legacyGrades, released] = await Promise.all([
+      measureDatabaseStage('results.legacy', () =>
+        this.gradeModel
+          .find({
+            cleared: { $ne: true },
+            examType: { $in: CONTROL_RESULT_EXAM_TYPES },
+            studentId: new Types.ObjectId(studentId),
+            ...(term
+              ? { academicYear: term.academicYear, semester: term.semester }
+              : {}),
+            isPublished: true,
+            status: { $ne: 'withheld' },
+            $or: [
+              { controlManaged: { $ne: true } },
+              {
+                $expr: {
+                  $eq: ['$controlApprovedRev', { $ifNull: ['$rev', 0] }],
+                },
+              },
+            ],
+          })
+          .sort({ courseCode: 1, examType: 1 })
+          .lean(),
+      ),
+      measureDatabaseStage('results.releases', () =>
+        this.controlReleases.studentMarks(
+          new Types.ObjectId(studentId),
+          undefined,
+          drafts,
+        ),
+      ),
+    ]);
+    const controlledScopes = await measureDatabaseStage(
+      'results.managedScopes',
+      () => this.controlReleases.managedScopes(legacyGrades),
     );
-    const controlledScopes =
-      await this.controlReleases.managedScopes(legacyGrades);
     for (const { scope } of drafts)
       controlledScopes.add(
         `${String(scope.courseId)}|${scope.academicYear}|${scope.semester}|${scope.component}`,
@@ -2337,10 +2448,12 @@ export class GradesService implements OnModuleInit {
     ];
     const courseCodes = [...new Set(grades.map((grade) => grade.courseCode))];
     const matchedCourses = courseCodes.length
-      ? await this.courseModel
-          .find({ code: { $in: courseCodes } })
-          .select('code creditHours academicLevel level nameAr nameEn')
-          .lean()
+      ? await measureDatabaseStage('results.courses', () =>
+          this.courseModel
+            .find({ code: { $in: courseCodes } })
+            .select('code creditHours academicLevel level nameAr nameEn')
+            .lean(),
+        )
       : [];
     const coursesByCode = new Map(
       matchedCourses.map((course) => [course.code.toUpperCase(), course]),
@@ -2352,11 +2465,13 @@ export class GradesService implements OnModuleInit {
         coursesByCode.get(grade.courseCode.toUpperCase())?.level ??
         '1',
     }));
-    const visible = await this.visibleStudentRows(
-      studentId,
-      enriched,
-      undefined,
-      simulateOpenWindow,
+    const visible = await measureDatabaseStage('results.visibility', () =>
+      this.visibleStudentRows(
+        studentId,
+        enriched,
+        undefined,
+        simulateOpenWindow,
+      ),
     );
     return visible.map((grade) => ({
       ...grade,
@@ -2421,13 +2536,15 @@ export class GradesService implements OnModuleInit {
     simulateOpenWindow = false,
   ): Promise<T[]> {
     const [liveSettings, profile] = await Promise.all([
-      this.getGradesSettings(),
-      this.studentProfileModel
-        .findOne({ userId: new Types.ObjectId(studentId) })
-        .select(
-          'level studentCode isBlocked officialEnrollmentStatus academicYear semester',
-        )
-        .lean(),
+      measureDatabaseStage('results.settings', () => this.getGradesSettings()),
+      measureDatabaseStage('results.profile', () =>
+        this.studentProfileModel
+          .findOne({ userId: new Types.ObjectId(studentId) })
+          .select(
+            'level studentCode isBlocked officialEnrollmentStatus academicYear semester',
+          )
+          .lean(),
+      ),
     ]);
     const settings = simulateOpenWindow
       ? {

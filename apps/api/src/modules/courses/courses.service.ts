@@ -1648,10 +1648,12 @@ export class CoursesService {
     studentUserId: string,
   ): Promise<StudentSyllabiResponse> {
     const studentUserObjId = new Types.ObjectId(studentUserId);
-    const profile = await this.studentProfileModel
-      .findOne({ userId: studentUserObjId })
-      .select('level department semester academicYear')
-      .lean();
+    const profile = await measureDatabaseStage('syllabi.profile', () =>
+      this.studentProfileModel
+        .findOne({ userId: studentUserObjId })
+        .select('level department semester academicYear')
+        .lean(),
+    );
 
     if (!profile) throw new NotFoundException('Student profile not found');
     if (!normalizeDepartment(profile.department)) {
@@ -1660,22 +1662,29 @@ export class CoursesService {
       );
     }
     const period = this.registrationsService
-      ? await this.registrationsService.resolveRegistrationPeriod(
-          studentUserId,
-          profile.semester,
+      ? await measureDatabaseStage('syllabi.period', () =>
+          this.registrationsService!.resolveRegistrationPeriod(
+            studentUserId,
+            profile.semester,
+            profile,
+          ),
         )
       : { academicYear: profile.academicYear, semester: profile.semester };
 
-    const latestRegistration = await this.courseRegistrationModel
-      .findOne({
-        studentId: studentUserObjId,
-        status: 'approved',
-        academicYear: period.academicYear,
-        semester: period.semester,
-      })
-      .sort({ createdAt: -1 })
-      .select('courses')
-      .lean();
+    const latestRegistration = await measureDatabaseStage(
+      'syllabi.registration',
+      () =>
+        this.courseRegistrationModel
+          .findOne({
+            studentId: studentUserObjId,
+            status: 'approved',
+            academicYear: period.academicYear,
+            semester: period.semester,
+          })
+          .sort({ createdAt: -1 })
+          .select('courses')
+          .lean(),
+    );
 
     const registeredCodes = (latestRegistration?.courses ?? []).map((c) =>
       c.toUpperCase(),
@@ -1685,31 +1694,36 @@ export class CoursesService {
 
     const [rawRegisteredCourses, rawLevelCourses] = await Promise.all([
       registeredCodes.length > 0
-        ? this.courseModel
-            .find({
-              code: { $in: registeredCodes },
-              isActive: true,
-            })
-            .sort({ code: 1 })
-            .lean()
+        ? measureDatabaseStage('syllabi.courses', () =>
+            this.courseModel
+              .find({
+                code: { $in: registeredCodes },
+                isActive: true,
+              })
+              .sort({ code: 1 })
+              .lean(),
+          )
         : [],
-      this.courseModel
-        .find({
-          ...courseCurriculumFilter({
-            level: studentLevel as CourseLevel,
-            department: normalizeDepartment(profile.department),
-            semester: period.semester as Semester,
-          }),
-          isActive: true,
-        })
-        .sort({ code: 1 })
-        .lean(),
+      measureDatabaseStage('syllabi.courses', () =>
+        this.courseModel
+          .find({
+            ...courseCurriculumFilter({
+              level: studentLevel as CourseLevel,
+              department: normalizeDepartment(profile.department),
+              semester: period.semester as Semester,
+            }),
+            isActive: true,
+          })
+          .sort({ code: 1 })
+          .lean(),
+      ),
     ]);
 
-    const [registeredCourses, levelCourses] = await Promise.all([
-      this.hydrateCoursesStaff(rawRegisteredCourses as any[]),
-      this.hydrateCoursesStaff(rawLevelCourses as any[]),
-    ]);
+    const hydrated = await measureDatabaseStage('syllabi.hydration', () =>
+      this.hydrateCoursesStaff([...rawRegisteredCourses, ...rawLevelCourses]),
+    );
+    const registeredCourses = hydrated.slice(0, rawRegisteredCourses.length);
+    const levelCourses = hydrated.slice(rawRegisteredCourses.length);
 
     return {
       studentLevel,

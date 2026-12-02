@@ -189,8 +189,8 @@ export default function AdminLayout({
 
   return (
     <div
+      data-admin-shell=""
       className="min-h-dvh"
-      data-mobile-density={/^\/[^/]+\/admin\/control\/(?!petitions(?:\/|$))[^/]+/.test(pathname) ? 'workbook' : undefined}
     >
       {/* Sidebar — fixed to start (left in LTR, right in RTL) */}
       <AdminSidebar />
@@ -203,7 +203,7 @@ export default function AdminLayout({
         )}
       >
         <AdminHeader />
-        <main className="w-full min-w-0 flex-1 px-3 py-4 sm:p-4 md:p-6">
+        <main data-admin-content="" className="w-full min-w-0 flex-1 px-3 py-3 sm:p-4 md:p-6">
           {restriction ? (
             <RestrictedFeature
               permission={restriction.permission}

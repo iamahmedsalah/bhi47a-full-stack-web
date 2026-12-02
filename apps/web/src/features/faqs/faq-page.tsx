@@ -894,7 +894,7 @@ function AdminFaqManagementPage({ ar }: { ar: boolean }) {
             )}
           </div>
         ) : (
-          <DataTable rows={rows} columns={columns} />
+          <DataTable mobileCards rows={rows} columns={columns} />
         )}
 
         {/* Pagination */}

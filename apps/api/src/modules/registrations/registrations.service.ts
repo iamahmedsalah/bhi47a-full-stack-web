@@ -2218,12 +2218,15 @@ export class RegistrationsService {
   async resolveRegistrationPeriod(
     studentId: string,
     preferredSemester?: string,
+    knownProfile?: Pick<StudentProfile, 'academicYear' | 'semester'>,
   ): Promise<{ academicYear: string; semester: string }> {
     // Most calls already know the semester and resolve from current/open terms.
     // Avoid loading user + student + academic profiles just to read the year.
-    const profile = preferredSemester
-      ? null
-      : await this.getRegistrationStudentContext(studentId);
+    const profile =
+      knownProfile ??
+      (preferredSemester
+        ? null
+        : await this.getRegistrationStudentContext(studentId));
 
     const semester = normalizeSemester(preferredSemester ?? profile?.semester);
     const currentTerms = await this.registrationTermModel

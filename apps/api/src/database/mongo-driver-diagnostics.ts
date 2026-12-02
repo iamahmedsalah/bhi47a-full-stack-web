@@ -52,7 +52,9 @@ export function describeMongoFailure(error: unknown) {
                       ? 'topology'
                       : has('MongoPoolClearedError')
                         ? 'pool_cleared'
-                        : 'other';
+                        : codeIs(85, 86)
+                          ? 'index_conflict'
+                          : 'other';
   const knownNames = new Set([
     'MongoNetworkTimeoutError',
     'MongoServerSelectionError',

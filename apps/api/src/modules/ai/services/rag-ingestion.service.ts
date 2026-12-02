@@ -1,7 +1,10 @@
-import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { QueueService } from '../../../core/queues/queue.service';
+import {
+  QueueService,
+  QueueUnavailableError,
+} from '../../../core/queues/queue.service';
 import { MaterialStorageService } from '../../material-storage/material-storage.service';
 import { Course, CourseDocument } from '../../courses/schemas/course.schema';
 import {
@@ -63,7 +66,7 @@ export interface RagIngestionOverview {
 }
 
 @Injectable()
-export class RagIngestionService implements OnModuleInit {
+export class RagIngestionService {
   private readonly logger = new Logger(RagIngestionService.name);
 
   constructor(
@@ -78,15 +81,6 @@ export class RagIngestionService implements OnModuleInit {
     @Optional() private readonly materialStorage?: MaterialStorageService,
     @Optional() private readonly queueService?: QueueService,
   ) {}
-
-  onModuleInit(): void {
-    this.queueService?.registerWorker<RagIngestionJobPayload>(
-      RAG_INGESTION_QUEUE,
-      async (job) => {
-        return this.ingestCourseSyllabus(job.data.courseId, job.data.sha256);
-      },
-    );
-  }
 
   /**
    * Enqueues syllabus ingestion with a deterministic jobId keyed by (courseId, sha256)
@@ -105,15 +99,14 @@ export class RagIngestionService implements OnModuleInit {
     };
 
     if (!this.queueService) {
-      const result = await this.ingestCourseSyllabus(cleanCourseId, cleanSha);
-      return { queued: false, result };
+      throw new QueueUnavailableError('unavailable');
     }
 
     return this.queueService.add(
       RAG_INGESTION_QUEUE,
       RAG_INGEST_SYLLABUS_JOB,
       payload,
-      async (data) => this.ingestCourseSyllabus(data.courseId, data.sha256),
+      undefined,
       {
         jobId,
         attempts: 3,

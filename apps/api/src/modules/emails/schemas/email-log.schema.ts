@@ -53,6 +53,12 @@ export class EmailLog {
 
   @Prop()
   sentAt?: Date;
+
+  @Prop({ type: Boolean, select: false })
+  dispatchPending?: boolean;
+
+  @Prop({ type: Date, select: false })
+  deliveryExpiresAt?: Date;
 }
 
 export const EmailLogSchema = SchemaFactory.createForClass(EmailLog);

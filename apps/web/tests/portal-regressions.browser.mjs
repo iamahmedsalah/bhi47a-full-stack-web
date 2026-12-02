@@ -22,6 +22,7 @@ await write('auth.ts', `
     mustChangePassword: false, permissions: [
       ...(params.has('delete') ? ['attendance.delete'] : []),
       ...(location.pathname.endsWith('/students') ? ['students.read'] : []),
+      ...(params.has('tuition') ? ['tuition.read'] : []),
       ...(location.pathname.endsWith('/control') ? ['control.access', 'control.sheets.view'] : []),
       ...(params.has('levelOne') ? ['registration.level_one.register'] : []),
     ],
@@ -47,6 +48,7 @@ await write('api.ts', `
   export const getApiErrorDetails = e => e;
   export default { request, get: (url, config) => request({ url, ...config }),
     post: (url, data) => request({ url, data, method: 'POST' }),
+    patch: (url, data) => request({ url, data, method: 'PATCH' }),
     delete: (url, config) => request({ url, ...config, method: 'DELETE' }) };
 `);
 await write('api-client.ts', `import api from './api';export const apiGet=async(url,config)=>(await api.get(url,config)).data;export const apiPost=async(url,body)=>{const response=await fetch('/fixture'+url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const result=await response.json();if(!response.ok)throw new Error(result.message);return result.data};export const apiPatch=apiPost;export const apiDelete=apiPost;`);
@@ -69,7 +71,7 @@ await write('entry.tsx', `
     return <>{view==='search'?<><FilterBar search={search} onSearchChange={setSearch} searchPlaceholder="Search fixture"/><button onClick={()=>setSearch('external')}>External reset</button><output>{search}</output></>:view==='home'?<Dashboard/>:view==='quizzes'?<Quizzes/>:<PasswordRequirementDialog summary={{totalStudents:8020,mustChangeCount:83,allEnabled:false,anyEnabled:true}} isAr={locale==='ar'} busy={false} onClose={()=>{}} onSave={async enabled=>{window.saved=enabled}}/>}</>;
   }
   const content = location.pathname.endsWith('/control') ? <Control/> : location.pathname.endsWith('/students') ? <Students/> : location.pathname.endsWith('/attendance') ? <Attendance/> : location.pathname.endsWith('/courses') ? <Courses/> : <App/>;
-  createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}><MaterialUploadProvider locale={locale}>{content}</MaterialUploadProvider></QueryClientProvider></NextIntlClientProvider>);
+  createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}><MaterialUploadProvider locale={locale}>{location.pathname.endsWith('/admin/students')?<div data-admin-shell=""><main data-admin-content="" className="p-3">{content}</main></div>:content}</MaterialUploadProvider></QueryClientProvider></NextIntlClientProvider>);
 `);
 await new Promise((resolve, reject) => webpack({
   mode: 'development', devtool: false, context: web,
@@ -110,8 +112,11 @@ const levelOneStudent = {
   _id: 'first-year-fixture', studentCode: '26090001', fullName: 'Synthetic learner',
   fullNameAr: 'طالب تجريبي', level: '1', academicYear: '2026-2027',
   enrollmentStatus: 'active', nationalId: '00000000000000',
+  seatNumber: '4122',
   registrationSummary: { academicYear: '2026-2027', semester: 'first', status: 'not_registered' },
 };
+const tuitionStudent = { ...levelOneStudent, tuitionFeesStatus: 'unpaid', isBlocked: true, blockReason: 'Fixture arrears' };
+const tuitionChanges = [];
 const registrations = [];
 const registrationOptions = [];
 const controlCourses = ['PENDING_APPROVAL', 'APPROVED', 'PENDING_APPROVAL', 'PENDING_APPROVAL'].map((workflowState, index) => ({
@@ -209,7 +214,17 @@ const server = http.createServer(async (req, res) => {
       }
     }
     else if (endpoint === '/students/me/syllabi') data = { registeredCourses:[fixtureCourse],availableLevelCourses:[fixtureCourse, { _id:'second-fixture', code:'414', name:'Statistics', nameAr:'الإحصاء', level:'3' }] };
-    else if (endpoint === '/admin/students') {
+    else if (endpoint === '/admin/students/tuition/stats') {
+      data = { total: 1, blocked: Number(tuitionStudent.isBlocked), paid: Number(!tuitionStudent.isBlocked), unpaid: Number(tuitionStudent.isBlocked), exempt: 0 };
+    } else if (endpoint === '/admin/students/tuition/list') {
+      data = { items: [tuitionStudent], total: 1, page: 1, totalPages: 1 };
+    } else if (endpoint === '/admin/students/tuition/first-year-fixture/status' && req.method === 'PATCH') {
+      let body = ''; for await (const chunk of req) body += chunk;
+      const change = JSON.parse(body);
+      tuitionChanges.push(change);
+      Object.assign(tuitionStudent, change);
+      data = { message: 'Tuition status updated' };
+    } else if (endpoint === '/admin/students') {
       const search = url.searchParams.get('search');
       const isStudentLookup = url.searchParams.get('limit') === '10';
       if (isStudentLookup) {
@@ -248,7 +263,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname.endsWith('.js')) {res.setHeader('Content-Type','text/javascript');res.end(await fs.readFile(path.join(output,path.basename(url.pathname))));return;}
   if (url.pathname === '/courses.css') {res.setHeader('Content-Type','text/css');res.end(css.css);return;}
-  const styles = /\/(courses|control)$/.test(url.pathname) ? '<link rel="stylesheet" href="/courses.css">' : '';
+  const styles = /\/(courses|control|students)$/.test(url.pathname) ? '<link rel="stylesheet" href="/courses.css">' : '';
   res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'+ styles +'<div id="root"></div><script src="/app.js"></script>');
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -300,6 +315,68 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
+  for (const locale of ['ar', 'en']) {
+    const isAr = locale === 'ar';
+    const messages = JSON.parse(await fs.readFile(path.join(web, 'src/messages', `${locale}.json`), 'utf8'));
+    const page = await browser.newPage({ viewport: { width: 320, height: 780 }, hasTouch: true });
+    const url = `http://127.0.0.1:${server.address().port}/${locale}/admin/students`;
+    const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+    await page.goto(`${url}?role=admin`);
+    const row = page.getByRole('row').filter({ hasText: levelOneStudent.studentCode });
+    await row.waitFor();
+    assert.equal(await row.evaluate((node) => getComputedStyle(node).display), 'grid');
+    assert.ok(await fits(), `The ${locale} student registry fits at 320px`);
+    const details = row.getByRole('button', { name: isAr ? /تفاصيل الطالب/ : /Details for student/ });
+    assert.equal(await row.getByText('4122', { exact: true }).isVisible(), false);
+    await details.press('Enter');
+    assert.equal(await details.getAttribute('aria-expanded'), 'true');
+    await row.getByText('4122', { exact: true }).waitFor();
+    const selection = row.getByRole('checkbox');
+    await selection.click();
+    const menu = row.getByRole('button', { name: `${messages.common.actions} · ${levelOneStudent.studentCode}` });
+    const menuBox = await menu.boundingBox();
+    assert.ok(menuBox?.width >= 44 && menuBox?.height >= 44, 'The student row menu has a 44px touch target');
+    await menu.click();
+    await page.getByRole('menuitem', { name: isAr ? 'عرض الملف الكامل' : 'View Full Profile' }).waitFor();
+    await page.keyboard.press('Escape');
+    const search = page.getByRole('textbox', { name: messages.students.searchPlaceholder });
+    await search.fill(levelOneStudent.studentCode);
+    await page.waitForURL(/search=26090001/);
+    for (const width of [360, 390, 430, 768, 1280]) {
+      await page.setViewportSize({ width, height: 850 });
+      assert.ok(await fits(), `The ${locale} student registry fits at ${width}px`);
+      assert.equal(await selection.getAttribute('aria-checked'), 'true');
+      assert.equal(await search.inputValue(), levelOneStudent.studentCode);
+    }
+    assert.equal(await row.evaluate((node) => getComputedStyle(node).display), 'table-row');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((value) => {
+        document.documentElement.classList.remove('light', 'dark');
+        document.documentElement.classList.add(value);
+      }, theme);
+      assert.ok(await fits(), `The ${locale} student cards fit in ${theme} mode`);
+    }
+    await page.screenshot({ path: path.join(output, `students-${locale}-mobile.png`), fullPage: true });
+    const tuitionTab = page.getByRole('tab', { name: isAr ? 'المصروفات' : 'Tuition', exact: true });
+    await tuitionTab.click();
+    await row.getByText(isAr ? 'محجوب' : 'Blocked', { exact: true }).waitFor();
+    await row.getByRole('button', { name: isAr ? /تفاصيل المصروفات/ : /Tuition details/ }).click();
+    await row.getByText('Fixture arrears', { exact: true }).waitFor();
+    assert.ok(await fits(), `The ${locale} tuition cards fit at 390px`);
+    await row.getByRole('button', { name: isAr ? /إجراءات الطالب/ : /Actions for student/ }).click();
+    await page.getByRole('menuitem', { name: isAr ? 'إلغاء الحجب' : 'Unblock' }).click();
+    await row.getByText(isAr ? 'مفعّل' : 'Active', { exact: true }).waitFor();
+    assert.deepEqual(tuitionChanges.at(-1), { isBlocked: false, tuitionFeesStatus: 'paid' });
+    Object.assign(tuitionStudent, { tuitionFeesStatus: 'unpaid', isBlocked: true });
+
+    await page.goto(`${url}?role=staff&tuition=1&tab=tuition`);
+    await row.getByText(isAr ? 'محجوب' : 'Blocked', { exact: true }).waitFor();
+    assert.equal(await row.getByRole('button', { name: isAr ? /إجراءات الطالب/ : /Actions for student/ }).count(), 0);
+    assert.equal(await row.getByRole('checkbox').count(), 0);
+    await page.close();
+  }
   for (const locale of ['en','ar']) {
     requiredCodes = ['20260001', '20260002'];studentUpdates.length = 0;
     const page = await browser.newPage();const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});
@@ -307,7 +384,7 @@ try {
     const input = page.getByRole('textbox');await input.fill('20');
     await page.waitForTimeout(350);await input.press('End');await input.pressSequentially('26012345',{delay:15});
     await page.waitForTimeout(1100);assert.equal(await input.inputValue(),'2026012345');assert.equal(await page.locator('output').textContent(),'2026012345');
-    await page.getByRole('button',{name:'Clear search'}).click();await page.waitForTimeout(600);assert.equal(await input.inputValue(),'');
+    await page.getByRole('button',{name:locale==='ar'?'مسح البحث':'Clear search'}).click();await page.waitForTimeout(600);assert.equal(await input.inputValue(),'');
     await page.getByRole('button',{name:'External reset'}).click();await page.waitForFunction(()=>document.querySelector('input').value==='external');
     for (const view of ['home','quizzes','home','quizzes']) {
       await page.evaluate(v=>window.view(v),view);

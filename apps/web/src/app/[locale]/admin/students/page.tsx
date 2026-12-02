@@ -12,7 +12,6 @@ import { COURSE_LEVEL_VALUES, ENROLLMENT_STATUS_VALUES, PERMISSIONS } from '@stu
 import { toast } from 'sonner';
 
 import { getApiErrorMessage } from '@/lib/api';
-import { cn } from '@/lib/utils';
 import { useAuth } from '@/providers/auth-provider';
 import { PermissionGuard } from '@/components/ui/permission-guard';
 import { useTableState } from '@/hooks/use-table-state';
@@ -79,6 +78,8 @@ import { LevelOneRegistrationDialog } from '@/features/registration/components/l
 import { PasswordRequirementDialog } from '@/features/students/components/password-requirement-dialog';
 import { FilterBar } from '@/components/ui/filter-bar';
 import { PageSkeletonLoader } from '@/components/ui/page-suspense-fallback';
+import { AdminActionGroup, type AdminAction } from '@/components/admin/action-group';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageTitleBanner } from '@/components/ui/page-title-banner';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { CustomDropdown } from '@/components/ui/custom-dropdown';
@@ -450,420 +451,360 @@ function StudentsPageContent() {
     }
   };
 
+  const isAr = locale === 'ar';
+  const registryActions: AdminAction[] = [];
+
+  if (canExportStudents) registryActions.push({
+    id: 'export',
+    label: isAr ? 'تصدير Excel' : 'Export Excel',
+    icon: isExporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />,
+    disabled: isExporting,
+    onSelect: async () => {
+      setIsExporting(true);
+      try {
+        await exportStudentsStreamingExcel({
+          search: search || undefined,
+          level: level !== 'all' ? level : undefined,
+          enrollmentStatus: status !== 'all' ? status : undefined,
+        });
+        toast.success(isAr ? 'تم تصدير كشف الطلاب بصيغة Excel المعتمدة (.xlsx)' : 'Students registry exported successfully (.xlsx)');
+      } catch (error: unknown) {
+        toast.error((error instanceof Error && error.message) || (isAr ? 'فشل تصدير بيانات الطلاب' : 'Failed to export students'));
+      } finally {
+        setIsExporting(false);
+      }
+    },
+  });
+  if (canRegisterLevelOne) registryActions.push({
+    id: 'level-one',
+    label: tLevelOne('title'),
+    icon: <BookOpenCheck className="size-4" />,
+    onSelect: () => setIsLevelOneRegistrationOpen(true),
+  });
+  if (canWriteStudents) registryActions.push({
+    id: 'transfer',
+    label: isAr ? 'تحويل تخصص المستوى 3' : 'Transfer Specialization (Level 3)',
+    icon: <ArrowLeftRight className="size-4" />,
+    onSelect: () => {
+      setTransferStudent(null);
+      setIsTransferOpen(true);
+    },
+  });
+  if (canResetPassword) registryActions.push({
+    id: 'password',
+    label: isAr
+      ? mustChangeSummaryQuery.data?.allEnabled ? 'إلغاء إلزام كلمة المرور' : 'إلزام تغيير كلمة المرور'
+      : mustChangeSummaryQuery.data?.allEnabled ? 'Disable Forced Reset' : 'Force Password Reset',
+    icon: isTogglingMustChange ? <Loader2 className="size-4 animate-spin" /> : <KeyRound className="size-4" />,
+    disabled: isTogglingMustChange || !mustChangeSummaryQuery.data || mustChangeSummaryQuery.isError,
+    onSelect: () => setIsBulkMustChangeOpen(true),
+    detail: mustChangeSummaryQuery.data && (
+      <bdi className="rounded-squircle bg-secondary/80 px-1.5 py-0.5 font-mono text-xs">
+        {mustChangeSummaryQuery.data.mustChangeCount}/{mustChangeSummaryQuery.data.totalStudents}
+      </bdi>
+    ),
+  });
+
+  const displayedTab = canManageTuition ? activeTab : 'students';
+
   return (
-    <div className="animate-fade-in space-y-6 p-2 md:p-6">
-      <PageTitleBanner
-        title={t('title')}
-        icon={<Users className="h-5 w-5" />}
-        subtitle={t('subtitle')}
+    <div className="animate-fade-in space-y-4 md:space-y-6 md:p-6">
+      <PageTitleBanner title={t('title')} icon={<Users className="size-5" />} subtitle={t('subtitle')} />
+
+      <Tabs
+        dir={isAr ? 'rtl' : 'ltr'}
+        value={displayedTab}
+        onValueChange={(value) => setActiveTab(value === 'tuition' ? 'tuition' : 'students')}
       >
-        {canExportStudents && (<Button
-          variant="outline"
-          size="sm"
-          disabled={isExporting}
-          onClick={async () => {
-            setIsExporting(true);
-            try {
-              await exportStudentsStreamingExcel({
-                search: search || undefined,
-                level: level !== 'all' ? level : undefined,
-                enrollmentStatus: status !== 'all' ? status : undefined,
-              });
-              toast.success(
-                locale === 'ar'
-                  ? 'تم تصدير كشف الطلاب بصيغة Excel المعتمدة (.xlsx)'
-                  : 'Students registry exported successfully (.xlsx)',
-              );
-            } catch (err: unknown) {
-              toast.error(
-                (err instanceof Error ? err.message : '') ||
-                  (locale === 'ar'
-                    ? 'فشل تصدير بيانات الطلاب'
-                    : 'Failed to export students'),
-              );
-            } finally {
-              setIsExporting(false);
-            }
-          }}
-          className="h-9 rounded-squircle border-border/80 bg-card/60 px-3 text-xs font-medium text-foreground hover:bg-secondary/70"
+        {canManageTuition && (
+          <TabsList aria-label={isAr ? 'إدارة الطلبة' : 'Student management'} className="grid h-auto w-full grid-cols-2 gap-1 sm:w-fit">
+            <TabsTrigger value="students" className="min-h-11 gap-2 rounded-squircle text-sm">
+              <Users aria-hidden="true" className="size-4" />
+              {isAr ? 'الطلبة' : 'Students'}
+            </TabsTrigger>
+            <TabsTrigger value="tuition" className="min-h-11 gap-2 rounded-squircle text-sm">
+              <CreditCard aria-hidden="true" className="size-4" />
+              {isAr ? 'المصروفات' : 'Tuition'}
+            </TabsTrigger>
+          </TabsList>
+        )}
+        <TabsContent
+          value={displayedTab}
+          className="mt-3 min-w-0"
+          {...(!canManageTuition ? { role: undefined, 'aria-labelledby': undefined, tabIndex: undefined } : {})}
         >
-          {isExporting ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          {canManageTuition && activeTab === 'tuition' ? (
+            <StudentTuitionManagement
+              locale={locale}
+              canWrite={canWriteTuition}
+              canImport={canImportTuition}
+            />
           ) : (
-            <Download className="h-3.5 w-3.5" />
-          )}
-          <span>{locale === 'ar' ? 'تصدير Excel' : 'Export Excel'}</span>
-        </Button>)}
+            <div className="min-w-0 space-y-4">
+                {(canWriteStudents || canUploadStudents || registryActions.length > 0) && (
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  {canWriteStudents && (
+                    <Button
+                      type="button"
+                      onClick={() => {
+                        setSelectedStudent(null);
+                        setForm(initialForm);
+                        setIsAddOpen(true);
+                      }}
+                      className="flex-1 gap-2 md:flex-none"
+                    >
+                      <Plus aria-hidden="true" className="size-4" />
+                      {t('addStudent')}
+                    </Button>
+                  )}
+                  {canUploadStudents && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      aria-label={isAr ? 'رفع الطلاب' : 'Upload Students'}
+                      onClick={() => setIsUploadOpen(true)}
+                      className="max-md:w-11 max-md:px-0"
+                    >
+                      <UploadCloud aria-hidden="true" className="size-4" />
+                      <span className="hidden md:inline">{isAr ? 'رفع الطلاب' : 'Upload Students'}</span>
+                    </Button>
+                  )}
+                  <AdminActionGroup actions={registryActions} rtl={isAr} />
+                </div>
+              )}
+              <FilterBar
+                compact
+                search={search}
+                onSearchChange={(val) => setFilter('search', val)}
+                searchPlaceholder={t('searchPlaceholder')}
+              >
+                <Select
+                  value={level}
+                  onValueChange={(val) => setFilter('level', val)}
+                >
+                  <SelectTrigger className="w-full border-border bg-secondary/50 lg:w-42.5">
+                    <SelectValue placeholder={t('level')} />
+                  </SelectTrigger>
+                  <SelectContent className="border-border bg-card">
+                    <SelectItem value="all">
+                      {t('level')}: {tCommon('all')}
+                    </SelectItem>
+                    {COURSE_LEVEL_VALUES.map((lvl) => (
+                      <SelectItem key={lvl} value={lvl}>
+                        {locale === 'ar' ? `المستوى ${lvl}` : `Level ${lvl}`}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
 
-        {canResetPassword && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={isTogglingMustChange || !mustChangeSummaryQuery.data || mustChangeSummaryQuery.isError}
-            onClick={() => setIsBulkMustChangeOpen(true)}
-            className={cn(
-              'h-9 rounded-squircle border-amber-500/40 bg-card/60 px-3 text-xs font-medium text-amber-500 hover:bg-amber-500/10 hover:text-amber-400',
-              mustChangeSummaryQuery.data?.allEnabled &&
-                'border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/10 hover:text-emerald-400',
-            )}
-          >
-            {isTogglingMustChange ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <KeyRound className="h-3.5 w-3.5" />
-            )}
-            <span>
-              {locale === 'ar'
-                ? mustChangeSummaryQuery.data?.allEnabled
-                  ? 'إلغاء إلزام كلمة المرور'
-                  : 'إلزام تغيير كلمة المرور'
-                : mustChangeSummaryQuery.data?.allEnabled
-                  ? 'Disable Forced Reset'
-                  : 'Force Password Reset'}
-            </span>
-            {mustChangeSummaryQuery.data && (
-              <span className="ms-1.5 rounded-full bg-secondary/80 px-1.5 py-0.5 text-[10px] font-mono">
-                {mustChangeSummaryQuery.data.mustChangeCount}/
-                {mustChangeSummaryQuery.data.totalStudents}
-              </span>
-            )}
-          </Button>
-        )}
+                <Select
+                  value={department}
+                  onValueChange={(val) => setFilter('department', val)}
+                >
+                  <SelectTrigger className="w-full border-border bg-secondary/50 lg:w-47.5">
+                    <SelectValue
+                      placeholder={
+                        locale === 'ar' ? 'القسم / الشعبة' : 'Department'
+                      }
+                    />
+                  </SelectTrigger>
+                  <SelectContent className="border-border bg-card">
+                    <SelectItem value="all">
+                      {locale === 'ar' ? 'القسم: الكل' : 'Department: All'}
+                    </SelectItem>
+                    <SelectItem value="GENERAL">
+                      {locale === 'ar'
+                        ? 'شعبة عامة'
+                        : 'General Division'}
+                    </SelectItem>
+                    <SelectItem value="BIS">
+                      {locale === 'ar'
+                        ? 'نظم معلومات الأعمال'
+                        : 'Business Information Systems'}
+                    </SelectItem>
+                    <SelectItem value="ACCOUNTING">
+                      {locale === 'ar'
+                        ? 'المحاسبة والمراجعة'
+                        : 'Accounting and Auditing'}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
 
-        {canRegisterLevelOne && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setIsLevelOneRegistrationOpen(true)}
-            className="h-9 rounded-squircle px-3 text-xs"
-          >
-            <BookOpenCheck className="h-3.5 w-3.5" />
-            {tLevelOne('title')}
-          </Button>
-        )}
+                <Select
+                  value={status}
+                  onValueChange={(val) => setFilter('status', val)}
+                >
+                  <SelectTrigger className="w-full border-border bg-secondary/50 lg:w-42.5">
+                    <SelectValue placeholder={t('status')} />
+                  </SelectTrigger>
+                  <SelectContent className="border-border bg-card">
+                    <SelectItem value="all">
+                      {t('status')}: {tCommon('all')}
+                    </SelectItem>
+                    {ENROLLMENT_STATUS_VALUES.map((st) => (
+                      <SelectItem key={st} value={st}>
+                        {t(`status_${st}`)}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value="official">{tAdmission('lifecycle.official')}</SelectItem>
+                    <SelectItem value="provisional">{tAdmission('lifecycle.provisional')}</SelectItem>
+                    <SelectItem value="unverified">{tAdmission('lifecycle.unverified')}</SelectItem>
+                    {(user?.role === 'admin' || user?.permissions?.includes(PERMISSIONS.ADMISSIONS_ARCHIVE_READ)) && <SelectItem value="ministry-archived">{tAdmission('lifecycle.queue.archive')}</SelectItem>}
+                  </SelectContent>
+                </Select>
 
-        {canWriteStudents && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setTransferStudent(null);
-              setIsTransferOpen(true);
-            }}
-            className="h-9 rounded-squircle border-cyan-500/40 bg-card/60 px-3 text-xs font-semibold text-cyan-400 hover:bg-cyan-500/10 hover:text-cyan-300"
-          >
-            <ArrowLeftRight className="h-3.5 w-3.5" />
-            <span>
-              {locale === 'ar'
-                ? 'تحويل تخصص المستوى 3'
-                : 'Transfer Specialization (Level 3)'}
-            </span>
-          </Button>
-        )}
-
-        {canUploadStudents && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setIsUploadOpen(true)}
-            className="h-9 rounded-squircle border-border/80 bg-card/60 px-3.5 text-xs font-medium hover:bg-secondary/70"
-          >
-            <UploadCloud className="h-3.5 w-3.5" />
-            <span>{locale === 'ar' ? 'رفع الطلاب' : 'Upload Students'}</span>
-          </Button>
-        )}
-
-        {canWriteStudents && (
-          <Button
-            size="sm"
-            onClick={() => {
-              setSelectedStudent(null);
-              setForm(initialForm);
-              setIsAddOpen(true);
-            }}
-            className="h-9 rounded-squircle px-4 text-xs font-bold shadow-sm"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>{t('addStudent')}</span>
-          </Button>
-        )}
-      </PageTitleBanner>
-
-      {/* Navigation Tabs: Students Directory vs Tuition Fees & Blocking (Restricted by permission) */}
-      {canManageTuition && (
-        <div className="flex items-center gap-2 border-b border-border/80 pb-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('students')}
-            className={cn(
-              'flex items-center gap-2 rounded-squircle px-4 py-2 text-xs font-bold transition-all cursor-pointer',
-              activeTab === 'students'
-                ? 'bg-primary text-white shadow-sm'
-                : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
-            )}
-          >
-            <Users className="h-4 w-4" />
-            <span>{locale === 'ar' ? 'سجل وقيد الطلاب' : 'Students Directory'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('tuition')}
-            className={cn(
-              'flex items-center gap-2 rounded-squircle px-4 py-2 text-xs font-bold transition-all cursor-pointer',
-              activeTab === 'tuition'
-                ? 'bg-primary text-white shadow-sm'
-                : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
-            )}
-          >
-            <CreditCard className="h-4 w-4" />
-            <span>
-              {locale === 'ar'
-                ? 'المصروفات الدراسية وحجب الحسابات'
-                : 'Tuition Fees & Blocking'}
-            </span>
-          </button>
-        </div>
-      )}
-
-      {canManageTuition && activeTab === 'tuition' ? (
-        <StudentTuitionManagement
-          locale={locale}
-          canWrite={canWriteTuition}
-          canImport={canImportTuition}
-        />
-      ) : (
-        <>
-          <FilterBar
-            search={search}
-            onSearchChange={(val) => setFilter('search', val)}
-            searchPlaceholder={t('searchPlaceholder')}
-          >
-            <Select
-              value={level}
-              onValueChange={(val) => setFilter('level', val)}
-            >
-              <SelectTrigger className="w-full border-border bg-secondary/50 lg:w-42.5">
-                <SelectValue placeholder={t('level')} />
-              </SelectTrigger>
-              <SelectContent className="border-border bg-card">
-                <SelectItem value="all">
-                  {t('level')}: {tCommon('all')}
-                </SelectItem>
-                {COURSE_LEVEL_VALUES.map((lvl) => (
-                  <SelectItem key={lvl} value={lvl}>
-                    {locale === 'ar' ? `المستوى ${lvl}` : `Level ${lvl}`}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Select
-              value={department}
-              onValueChange={(val) => setFilter('department', val)}
-            >
-              <SelectTrigger className="w-full border-border bg-secondary/50 lg:w-47.5">
-                <SelectValue
-                  placeholder={
-                    locale === 'ar' ? 'القسم / الشعبة' : 'Department'
-                  }
-                />
-              </SelectTrigger>
-              <SelectContent className="border-border bg-card">
-                <SelectItem value="all">
-                  {locale === 'ar' ? 'القسم: الكل' : 'Department: All'}
-                </SelectItem>
-                <SelectItem value="GENERAL">
-                  {locale === 'ar'
-                    ? 'شعبة عامة'
-                    : 'General Division'}
-                </SelectItem>
-                <SelectItem value="BIS">
-                  {locale === 'ar'
-                    ? 'نظم معلومات الأعمال'
-                    : 'Business Information Systems'}
-                </SelectItem>
-                <SelectItem value="ACCOUNTING">
-                  {locale === 'ar'
-                    ? 'المحاسبة والمراجعة'
-                    : 'Accounting and Auditing'}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-
-            <Select
-              value={status}
-              onValueChange={(val) => setFilter('status', val)}
-            >
-              <SelectTrigger className="w-full border-border bg-secondary/50 lg:w-42.5">
-                <SelectValue placeholder={t('status')} />
-              </SelectTrigger>
-              <SelectContent className="border-border bg-card">
-                <SelectItem value="all">
-                  {t('status')}: {tCommon('all')}
-                </SelectItem>
-                {ENROLLMENT_STATUS_VALUES.map((st) => (
-                  <SelectItem key={st} value={st}>
-                    {t(`status_${st}`)}
-                  </SelectItem>
-                ))}
-                <SelectItem value="official">{tAdmission('lifecycle.official')}</SelectItem>
-                <SelectItem value="provisional">{tAdmission('lifecycle.provisional')}</SelectItem>
-                <SelectItem value="unverified">{tAdmission('lifecycle.unverified')}</SelectItem>
-                {(user?.role === 'admin' || user?.permissions?.includes(PERMISSIONS.ADMISSIONS_ARCHIVE_READ)) && <SelectItem value="ministry-archived">{tAdmission('lifecycle.queue.archive')}</SelectItem>}
-              </SelectContent>
-            </Select>
-
-            <Select
-              value={`${sortBy || 'createdAt'}:${sortOrder || 'desc'}`}
-              onValueChange={(val) => {
-                const [f, o] = val.split(':');
-                setTableFilter('sortBy', f);
-                setTableFilter('sortOrder', o);
-              }}
-            >
-              <SelectTrigger className="w-full border-border bg-secondary/50 lg:w-47.5">
-                <SelectValue placeholder={locale === 'ar' ? 'الترتيب' : 'Sort by'} />
-              </SelectTrigger>
-              <SelectContent className="border-border bg-card">
-                <SelectItem value="studentCode:asc">
-                  {locale === 'ar' ? 'كود الطالب (تصاعدي 1-9)' : 'Student Code (Asc 1-9)'}
-                </SelectItem>
-                <SelectItem value="studentCode:desc">
-                  {locale === 'ar' ? 'كود الطالب (تنازلي 9-1)' : 'Student Code (Desc 9-1)'}
-                </SelectItem>
-                <SelectItem value="fullName:asc">
-                  {locale === 'ar' ? 'اسم الطالب (أ - ي)' : 'Student Name (A - Z)'}
-                </SelectItem>
-                <SelectItem value="fullName:desc">
-                  {locale === 'ar' ? 'اسم الطالب (ي - أ)' : 'Student Name (Z - A)'}
-                </SelectItem>
-                <SelectItem value="createdAt:desc">
-                  {locale === 'ar' ? 'تاريخ الإضافة (الأحدث أولاً)' : 'Date Added (Newest)'}
-                </SelectItem>
-                <SelectItem value="createdAt:asc">
-                  {locale === 'ar' ? 'تاريخ الإضافة (الأقدم أولاً)' : 'Date Added (Oldest)'}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </FilterBar>
-
-          <StudentTable
-            students={students}
-            isLoading={studentsQuery.isLoading}
-            isError={studentsQuery.isError}
-            error={studentsQuery.error}
-            locale={locale}
-            canViewSensitiveStudentData={canViewSensitiveStudentData}
-            selectedKeys={selectedKeys}
-            onSelectedKeysChange={setSelectedKeys}
-            sortBy={sortBy}
-            sortOrder={sortOrder as 'asc' | 'desc'}
-            onSortChange={(field, order) => {
-              setTableFilter('sortBy', field);
-              setTableFilter('sortOrder', order);
-            }}
-            onViewStudent={(st) => setProfileStudent(st)}
-            onEditStudent={(st) => {
-              setSelectedStudent(st);
-              setIsEditOpen(true);
-            }}
-            onResetPassword={(st) => {
-              setSelectedStudent(st);
-              setIsResetOpen(true);
-            }}
-            onTransferDepartment={(st) => {
-              setTransferStudent(st);
-              setIsTransferOpen(true);
-            }}
-            onBulkTransferDepartment={() => {
-              setTransferStudent(null);
-              setIsTransferOpen(true);
-            }}
-            onActivateStudent={async (st) => {
-              await activateStudent(st._id);
-              invalidateStudents();
-            }}
-            onDeactivateStudent={async (ids) => {
-              await Promise.all(ids.map((id) => deactivateStudent(id)));
-              invalidateStudents();
-            }}
-            onBulkEdit={() => {
-              if (selectedKeys.length === 1) {
-                const found = selectedStudentsMap.get(selectedKeys[0]) || students.find((s) => s._id === selectedKeys[0]);
-                if (found) {
-                  setSelectedStudent(found);
-                  setIsEditOpen(true);
-                }
-              }
-            }}
-            onOpenBulkDeactivate={() => setIsBulkDeactivateOpen(true)}
-            onRetry={() => studentsQuery.refetch()}
-            t={t}
-            tCommon={tCommon}
-          />
-
-          {/* Pagination Bar */}
-          <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/70 p-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-xs text-muted-foreground">
-                {locale === 'ar'
-                  ? `عرض ${total === 0 ? 0 : (page - 1) * limit + 1} - ${Math.min(page * limit, total)} من إجمالي ${total} طالب`
-                  : `Showing ${total === 0 ? 0 : (page - 1) * limit + 1} - ${Math.min(page * limit, total)} of ${total} students`}
-              </span>
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <span>{locale === 'ar' ? 'لكل صفحة:' : 'Per page:'}</span>
-                <CustomDropdown
-                  ariaLabel={
-                    locale === 'ar'
-                      ? 'عدد العناصر لكل صفحة'
-                      : 'Items per page'
-                  }
-                  value={String(limit)}
+                <Select
+                  value={`${sortBy || 'createdAt'}:${sortOrder || 'desc'}`}
                   onValueChange={(val) => {
-                    setLimit(Number(val));
+                    const [f, o] = val.split(':');
+                    setTableFilter('sortBy', f);
+                    setTableFilter('sortOrder', o);
                   }}
-                  options={[
-                    { value: '10', label: '10' },
-                    { value: '20', label: '20' },
-                    { value: '50', label: '50' },
-                    { value: '100', label: '100' },
-                  ]}
-                  className="w-18 h-8 text-xs py-1"
-                />
+                >
+                  <SelectTrigger className="w-full border-border bg-secondary/50 lg:w-47.5">
+                    <SelectValue placeholder={locale === 'ar' ? 'الترتيب' : 'Sort by'} />
+                  </SelectTrigger>
+                  <SelectContent className="border-border bg-card">
+                    <SelectItem value="studentCode:asc">
+                      {locale === 'ar' ? 'كود الطالب (تصاعدي 1-9)' : 'Student Code (Asc 1-9)'}
+                    </SelectItem>
+                    <SelectItem value="studentCode:desc">
+                      {locale === 'ar' ? 'كود الطالب (تنازلي 9-1)' : 'Student Code (Desc 9-1)'}
+                    </SelectItem>
+                    <SelectItem value="fullName:asc">
+                      {locale === 'ar' ? 'اسم الطالب (أ - ي)' : 'Student Name (A - Z)'}
+                    </SelectItem>
+                    <SelectItem value="fullName:desc">
+                      {locale === 'ar' ? 'اسم الطالب (ي - أ)' : 'Student Name (Z - A)'}
+                    </SelectItem>
+                    <SelectItem value="createdAt:desc">
+                      {locale === 'ar' ? 'تاريخ الإضافة (الأحدث أولاً)' : 'Date Added (Newest)'}
+                    </SelectItem>
+                    <SelectItem value="createdAt:asc">
+                      {locale === 'ar' ? 'تاريخ الإضافة (الأقدم أولاً)' : 'Date Added (Oldest)'}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </FilterBar>
+
+              <StudentTable
+                students={students}
+                isLoading={studentsQuery.isLoading}
+                isError={studentsQuery.isError}
+                error={studentsQuery.error}
+                locale={locale}
+                canViewSensitiveStudentData={canViewSensitiveStudentData}
+                selectedKeys={selectedKeys}
+                onSelectedKeysChange={setSelectedKeys}
+                sortBy={sortBy}
+                sortOrder={sortOrder as 'asc' | 'desc'}
+                onSortChange={(field, order) => {
+                  setTableFilter('sortBy', field);
+                  setTableFilter('sortOrder', order);
+                }}
+                onViewStudent={(st) => setProfileStudent(st)}
+                onEditStudent={(st) => {
+                  setSelectedStudent(st);
+                  setIsEditOpen(true);
+                }}
+                onResetPassword={(st) => {
+                  setSelectedStudent(st);
+                  setIsResetOpen(true);
+                }}
+                onTransferDepartment={(st) => {
+                  setTransferStudent(st);
+                  setIsTransferOpen(true);
+                }}
+                onBulkTransferDepartment={() => {
+                  setTransferStudent(null);
+                  setIsTransferOpen(true);
+                }}
+                onActivateStudent={async (st) => {
+                  await activateStudent(st._id);
+                  invalidateStudents();
+                }}
+                onDeactivateStudent={async (ids) => {
+                  await Promise.all(ids.map((id) => deactivateStudent(id)));
+                  invalidateStudents();
+                }}
+                onBulkEdit={() => {
+                  if (selectedKeys.length === 1) {
+                    const found = selectedStudentsMap.get(selectedKeys[0]) || students.find((s) => s._id === selectedKeys[0]);
+                    if (found) {
+                      setSelectedStudent(found);
+                      setIsEditOpen(true);
+                    }
+                  }
+                }}
+                onOpenBulkDeactivate={() => setIsBulkDeactivateOpen(true)}
+                onRetry={() => studentsQuery.refetch()}
+                t={t}
+                tCommon={tCommon}
+              />
+
+              {/* Pagination Bar */}
+              <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/70 p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-xs text-muted-foreground">
+                    {locale === 'ar'
+                      ? `عرض ${total === 0 ? 0 : (page - 1) * limit + 1} - ${Math.min(page * limit, total)} من إجمالي ${total} طالب`
+                      : `Showing ${total === 0 ? 0 : (page - 1) * limit + 1} - ${Math.min(page * limit, total)} of ${total} students`}
+                  </span>
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span>{locale === 'ar' ? 'لكل صفحة:' : 'Per page:'}</span>
+                    <CustomDropdown
+                      ariaLabel={
+                        locale === 'ar'
+                          ? 'عدد العناصر لكل صفحة'
+                          : 'Items per page'
+                      }
+                      value={String(limit)}
+                      onValueChange={(val) => {
+                        setLimit(Number(val));
+                      }}
+                      options={[
+                        { value: '10', label: '10' },
+                        { value: '20', label: '20' },
+                        { value: '50', label: '50' },
+                        { value: '100', label: '100' },
+                      ]}
+                      className="w-18 h-8 text-xs py-1"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 self-end sm:self-center">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setFilter('page', Math.max(1, page - 1))}
+                    disabled={page <= 1 || studentsQuery.isLoading}
+                    className="cursor-pointer text-xs"
+                  >
+                    {tCommon('previous')}
+                  </Button>
+                  <span className="font-mono text-xs text-muted-foreground px-2">
+                    {locale === 'ar'
+                      ? `الصفحة ${page} من ${totalPages}`
+                      : `Page ${page} of ${totalPages}`}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      setFilter('page', Math.min(totalPages, page + 1))
+                    }
+                    disabled={page >= totalPages || studentsQuery.isLoading}
+                    className="cursor-pointer text-xs"
+                  >
+                    {tCommon('next')}
+                  </Button>
+                </div>
               </div>
             </div>
-
-            <div className="flex items-center gap-2 self-end sm:self-center">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setFilter('page', Math.max(1, page - 1))}
-                disabled={page <= 1 || studentsQuery.isLoading}
-                className="cursor-pointer text-xs"
-              >
-                {tCommon('previous')}
-              </Button>
-              <span className="font-mono text-xs text-muted-foreground px-2">
-                {locale === 'ar'
-                  ? `الصفحة ${page} من ${totalPages}`
-                  : `Page ${page} of ${totalPages}`}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  setFilter('page', Math.min(totalPages, page + 1))
-                }
-                disabled={page >= totalPages || studentsQuery.isLoading}
-                className="cursor-pointer text-xs"
-              >
-                {tCommon('next')}
-              </Button>
-            </div>
-          </div>
-        </>
-      )}
+          )}
+        </TabsContent>
+      </Tabs>
 
       <StudentFormDialog
         open={isAddOpen}

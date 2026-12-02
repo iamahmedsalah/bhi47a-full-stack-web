@@ -37,6 +37,8 @@ import { PermissionGuard } from '@/components/ui/permission-guard';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ImageLightbox } from '@/components/ui/image-lightbox';
 import { cn } from '@/lib/cn';
+import { Checkbox } from '@/components/ui/checkbox';
+import { TableEmpty, TableLoading } from '@/components/ui/data-table-shell';
 import {
   complaintKeys,
   getComplaintSettings,
@@ -989,28 +991,53 @@ function AdminComplaintsContent() {
           </table>
         </div>
 
-        <div className="space-y-3 p-3 lg:hidden">
+        <div className="space-y-2 p-2.5 lg:hidden">
+          {canManageSettings && complaints.length > 0 && (
+            <label className="flex min-h-11 w-fit cursor-pointer items-center gap-2 px-2 text-sm">
+              <Checkbox
+                checked={complaints.every((ticket) => selectedTicketIds.includes(ticket._id))
+                  ? true : complaints.some((ticket) => selectedTicketIds.includes(ticket._id)) ? 'indeterminate' : false}
+                onCheckedChange={(checked) => setSelectedTicketIds(checked ? complaints.map((ticket) => ticket._id) : [])}
+              />
+              {isAr ? 'تحديد كل الشكاوى' : 'Select all complaints'}
+            </label>
+          )}
+          {complaintsQuery.isLoading && <TableLoading message={isAr ? 'جاري تحميل الشكاوى…' : 'Loading complaints…'} />}
+          {!complaintsQuery.isLoading && !complaintsQuery.isError && complaints.length === 0 && (
+            <TableEmpty message={isAr ? 'لا توجد بلاغات مطابقة.' : 'No matching complaints found.'} />
+          )}
           {complaints.map((ticket) => (
             <div
               key={ticket._id}
-              className="w-full rounded-squircle border border-border bg-surface/40 p-4 text-start"
+              className="w-full min-w-0 rounded-xl border border-border bg-card p-3 text-start"
             >
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p
-                    className="font-mono text-xs font-bold text-primary hover:underline cursor-pointer"
+              <div className="flex min-w-0 items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    className="flex min-h-11 w-full min-w-0 flex-col justify-center rounded-squircle text-start focus-visible:outline-2 focus-visible:outline-primary"
                     onClick={() => setSelectedTicket(ticket)}
                   >
-                    {ticket.ticketNumber}
-                  </p>
-                  <h3 className="mt-1 font-semibold text-foreground">{ticket.title}</h3>
-                  <p className="mt-1 text-xs text-muted-foreground">{ticket.studentName} • {ticket.studentCode}</p>
+                    <bdi className="font-mono text-xs font-semibold text-primary">{ticket.ticketNumber}</bdi>
+                    <span className="text-sm font-semibold text-foreground wrap-anywhere">{ticket.title}</span>
+                  </button>
+                  <p className="text-xs text-muted-foreground wrap-anywhere">{formatStudentDisplayName(ticket, locale)} · <bdi>{ticket.studentCode}</bdi></p>
                 </div>
-                <StatusPill status={ticket.status} />
+                {canManageSettings && (
+                  <label className="grid size-11 shrink-0 cursor-pointer place-items-center">
+                    <Checkbox
+                      aria-label={isAr ? `تحديد الشكوى ${ticket.ticketNumber}` : `Select complaint ${ticket.ticketNumber}`}
+                      checked={selectedTicketIds.includes(ticket._id)}
+                      onCheckedChange={(checked) => setSelectedTicketIds((ids) => checked
+                        ? [...new Set([...ids, ticket._id])] : ids.filter((id) => id !== ticket._id))}
+                    />
+                  </label>
+                )}
               </div>
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <StatusPill status={ticket.status} locale={locale} />
                 <Badge variant="outline">{isAr ? typeLabels[ticket.type] : ticket.type.replace('_', ' ')}</Badge>
-                <PriorityPill priority={ticket.priority} />
+                <PriorityPill priority={ticket.priority} locale={locale} />
                 <span className="text-xs text-muted-foreground">{ticket.assignedStaffName || (ticket.assignedGroup ? (isAr ? ticket.assignedGroup : (groupTranslations[ticket.assignedGroup] || ticket.assignedGroup)) : '') || (isAr ? 'غير معين' : 'Unassigned')}</span>
               </div>
             </div>

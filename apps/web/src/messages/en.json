@@ -454,6 +454,16 @@
     "control": "Control (Grade Entry)"
   },
   "common": {
+    "clearSearch": "Clear search",
+    "table": {
+      "selectAll": "Select all rows",
+      "selectRow": "Select row {row, number}",
+      "selected": "{count, number} selected",
+      "details": "Details",
+      "rowDetails": "Details for row {row, number}",
+      "sortAscending": "Sort ascending",
+      "sortDescending": "Sort descending"
+    },
     "search": "Search...",
     "add": "Add",
     "edit": "Edit",

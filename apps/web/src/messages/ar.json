@@ -475,6 +475,16 @@
     "control": "الكنترول (رصد الدرجات)"
   },
   "common": {
+    "clearSearch": "مسح البحث",
+    "table": {
+      "selectAll": "تحديد كل الصفوف",
+      "selectRow": "تحديد الصف {row, number}",
+      "selected": "تم تحديد {count, number}",
+      "details": "التفاصيل",
+      "rowDetails": "تفاصيل الصف {row, number}",
+      "sortAscending": "ترتيب تصاعدي",
+      "sortDescending": "ترتيب تنازلي"
+    },
     "search": "بحث...",
     "add": "إضافة",
     "edit": "تعديل",

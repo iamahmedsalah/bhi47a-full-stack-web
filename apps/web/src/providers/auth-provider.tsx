@@ -115,7 +115,6 @@ export function AuthProvider({
   const pathname = usePathname();
   const queryClient = useQueryClient();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const lastHeartbeatTimeRef = useRef<number>(0);
   const loginInFlight = useRef<Promise<void> | null>(null);
 
   const meQuery = useQuery({
@@ -345,18 +344,6 @@ export function AuthProvider({
     }
   }, [meQuery.data?.theme, currentTheme, setTheme]);
 
-  // Record initial route-load heartbeat once on authenticated navigation (not a blind idle timer!)
-  useEffect(() => {
-    if (!meQuery.data?._id || meQuery.isError || isLoggingOut) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    const now = Date.now();
-    if (now - lastHeartbeatTimeRef.current < 60_000) return;
-    lastHeartbeatTimeRef.current = now;
-    api.post('/auth/heartbeat', { route: pathname }).catch(() => {
-      // Silent failure for heartbeat
-    });
-  }, [meQuery.data?._id, meQuery.isError, pathname, isLoggingOut]);
-
   const contextValue = React.useMemo<AuthContextType>(
     () => ({
       user: meQuery.data || null,
@@ -375,7 +362,7 @@ export function AuthProvider({
         <SessionTimeoutDialog
           role={meQuery.data.role}
           locale={locale}
-          enabled={Boolean(meQuery.data._id && !isLoggingOut)}
+          enabled={!meQuery.isError && !isLoggingOut}
           serverIdleExpiresAt={meQuery.data.session?.idleExpiresAt}
           idleTimeoutSeconds={meQuery.data.session?.idleTimeoutSeconds}
           onLogout={logout}

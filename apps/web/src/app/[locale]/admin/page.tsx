@@ -1167,30 +1167,30 @@ export default function AdminDashboard() {
                 </div>
               ) : (
                 <div className="overflow-x-auto rounded-xl border border-border/70">
-                  <table className="w-full text-start text-xs">
-                    <thead className="bg-secondary/40 text-muted-foreground font-semibold">
-                      <tr className="border-b border-border/70">
-                        <th className="px-4 py-3 text-start">
+                  <table role="table" className="admin-record-table w-full text-start text-xs">
+                    <thead role="rowgroup" className="bg-secondary/40 text-muted-foreground font-semibold">
+                      <tr role="row" className="border-b border-border/70">
+                        <th role="columnheader" scope="col" className="px-4 py-3 text-start">
                           {isAr ? "المقرر الدراسي" : "Course"}
                         </th>
-                        <th className="px-4 py-3 text-center">
+                        <th role="columnheader" scope="col" className="px-4 py-3 text-center">
                           {isAr ? "النوع" : "Type"}
                         </th>
-                        <th className="px-4 py-3 text-start">
+                        <th role="columnheader" scope="col" className="px-4 py-3 text-start">
                           {isAr ? "اليوم والتوقيت" : "Day & Time"}
                         </th>
-                        <th className="px-4 py-3 text-start">
+                        <th role="columnheader" scope="col" className="px-4 py-3 text-start">
                           {isAr ? "المكان / القاعة" : "Hall / Location"}
                         </th>
-                        <th className="px-4 py-3 text-start">
+                        <th role="columnheader" scope="col" className="px-4 py-3 text-start">
                           {isAr ? "المستوى / المجموعة" : "Level & Group"}
                         </th>
-                        <th className="px-4 py-3 text-start">
+                        <th role="columnheader" scope="col" className="px-4 py-3 text-start">
                           {isAr ? "ملاحظات" : "Notes"}
                         </th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-border/60 bg-card/60">
+                    <tbody role="rowgroup" className="divide-y divide-border/60 bg-card/60">
                       {filteredDoctorSchedules.map((slot) => {
                         const dayArMap: Record<string, string> = {
                           saturday: "السبت",
@@ -1201,11 +1201,11 @@ export default function AdminDashboard() {
                           thursday: "الخميس",
                         };
                         return (
-                          <tr
+                          <tr role="row"
                             key={slot._id}
                             className="hover:bg-secondary/20 transition-colors"
                           >
-                            <td className="px-4 py-3 font-medium text-foreground">
+                            <td role="cell" data-record-cell="identity" className="px-4 py-3 font-medium text-foreground">
                               <div className="font-mono text-[11px] text-primary font-bold">
                                 {slot.courseCode}
                               </div>
@@ -1215,7 +1215,7 @@ export default function AdminDashboard() {
                                   : slot.courseName}
                               </div>
                             </td>
-                            <td className="px-4 py-3 text-center">
+                            <td role="cell" data-record-cell="field" data-record-label={isAr ? "النوع" : "Type"} className="px-4 py-3 text-center">
                               <span
                                 className={`inline-block rounded-squircle border px-2 py-0.5 text-[11px] font-bold ${
                                   slot.type === "lecture"
@@ -1238,7 +1238,7 @@ export default function AdminDashboard() {
                                       : "Section"}
                               </span>
                             </td>
-                            <td className="px-4 py-3 text-foreground">
+                            <td role="cell" data-record-cell="field" data-record-label={isAr ? "اليوم والتوقيت" : "Day & Time"} className="px-4 py-3 text-foreground">
                               <div className="font-semibold">
                                 {isAr
                                   ? dayArMap[slot.dayOfWeek] || slot.dayOfWeek
@@ -1251,13 +1251,13 @@ export default function AdminDashboard() {
                                 </span>
                               </div>
                             </td>
-                            <td className="px-4 py-3">
+                            <td role="cell" data-record-cell="field" data-record-label={isAr ? "المكان / القاعة" : "Hall / Location"} className="px-4 py-3">
                               <span className="inline-flex items-center gap-1.5 rounded-squircle border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs font-bold text-primary">
                                 <MapPin className="h-3.5 w-3.5" />
                                 <span>{slot.location}</span>
                               </span>
                             </td>
-                            <td className="px-4 py-3 text-foreground">
+                            <td role="cell" data-record-cell="field" data-record-label={isAr ? "المستوى / المجموعة" : "Level & Group"} className="px-4 py-3 text-foreground">
                               <div>
                                 {isAr
                                   ? `المستوى ${slot.level}`
@@ -1271,7 +1271,7 @@ export default function AdminDashboard() {
                                 </div>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-muted-foreground text-[11px]">
+                            <td role="cell" data-record-cell="field" data-record-label={isAr ? "ملاحظات" : "Notes"} className="px-4 py-3 text-muted-foreground text-[11px]">
                               {slot.notes || "—"}
                             </td>
                           </tr>

@@ -11,7 +11,9 @@ import {
   ExternalLink,
   Eye,
   FileCheck2,
+  Inbox,
   MoreVertical,
+  UserRound,
   XCircle,
 } from "lucide-react";
 import {
@@ -589,30 +591,34 @@ function ControlPetitionsContent() {
       ) : (
         <div className="space-y-6">
           {/* Quick View Tabs with Live Notification Counts */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div data-admin-tab-strip="" role="group" aria-label={isAr ? "طلبات الالتماس" : "Petition views"} className="flex flex-wrap items-center gap-2">
             {[
               {
                 key: "all",
                 labelAr: "كل الطلبات",
                 labelEn: "All Petitions",
+                icon: Inbox,
                 badge: null,
               },
               {
                 key: "pending",
                 labelAr: "بانتظار الاعتماد",
                 labelEn: "Pending Approval",
+                icon: Clock,
                 badge: summary?.pendingForApprovalCount ?? 0,
               },
               {
                 key: "mine",
                 labelAr: "طلباتي المقدّمة",
                 labelEn: "My Submitted Petitions",
+                icon: UserRound,
                 badge: summary?.mySubmittedCount ?? 0,
               },
             ].map((tab) => (
               <button
                 key={tab.key}
                 type="button"
+                aria-pressed={activeTab === tab.key}
                 onClick={() => setFilter("tab", tab.key)}
                 className={cn(
                   "inline-flex items-center gap-2 rounded-squircle border px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer",
@@ -621,6 +627,7 @@ function ControlPetitionsContent() {
                     : "border-border/70 bg-card/60 text-muted-foreground hover:text-foreground",
                 )}
               >
+                <tab.icon aria-hidden="true" className="size-4" />
                 <span>{isAr ? tab.labelAr : tab.labelEn}</span>
                 {tab.badge !== null && (tab.key === "mine" || tab.badge > 0) && (
                   <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground">
@@ -798,6 +805,7 @@ function ControlPetitionsContent() {
           </div>
 
           <DataTableShell
+            mobileCards={{ identity: "course", summary: ["course","component","students","status"] }}
             columns={columns}
             data={data?.items ?? []}
             keyExtractor={(item) => item.id}

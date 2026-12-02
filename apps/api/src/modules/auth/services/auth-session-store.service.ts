@@ -256,16 +256,18 @@ export class AuthSessionStore {
     const idleTimeoutMs = this.getIdleTimeoutMs();
     const absoluteExpiresAt = new Date(claims.exp * 1000);
     const idleExpiresAt = this.computeIdleExpiresAt(claims.exp, now.getTime());
-    await this.records.updateOne(
+    const { matchedCount } = await this.records.updateOne(
       {
         _id: this.key(claims, raw),
         userId: claims.sub,
         tokenVersion: claims.tokenVersion ?? 0,
         revokedAt: null,
         expiresAt: { $gt: now },
+        $or: [{ idleExpiresAt: null }, { idleExpiresAt: { $gt: now } }],
       },
-      { $set: { lastActivityAt: now, idleExpiresAt } },
+      { $max: { lastActivityAt: now, idleExpiresAt } },
     );
+    if (matchedCount === 0) return null;
     return {
       idleExpiresAt: idleExpiresAt.toISOString(),
       absoluteExpiresAt: absoluteExpiresAt.toISOString(),

@@ -1197,6 +1197,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
               </Button>
             )}
             <DataTableShell
+              mobileCards={{ identity: "version", summary: ["version","date","status","jobs"] }}
               columns={historyColumns}
               data={history.releases}
               keyExtractor={(row) => row._id}

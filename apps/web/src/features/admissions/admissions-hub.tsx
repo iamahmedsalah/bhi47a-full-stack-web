@@ -22,6 +22,11 @@ import {
   FileSpreadsheet,
   ChevronDown,
   Check,
+  FilePenLine,
+  List,
+  Archive,
+  Settings2,
+  ArrowLeftRight,
 } from "lucide-react";
 import AdmissionPeriodsPage from "./admission-periods-page";
 import StudentCodesPage from "@/features/student-codes/audit-page";
@@ -44,6 +49,7 @@ export function AdmissionsHub({ initialTab }: { initialTab?: string }) {
   const queues = ADMISSION_QUEUES.filter((value) => value !== 'archive' || can(PERMISSIONS.ADMISSIONS_ARCHIVE_READ));
   const requestedQueue = params.get('queue');
   const queue = requestedQueue === 'all' ? 'all' : queues.find((value) => value === requestedQueue) ?? 'review';
+  const queueIcons = { review: Inbox, correction: FilePenLine, transfers: ArrowLeftRight, ready: BadgeCheck, archive: Archive, all: List };
   const changeQueue = (value: AdmissionQueue | 'all') => {
     const next = new URLSearchParams(params.toString());
     next.set('queue', value);
@@ -58,12 +64,16 @@ export function AdmissionsHub({ initialTab }: { initialTab?: string }) {
       allowed: can(PERMISSIONS.ADMISSIONS_REQUESTS_READ),
       content: <div className="space-y-5">
         <EnrollmentSummary />
-        <nav aria-label={t('lifecycle.workQueues')} className="flex flex-wrap gap-2">
-          {[...queues, 'all' as const].map((value) => (
-            <Button key={value} variant={queue === value ? 'default' : 'outline'} aria-pressed={queue === value} onClick={() => changeQueue(value)}>
-              {t(`lifecycle.queue.${value}`)}
-            </Button>
-          ))}
+        <nav data-admin-tab-strip="" aria-label={t('lifecycle.workQueues')} className="flex flex-wrap gap-2">
+          {[...queues, 'all' as const].map((value) => {
+            const Icon = queueIcons[value];
+            return (
+              <Button key={value} variant={queue === value ? 'default' : 'outline'} aria-pressed={queue === value} onClick={() => changeQueue(value)}>
+                <Icon aria-hidden="true" className="size-4" />
+                {t(`lifecycle.queue.${value}`)}
+              </Button>
+            );
+          })}
         </nav>
         <AdmissionRequests queue={queue} />
       </div>,
@@ -152,6 +162,7 @@ export function AdmissionsHub({ initialTab }: { initialTab?: string }) {
           <Menu.Root dir={locale === "ar" ? "rtl" : "ltr"}>
             <Menu.Trigger asChild>
               <Button variant={active.id === "requests" ? "outline" : "secondary"} className="max-w-full">
+                <Settings2 aria-hidden="true" className="size-4" />
                 <span>{t("lifecycle.tools")}</span>
                 {active.id !== "requests" && (
                   <span className="truncate border-s ps-2 font-semibold">{toolLabel(active.id)}</span>

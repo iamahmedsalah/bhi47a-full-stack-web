@@ -24,6 +24,16 @@ import { PublishGradesDto, UpdateGradesSettingsDto } from './dto/grade.dto';
 const student = { level: '1', studentCode: '260001' };
 const midterm = { courseCode: 'CS101', examType: 'midterm' };
 
+const revisionReader = GradesService.prototype as unknown as {
+  publicationRevision: () => Promise<number>;
+};
+beforeEach(() => {
+  jest.spyOn(revisionReader, 'publicationRevision').mockResolvedValue(0);
+});
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
 describe('Selected Control releases', () => {
   const fixture = () => {
     const courses = Array.from({ length: 5 }, (_, index) => ({
@@ -98,7 +108,10 @@ describe('Selected Control releases', () => {
           })),
         },
         gradeModel: {
-          db: { startSession: () => Promise.resolve(session) },
+          db: {
+            startSession: () => Promise.resolve(session),
+            collection: () => ({ updateOne: jest.fn().mockResolvedValue({}) }),
+          },
           updateMany,
         },
         controlAudit: { create: jest.fn() },
@@ -192,6 +205,42 @@ describe('Selected Control releases', () => {
 });
 
 describe('Released grade visibility', () => {
+  it('hides previously loaded results if tuition eligibility changes during the read', async () => {
+    const studentId = new Types.ObjectId();
+    const closed = {
+      isOpen: false,
+      reason: 'tuition_blocked',
+      visibilityVersion: '2',
+    };
+    const service = Object.assign(
+      Object.create(GradesService.prototype) as GradesService,
+      {
+        getStudentResultsStatus: jest
+          .fn()
+          .mockResolvedValueOnce({ isOpen: true, visibilityVersion: '1' })
+          .mockResolvedValueOnce(closed),
+        loadStudentResultRows: jest.fn().mockResolvedValue([{ grade: 20 }]),
+        studentAcademicProfileModel: {
+          findOne: () => ({
+            select: () => ({ lean: () => Promise.resolve(null) }),
+          }),
+        },
+        studentProfileModel: {
+          findOne: () => ({
+            select: () => ({ lean: () => Promise.resolve(null) }),
+          }),
+        },
+      },
+    );
+    await expect(
+      service.getStudentResultsPage(String(studentId)),
+    ).resolves.toEqual({
+      status: closed,
+      results: [],
+      academic: null,
+    });
+  });
+
   it('processes notifications for midterm releases without recalculating academic records', async () => {
     const midtermStudent = new Types.ObjectId();
     const finalStudent = new Types.ObjectId();
@@ -469,25 +518,16 @@ describe('Released grade visibility', () => {
       ),
     ).rejects.toThrow(ForbiddenException);
   });
-  it('schedules post-commit reconciliation without waiting for slow work and coalesces wakeups', () => {
-    jest.useFakeTimers();
-    const process = jest.fn().mockReturnValue(new Promise<void>(() => {}));
+  it('leaves post-commit reconciliation to the worker', () => {
+    const processControlReleases = jest.fn();
     const service = Object.assign(
       Object.create(GradesService.prototype) as GradesService,
       {
-        processControlReleases: process,
+        processControlReleases,
       },
     );
-    try {
-      expect(service.scheduleControlReleases()).toEqual({ scheduled: true });
-      expect(service.scheduleControlReleases()).toEqual({ scheduled: true });
-      expect(process).not.toHaveBeenCalled();
-      jest.runOnlyPendingTimers();
-      expect(process).toHaveBeenCalledTimes(1);
-    } finally {
-      service.onModuleDestroy();
-      jest.useRealTimers();
-    }
+    expect(service.scheduleControlReleases()).toEqual({ scheduled: true });
+    expect(processControlReleases).not.toHaveBeenCalled();
   });
   it('reports enabled student columns even before a final release exists', async () => {
     const settings = {

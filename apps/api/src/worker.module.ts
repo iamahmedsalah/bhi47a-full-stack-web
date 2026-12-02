@@ -1,0 +1,135 @@
+import { Logger, Module, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { QueueModule } from './core/queues/queue.module';
+import { QueueService } from './core/queues/queue.service';
+import { MetricsModule } from './core/metrics/metrics.module';
+import { DatabaseModule } from './database/database.module';
+import { RAG_INGESTION_QUEUE } from './modules/ai/services/rag-ingestion.service';
+import { GradesModule } from './modules/grades/grades.module';
+import { GradesService } from './modules/grades/grades.service';
+import { EmailsModule } from './modules/emails/emails.module';
+import { EmailsService } from './modules/emails/emails.service';
+import { NotificationsModule } from './modules/notifications/notifications.module';
+import { NotificationsService } from './modules/notifications/notifications.service';
+import { QuizzesModule } from './modules/quizzes/quizzes.module';
+import { QuizzesService } from './modules/quizzes/quizzes.service';
+
+const healthPath = () => join(tmpdir(), 'student-portal-worker-health.json');
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      envFilePath: ['.env', '../../.env'],
+      ignoreEnvFile: process.env.NODE_ENV === 'test',
+    }),
+    MetricsModule,
+    DatabaseModule,
+    QueueModule,
+    EmailsModule,
+    NotificationsModule,
+    QuizzesModule,
+    GradesModule,
+  ],
+})
+export class WorkerModule implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(WorkerModule.name);
+  private timer?: ReturnType<typeof setInterval>;
+  private tick?: Promise<void>;
+  private controlTick?: Promise<void>;
+  private quizTick?: Promise<void>;
+  private reconciliation = { control: 'pending', quizzes: 'pending' };
+
+  constructor(
+    private readonly queues: QueueService,
+    private readonly emails: EmailsService,
+    private readonly notifications: NotificationsService,
+    private readonly quizzes: QuizzesService,
+    private readonly grades: GradesService,
+  ) {}
+
+  onModuleInit() {
+    this.emails.registerQueueWorker();
+    this.notifications.registerQueueWorker();
+    this.quizzes.registerQueueWorker();
+    this.queues.registerWorker(
+      RAG_INGESTION_QUEUE,
+      join(__dirname, 'rag-queue-processor.js'),
+    );
+
+    const poll = () => {
+      this.controlTick ??= this.runMaintenance('control', () =>
+        this.grades.processControlReleases(),
+      ).finally(() => {
+        this.controlTick = undefined;
+      });
+      this.quizTick ??= this.runMaintenance('quizzes', () =>
+        this.quizzes.recoverQuizSubmissions(),
+      ).finally(() => {
+        this.quizTick = undefined;
+      });
+      this.tick ??= this.reconcile().finally(() => {
+        this.tick = undefined;
+      });
+    };
+    this.timer = setInterval(poll, 15_000);
+    poll();
+  }
+
+  async onModuleDestroy() {
+    clearInterval(this.timer);
+    await Promise.all([this.tick, this.controlTick, this.quizTick]);
+    await this.queues.stopWorkers();
+    await rm(healthPath(), { force: true });
+  }
+
+  private async runMaintenance(
+    name: keyof typeof this.reconciliation,
+    work: () => Promise<unknown>,
+  ) {
+    try {
+      await work();
+      this.reconciliation[name] = 'fulfilled';
+    } catch {
+      this.reconciliation[name] = 'rejected';
+      this.logger.warn(`Worker reconciliation failed: ${name}`);
+    }
+  }
+
+  private async reconcile() {
+    try {
+      const [emails, notifications, queues] = await Promise.allSettled([
+        this.emails.dispatchPendingDeliveries(),
+        this.notifications.dispatchPendingDeliveries(),
+        this.queues.workerSnapshot(),
+      ]);
+      const status = {
+        pid: process.pid,
+        timestamp: Date.now(),
+        healthy:
+          queues.status === 'fulfilled' &&
+          queues.value.every((queue) => queue.ready) &&
+          emails.status === 'fulfilled' &&
+          notifications.status === 'fulfilled',
+        queues: queues.status === 'fulfilled' ? queues.value : [],
+        pendingScanned: {
+          emails: emails.status === 'fulfilled' ? emails.value : null,
+          notifications:
+            notifications.status === 'fulfilled' ? notifications.value : null,
+        },
+        reconciliation: this.reconciliation,
+        events: this.queues.eventCounts(),
+      };
+      const path = healthPath();
+      const temporary = `${path}.${process.pid}.tmp`;
+      await writeFile(temporary, JSON.stringify(status), { mode: 0o600 });
+      await rename(temporary, path);
+      this.logger.log(status);
+    } catch {
+      this.logger.warn('Worker health snapshot failed');
+    }
+  }
+}

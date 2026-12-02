@@ -19,10 +19,42 @@ export type DatabaseStage =
   | 'registration.policy'
   | 'registration.term'
   | 'registration.existing'
-  | 'registration.advising';
+  | 'registration.advising'
+  | 'results.handler'
+  | 'results.settings'
+  | 'results.profile'
+  | 'results.legacy'
+  | 'results.releases'
+  | 'results.managedScopes'
+  | 'results.courses'
+  | 'results.visibility'
+  | 'syllabi.handler'
+  | 'syllabi.profile'
+  | 'syllabi.period'
+  | 'syllabi.registration'
+  | 'syllabi.courses'
+  | 'syllabi.hydration'
+  | 'auth.login'
+  | 'auth.login.settings'
+  | 'auth.login.password'
+  | 'auth.login.storeSession'
+  | 'auth.heartbeat'
+  | 'auth.heartbeat.activity'
+  | 'auth.heartbeat.touch';
+
+type RequestMarker = 'request.arrival' | 'response.ready' | 'response.finish';
+
+interface RequestSpan {
+  id: number;
+  parentId?: number;
+  stage: DatabaseStage | RequestMarker;
+  startMs: number;
+  endMs?: number;
+}
 
 export interface RequestQueryMetrics {
   requestId: string;
+  receivedAt: Date;
   method?: string;
   route?: string;
   count: number;
@@ -39,16 +71,47 @@ export interface RequestQueryMetrics {
   operations: Map<string, number>;
   fingerprints: Map<string, number>;
   reads: Map<string, Promise<unknown>>;
+  timeline?: { start: number; spans: RequestSpan[] };
 }
 
 const storage = new AsyncLocalStorage<{
   request: RequestQueryMetrics;
   stage?: DatabaseStage;
   stageQueries?: { count: number };
+  spanId?: number;
 }>();
 
 export function getRequestQueryContext() {
   return storage.getStore();
+}
+
+export function markRequestTiming(
+  request: RequestQueryMetrics,
+  stage: RequestMarker,
+) {
+  const trace = request.timeline;
+  if (!trace || trace.spans.length >= 52) return;
+  trace.spans.push({
+    id: trace.spans.length,
+    stage,
+    startMs: performance.now() - trace.start,
+  });
+}
+
+function startSpan(
+  context: NonNullable<ReturnType<typeof getRequestQueryContext>>,
+  stage: DatabaseStage,
+) {
+  const trace = context.request.timeline;
+  if (!trace || trace.spans.length >= 48) return;
+  const span: RequestSpan = {
+    id: trace.spans.length,
+    parentId: context.spanId,
+    stage,
+    startMs: performance.now() - trace.start,
+  };
+  trace.spans.push(span);
+  return span;
 }
 
 export function runWithRequestQueryMetrics<T>(
@@ -59,6 +122,7 @@ export function runWithRequestQueryMetrics<T>(
     {
       request: {
         requestId,
+        receivedAt: new Date(),
         count: 0,
         durationSeconds: 0,
         stages: new Map(),
@@ -90,6 +154,30 @@ export function invalidateRequestRead(key: string) {
   storage.getStore()?.request.reads.delete(key);
 }
 
+/** Raw driver operations bypass the Mongoose query hooks. */
+export async function measureRawDatabaseOperation<T>(
+  operation: string,
+  action: () => Promise<T>,
+): Promise<T> {
+  const context = storage.getStore();
+  if (!context) return action();
+  const started = performance.now();
+  try {
+    return await action();
+  } finally {
+    const { request, stageQueries } = context;
+    request.count++;
+    request.durationSeconds += (performance.now() - started) / 1000;
+    if (stageQueries) stageQueries.count++;
+    if (request.operations.has(operation) || request.operations.size < 64) {
+      request.operations.set(
+        operation,
+        (request.operations.get(operation) ?? 0) + 1,
+      );
+    }
+  }
+}
+
 export function measureSynchronousStage<T>(
   stage: DatabaseStage,
   action: () => T,
@@ -97,9 +185,14 @@ export function measureSynchronousStage<T>(
   const context = storage.getStore();
   if (!context) return action();
   const start = process.hrtime.bigint();
+  const span = startSpan(context, stage);
   try {
-    return storage.run({ ...context, stage }, action);
+    return storage.run(
+      { ...context, stage, spanId: span?.id ?? context.spanId },
+      action,
+    );
   } finally {
+    if (span) span.endMs = performance.now() - context.request.timeline!.start;
     const previous = context.request.stages.get(stage);
     context.request.stages.set(stage, {
       count: (previous?.count ?? 0) + 1,
@@ -117,15 +210,17 @@ export async function measureDatabaseStage<T>(
   const context = storage.getStore();
   if (!context) return action();
   const start = process.hrtime.bigint();
+  const span = startSpan(context, stage);
   const stageQueries = { count: 0 };
   try {
     // Mongoose queries are lazy thenables: execute/await them inside the stage,
     // rather than returning them and letting the caller's context execute them.
     return await storage.run(
-      { ...context, stage, stageQueries },
+      { ...context, stage, stageQueries, spanId: span?.id ?? context.spanId },
       async () => await action(),
     );
   } finally {
+    if (span) span.endMs = performance.now() - context.request.timeline!.start;
     const previous = context.request.stages.get(stage);
     context.request.stages.set(stage, {
       count: (previous?.count ?? 0) + 1,

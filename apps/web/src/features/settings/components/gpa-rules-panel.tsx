@@ -643,6 +643,7 @@ export function GpaRulesPanel({ locale }: { locale: string }) {
         </div>
       ) : (
         <DataTableShell
+          mobileCards={{ identity: "gpaRange", summary: ["gpaRange","creditHours","status"] }}
           columns={columns}
           data={rules}
           keyExtractor={(rule) => rule._id}

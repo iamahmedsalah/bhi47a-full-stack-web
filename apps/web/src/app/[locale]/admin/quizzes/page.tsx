@@ -1805,9 +1805,10 @@ function SubmissionsModal({
           </div>
 
           {/* Tab buttons */}
-          <div className="mt-4 flex items-center gap-2">
+          <div data-admin-tab-strip="" role="group" aria-label={isAr ? 'عرض نتائج الاختبار' : 'Quiz results view'} className="mt-4 flex items-center gap-2">
             <button
               type="button"
+              aria-pressed={activeTab === 'analytics'}
               onClick={() => setActiveTab('analytics')}
               className={`flex items-center gap-1.5 rounded-squircle px-3.5 py-1.5 text-xs font-semibold transition-all ${
                 activeTab === 'analytics'
@@ -1815,8 +1816,9 @@ function SubmissionsModal({
                   : 'bg-secondary/60 text-muted-foreground hover:bg-secondary hover:text-foreground'
               }`}
             >
-              <BarChart3 className="h-3.5 w-3.5" />
-              <span>
+              <BarChart3 aria-hidden="true" className="size-4" />
+              <span className="md:hidden">{isAr ? 'الإحصائيات' : 'Analytics'}</span>
+              <span className="hidden md:inline">
                 {isAr
                   ? 'الرسوم البيانية والإحصائيات'
                   : 'Charts & Statistics'}
@@ -1824,6 +1826,7 @@ function SubmissionsModal({
             </button>
             <button
               type="button"
+              aria-pressed={activeTab === 'roster'}
               onClick={() => setActiveTab('roster')}
               className={`flex items-center gap-1.5 rounded-squircle px-3.5 py-1.5 text-xs font-semibold transition-all ${
                 activeTab === 'roster'
@@ -1831,9 +1834,10 @@ function SubmissionsModal({
                   : 'bg-secondary/60 text-muted-foreground hover:bg-secondary hover:text-foreground'
               }`}
             >
-              <Users className="h-3.5 w-3.5" />
+              <Users aria-hidden="true" className="size-4" />
               <span>
-                {isAr ? 'قائمة تسليمات الطلاب' : 'Student Submissions'}
+                <span className="md:hidden">{isAr ? 'التسليمات' : 'Submissions'}</span>
+                <span className="hidden md:inline">{isAr ? 'قائمة تسليمات الطلاب' : 'Student Submissions'}</span>
                 {total > 0 && ` (${total})`}
               </span>
             </button>
@@ -2093,43 +2097,43 @@ function SubmissionsModal({
               </div>
             ) : (
               <div className="overflow-x-auto rounded-xl border border-white/10">
-                <table className="w-full text-xs text-start">
-                  <thead className="bg-secondary/40 text-muted-foreground border-b border-border">
-                    <tr>
-                      <th className="p-3 text-start">
+                <table role="table" className="admin-record-table w-full text-xs text-start">
+                  <thead role="rowgroup" className="bg-secondary/40 text-muted-foreground border-b border-border">
+                    <tr role="row">
+                      <th role="columnheader" scope="col" className="p-3 text-start">
                         {isAr ? 'كود الطالب' : 'Student Code'}
                       </th>
-                      <th className="p-3 text-start">
+                      <th role="columnheader" scope="col" className="p-3 text-start">
                         {isAr ? 'اسم الطالب' : 'Student Name'}
                       </th>
-                      <th className="p-3 text-center">
+                      <th role="columnheader" scope="col" className="p-3 text-center">
                         {isAr ? 'الدرجة' : 'Score'}
                       </th>
-                      <th className="p-3 text-center">
+                      <th role="columnheader" scope="col" className="p-3 text-center">
                         {isAr ? 'النسبة' : 'Percentage'}
                       </th>
-                      <th className="p-3 text-center">
+                      <th role="columnheader" scope="col" className="p-3 text-center">
                         {isAr ? 'النتيجة' : 'Result'}
                       </th>
-                      <th className="p-3 text-center">
+                      <th role="columnheader" scope="col" className="p-3 text-center">
                         {isAr ? 'وقت التسليم' : 'Submitted At'}
                       </th>
-                      <th className="p-3 text-end">
+                      <th role="columnheader" scope="col" className="p-3 text-end">
                         {isAr ? 'ورقة الإجابة' : 'Answers'}
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border/60">
+                  <tbody role="rowgroup" className="divide-y divide-border/60">
                     {filtered.map((sub) => (
-                      <tr
+                      <tr role="row"
                         key={sub._id}
                         onClick={() => setSelectedSubmission(sub)}
                         className="hover:bg-secondary/20 cursor-pointer transition-colors"
                       >
-                        <td className="p-3 font-mono font-bold text-foreground">
+                        <td role="cell" data-record-cell="field" data-record-label={isAr ? 'كود الطالب' : 'Student Code'} className="p-3 font-mono font-bold text-foreground">
                           {sub.studentCode}
                         </td>
-                        <td className="p-3 font-medium text-foreground">
+                        <td role="cell" data-record-cell="identity" className="p-3 font-medium text-foreground">
                           <div className="flex flex-col">
                             <span className="font-semibold text-foreground">
                               {isAr
@@ -2156,14 +2160,14 @@ function SubmissionsModal({
                             )}
                           </div>
                         </td>
-                        <td className="p-3 text-center font-bold">
+                        <td role="cell" data-record-cell="field" data-record-label={isAr ? 'الدرجة' : 'Score'} className="p-3 text-center font-bold">
                           <span className="text-primary">{sub.score}</span> /{' '}
                           {sub.totalMarks}
                         </td>
-                        <td className="p-3 text-center font-mono font-semibold">
+                        <td role="cell" data-record-cell="field" data-record-label={isAr ? 'النسبة' : 'Percentage'} className="p-3 text-center font-mono font-semibold">
                           {sub.percentage}%
                         </td>
-                        <td className="p-3 text-center">
+                        <td role="cell" data-record-cell="field" data-record-label={isAr ? 'النتيجة' : 'Result'} className="p-3 text-center">
                           <span
                             className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                               sub.isPassed
@@ -2180,7 +2184,7 @@ function SubmissionsModal({
                                 : 'Failed'}
                           </span>
                         </td>
-                        <td className="p-3 text-center text-muted-foreground font-mono text-[11px]">
+                        <td role="cell" data-record-cell="field" data-record-label={isAr ? 'وقت التسليم' : 'Submitted At'} className="p-3 text-center text-muted-foreground font-mono text-[11px]">
                           {new Date(sub.submittedAt).toLocaleTimeString(
                             isAr ? 'ar-EG' : 'en-GB',
                             {
@@ -2190,7 +2194,7 @@ function SubmissionsModal({
                             },
                           )}
                         </td>
-                        <td className="p-3 text-end" onClick={(e) => e.stopPropagation()}>
+                        <td role="cell" data-record-cell="actions" className="p-3 text-end" onClick={(e) => e.stopPropagation()}>
                           <Button
                             type="button"
                             variant="outline"
@@ -2690,6 +2694,7 @@ function AdminQuizzesContent() {
 
       {/* Quizzes Data Table */}
       <DataTableShell<QuizItem>
+        mobileCards={{ identity: 'title', summary: ['title', 'course', 'schedule', 'status'] }}
         columns={columns}
         data={quizzesQuery.data?.items || []}
         keyExtractor={(quiz) => quiz._id}

@@ -11,6 +11,7 @@ export const SESSION_WARN_SECONDS = 2 * 60; // 2 minutes warning (120s)
 
 const SESSION_SYNC_CHANNEL = 'student_portal_session_sync_v2';
 const SESSION_EXPIRES_STORAGE_KEY = 'sp_session_idle_expires_at_v2';
+const SESSION_HEARTBEAT_STORAGE_KEY = 'sp_session_heartbeat_at_v2';
 const SESSION_LOGOUT_STORAGE_KEY = 'sp_session_logout_broadcast_v2';
 const LOCAL_ACTIVITY_THROTTLE_MS = 30_000; // 30s
 const SERVER_HEARTBEAT_THROTTLE_MS = 120_000; // 2m
@@ -25,6 +26,7 @@ export function broadcastSessionLogout(reason = 'manual_logout') {
   if (typeof window === 'undefined') return;
   try {
     localStorage.removeItem(SESSION_EXPIRES_STORAGE_KEY);
+    localStorage.removeItem(SESSION_HEARTBEAT_STORAGE_KEY);
     localStorage.setItem(
       SESSION_LOGOUT_STORAGE_KEY,
       JSON.stringify({ at: Date.now(), reason }),
@@ -76,7 +78,9 @@ export function useSessionTimer({
   const remainingRef = useRef<number>(resolvedIdleSeconds);
   const lastLocalActivityRef = useRef<number>(0);
   const lastServerHeartbeatRef = useRef<number>(0);
-  const lastRouteRef = useRef<string>(pathname);
+  const lastRouteRef = useRef<string | null>(null);
+  const heartbeatInFlight = useRef<Promise<boolean> | null>(null);
+  const heartbeatController = useRef<AbortController | null>(null);
   const isLoggingOutRef = useRef<boolean>(false);
   const channelRef = useRef<BroadcastChannel | null>(null);
 
@@ -144,29 +148,61 @@ export function useSessionTimer({
     [locale, queryClient, role],
   );
 
+  useEffect(() => {
+    heartbeatController.current = enabled ? new AbortController() : null;
+    return () => heartbeatController.current?.abort();
+  }, [enabled]);
+
   const sendActivityHeartbeat = useCallback(
-    async (opts?: { route?: string; action?: string; actionAr?: string; force?: boolean }) => {
-      if (!enabled || isLoggingOutRef.current) return;
-      const now = Date.now();
-      if (!opts?.force && now - lastServerHeartbeatRef.current < SERVER_HEARTBEAT_THROTTLE_MS) {
-        return;
+    (opts?: { route?: string; action?: string; actionAr?: string; force?: boolean }) => {
+      if (!enabled || isLoggingOutRef.current || document.visibilityState === 'hidden') {
+        return Promise.resolve(false);
       }
-      lastServerHeartbeatRef.current = now;
-      try {
+      if (heartbeatInFlight.current) return heartbeatInFlight.current;
+
+      const signal = heartbeatController.current?.signal;
+      const send = async () => {
+        if (!signal || signal.aborted || isLoggingOutRef.current || document.visibilityState === 'hidden') return false;
+        const now = Date.now();
+        let mostRecent = lastServerHeartbeatRef.current;
+        try {
+          const shared = Number(localStorage.getItem(SESSION_HEARTBEAT_STORAGE_KEY));
+          if (shared <= now) mostRecent = Math.max(mostRecent, shared);
+        } catch {
+          // Fall back to this tab's timestamp.
+        }
+        if (!opts?.force && now - mostRecent < SERVER_HEARTBEAT_THROTTLE_MS) return false;
+        lastServerHeartbeatRef.current = now;
+        try {
+          localStorage.setItem(SESSION_HEARTBEAT_STORAGE_KEY, String(now));
+        } catch {
+          // The in-tab throttle still applies.
+        }
+
         const res = await api.post<{
           ok?: boolean;
           session?: { idleExpiresAt?: string };
         }>('/auth/heartbeat', {
           route: opts?.route ?? pathname,
           ...(opts?.action ? { action: opts.action, actionAr: opts.actionAr } : {}),
+        }, { timeout: 12_000, signal });
+        const expiry = Date.parse(res.data?.session?.idleExpiresAt ?? '');
+        if (signal.aborted || isLoggingOutRef.current || !Number.isFinite(expiry)) return false;
+        publishActivityDeadline(expiry);
+        return true;
+      };
+
+      const pending = navigator.locks
+        ? navigator.locks.request('student-portal-heartbeat', { ifAvailable: true }, (lock) =>
+            lock ? send() : false,
+          )
+        : send();
+      heartbeatInFlight.current = pending
+        .catch(() => false)
+        .finally(() => {
+          heartbeatInFlight.current = null;
         });
-        const serverExpiry = res.data?.session?.idleExpiresAt;
-        if (serverExpiry && Number.isFinite(Date.parse(serverExpiry))) {
-          publishActivityDeadline(Date.parse(serverExpiry));
-        }
-      } catch {
-        // Silent failure on background heartbeat; 401 handled by interceptor
-      }
+      return heartbeatInFlight.current;
     },
     [enabled, pathname, publishActivityDeadline],
   );
@@ -176,13 +212,12 @@ export function useSessionTimer({
     if (isExtending || isLoggingOutRef.current) return;
     setIsExtending(true);
     try {
-      const optimisticExpiry = Date.now() + resolvedIdleMs;
-      publishActivityDeadline(optimisticExpiry);
-      await sendActivityHeartbeat({
+      const extended = await sendActivityHeartbeat({
         action: 'Session Extended',
         actionAr: 'تمديد الجلسة',
         force: true,
       });
+      if (!extended) return;
       toast.success(
         isAr
           ? 'تم تمديد الجلسة بنجاح لمدة 24 ساعة إضافية'
@@ -192,7 +227,7 @@ export function useSessionTimer({
     } finally {
       setIsExtending(false);
     }
-  }, [isAr, isExtending, publishActivityDeadline, resolvedIdleMs, sendActivityHeartbeat]);
+  }, [isAr, isExtending, sendActivityHeartbeat]);
 
   // Sync server-provided idleExpiresAt whenever /auth/me resolves
   useEffect(() => {
@@ -209,12 +244,12 @@ export function useSessionTimer({
 
   // Record route changes as real user activity
   useEffect(() => {
-    if (!enabled || isLoggingOutRef.current) return;
+    if (!enabled || isLoggingOutRef.current || document.visibilityState === 'hidden') return;
     if (lastRouteRef.current === pathname) return;
     lastRouteRef.current = pathname;
     if (remainingRef.current > SESSION_WARN_SECONDS) {
       publishActivityDeadline(Date.now() + resolvedIdleMs);
-      void sendActivityHeartbeat({ route: pathname, force: true });
+      void sendActivityHeartbeat({ route: pathname });
     }
   }, [enabled, pathname, publishActivityDeadline, resolvedIdleMs, sendActivityHeartbeat]);
 
@@ -269,7 +304,7 @@ export function useSessionTimer({
     };
 
     const handleUserActivity = () => {
-      if (isLoggingOutRef.current) return;
+      if (isLoggingOutRef.current || document.visibilityState === 'hidden') return;
       // Do not silently dismiss the 2-minute warning modal on stray mouse movements;
       // once the warning modal is visible, the user clicks "Continue Session" explicitly.
       if (remainingRef.current <= SESSION_WARN_SECONDS) return;

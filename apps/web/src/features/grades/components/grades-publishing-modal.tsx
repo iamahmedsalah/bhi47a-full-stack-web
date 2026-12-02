@@ -143,6 +143,7 @@ export function GradesPublishingModal({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        data-admin-overlay=""
         flush
         dir={isAr ? "rtl" : "ltr"}
         className="max-h-[90dvh] max-w-3xl bg-background motion-reduce:animate-none"

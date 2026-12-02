@@ -1,3 +1,4 @@
+import { measureRawDatabaseOperation } from '../../core/metrics/request-query-context';
 import { ControlAttemptStore } from '../control/control-attempt.store';
 import { getCancelledControlStudents } from '../control/utils/control-roster.util';
 import { canViewAdmissionResult } from '../admissions/enrollment-policy';
@@ -711,20 +712,52 @@ export class ControlReleaseStore {
     session?: ClientSession,
     previews: ReleasePreview[] = [],
   ) {
-    const history = await this.releases
-      .find({ 'marks.studentId': studentId }, { session })
-      .limit(1001)
-      .toArray();
+    const history = await measureRawDatabaseOperation(
+      'control_releases.aggregate',
+      () =>
+        this.releases
+          .aggregate<Pick<Release, '_id' | 'scope' | 'marks' | 'results'>>(
+            [
+              { $match: { 'marks.studentId': studentId } },
+              { $limit: 1001 },
+              {
+                $project: {
+                  scope: 1,
+                  marks: {
+                    $filter: {
+                      input: '$marks',
+                      as: 'mark',
+                      cond: { $eq: ['$$mark.studentId', studentId] },
+                    },
+                  },
+                  results: {
+                    $filter: {
+                      input: { $ifNull: ['$results', []] },
+                      as: 'result',
+                      cond: { $eq: ['$$result.studentId', studentId] },
+                    },
+                  },
+                },
+              },
+            ],
+            { session },
+          )
+          .toArray(),
+    );
     if (history.length > 1000)
       throw new ConflictException(
         'Student release history requires pagination',
       );
-    const pointers = await this.pointers
-      .find(
-        { active: true, releaseId: { $in: history.map((r) => r._id) } },
-        { session },
-      )
-      .toArray();
+    const pointers = history.length
+      ? await measureRawDatabaseOperation('control_release_pointers.find', () =>
+          this.pointers
+            .find(
+              { active: true, releaseId: { $in: history.map((r) => r._id) } },
+              { session, projection: { releaseId: 1 } },
+            )
+            .toArray(),
+        )
+      : [];
     const active = new Set(pointers.map((p) => String(p.releaseId)));
     const scopeKey = (scope: ReleaseScope) =>
       `${String(scope.courseId)}|${scope.academicYear}|${scope.semester}|${scope.component}`;
@@ -824,7 +857,9 @@ export class ControlReleaseStore {
     if (scopes.length > 500)
       throw new ConflictException('Student result history requires pagination');
     const pointers = scopes.length
-      ? await this.pointers.find({ $or: scopes }).limit(1501).toArray()
+      ? await measureRawDatabaseOperation('control_release_pointers.find', () =>
+          this.pointers.find({ $or: scopes }).limit(1501).toArray(),
+        )
       : [];
     if (pointers.length > 1500)
       throw new ConflictException('Student result history requires pagination');

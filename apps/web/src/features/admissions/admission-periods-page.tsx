@@ -373,6 +373,7 @@ export default function AdmissionPeriodsPage({
         </div>
       )}
       <DataTableShell
+        mobileCards={{ identity: "name", summary: ["name","year","status"] }}
         columns={columns}
         data={rows}
         keyExtractor={(period) => period._id}

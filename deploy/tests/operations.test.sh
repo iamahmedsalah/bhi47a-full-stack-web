@@ -9,6 +9,7 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/bin" "$work/app/deploy" "$work/app/.deploy"
 cp "$repo/deploy/deploy.sh" "$repo/deploy/backup.sh" "$work/app/deploy/"
 touch "$work/app/.env.prod" "$work/app/.deploy/mongodump.yml"
+printf 'new-compose\n' > "$work/app/docker-compose.prod.yml"
 export TEST_LOG="$work/commands.log"
 export TEST_NEW=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export TEST_OLD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -24,12 +25,25 @@ esac
 cat > "$work/bin/git" <<'MOCK'
 #!/usr/bin/env bash
 if [[ "$1" == rev-parse ]]; then echo "$TEST_NEW"; fi
+if [[ "$1" == show && "$2" == "$TEST_OLD:docker-compose.prod.yml" ]]; then
+  echo old-compose
+elif [[ "$1" == show ]]; then
+  exit 1
+fi
 MOCK
 cat > "$work/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
 printf '%s %s\n' "${RELEASE_TAG:-unset}" "$*" >> "$TEST_LOG"
 if [[ " $* " == *' config --format json '* ]]; then
   printf '%s\n' '{"services":{"web":{"build":{"args":{"NEXT_PUBLIC_API_URL":"/api","NEXT_PUBLIC_APP_ENV":"production","NEXT_PUBLIC_APP_VERSION":"1.0.0"}}}}}'
+fi
+if [[ " $* " == *' config --services '* ]]; then
+  printf '%s\n' api web redis
+  [[ " $* " == *"$TEST_OLD/compose.yml "* ]] || printf '%s\n' worker
+fi
+if [[ "$1 $2 $3 ${4:-}" == 'image inspect --format {{.Id}}' ]]; then
+  printf 'image:%s\n' "${5}"
+  exit 0
 fi
 if [[ -n "${TEST_WEB_LABEL:-}" && "$1 $2" == 'image inspect' ]]; then
   if [[ "${4:-}" == '{{.Os}}/{{.Architecture}}' ]]; then
@@ -66,7 +80,9 @@ if bash "$work/app/deploy/deploy.sh"; then
 fi
 grep -q "$TEST_OLD .*up -d --no-build --wait" "$TEST_LOG"
 grep -q "$TEST_NEW .*inspect --format {{json .State}} fixture-api" "$TEST_LOG"
-grep -q "$TEST_NEW .*logs --no-color --tail 100 api web redis" "$TEST_LOG"
+grep -q "$TEST_NEW .*logs --no-color --tail 100 api web redis worker" "$TEST_LOG"
+grep -q "$TEST_OLD .*/$TEST_OLD/compose.yml up -d" "$TEST_LOG"
+grep -qx old-compose "$work/app/.deploy/releases/$TEST_OLD/compose.yml"
 diagnostics_line=$(grep -n 'logs --no-color' "$TEST_LOG" | head -1 | cut -d: -f1)
 rollback_line=$(grep -n "$TEST_OLD .*up -d --no-build --wait" "$TEST_LOG" | head -1 | cut -d: -f1)
 [[ "$diagnostics_line" -lt "$rollback_line" ]]
@@ -90,6 +106,7 @@ bash "$work/app/deploy/deploy.sh" --rollback
 [[ $(cat "$work/app/.deploy/current-release") == "$TEST_OLD" ]]
 echo 'PASS archive deployment accepts a SHA256 release and supports rollback'
 
+export TEST_NEW=dddddddddddddddddddddddddddddddddddddddd
 : > "$TEST_LOG"
 if TEST_WEB_LABEL=mismatch VPS_USE_PREBUILT_IMAGES=1 bash "$work/app/deploy/deploy.sh"; then
   echo 'Accepted mismatched public build settings' >&2; exit 1

@@ -15,6 +15,20 @@ export class DraftAnswer {
   selectedOptionIndex!: number;
 }
 
+export type FinalQuizStatus = Exclude<QuizAttemptStatus, 'in_progress'>;
+
+@Schema({ _id: false })
+export class QuizFinalization {
+  @Prop({ type: String, required: true })
+  status!: FinalQuizStatus;
+
+  @Prop({ type: [DraftAnswer], required: true })
+  answers!: DraftAnswer[];
+
+  @Prop({ type: Date, required: true })
+  receivedAt!: Date;
+}
+
 @Schema({
   collection: 'quiz_attempts',
   timestamps: true,
@@ -60,6 +74,12 @@ export class QuizAttempt {
 
   @Prop({ type: Date })
   submittedAt?: Date;
+
+  @Prop({
+    type: SchemaFactory.createForClass(QuizFinalization),
+    default: undefined,
+  })
+  finalization?: QuizFinalization;
 }
 
 export const QuizAttemptSchema = SchemaFactory.createForClass(QuizAttempt);
@@ -67,3 +87,5 @@ QuizAttemptSchema.index({ quizId: 1, studentId: 1 }, { unique: true });
 QuizAttemptSchema.index({ studentId: 1, status: 1 });
 QuizAttemptSchema.index({ studentId: 1, status: 1, quizId: 1 });
 QuizAttemptSchema.index({ quizId: 1, status: 1 });
+
+QuizAttemptSchema.index({ status: 1, expiresAt: 1 });

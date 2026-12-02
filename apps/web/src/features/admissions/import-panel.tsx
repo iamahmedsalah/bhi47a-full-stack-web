@@ -325,6 +325,7 @@ export function AdmissionImportPanel() {
           )}
 
           <DataTableShell
+            mobileCards={{ identity: "id", summary: ["row","id","action","state"] }}
             data={rows}
             columns={columns}
             keyExtractor={(row) => String(row.row)}

@@ -3,6 +3,7 @@
 import React from "react";
 import { useDebouncedSearch } from '@/hooks/use-debounced-search';
 import { Search, X } from "lucide-react";
+import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
 import { GlassCard } from "@/components/ui/glass-card";
 import { cn } from "@/lib/cn";
@@ -32,6 +33,7 @@ export function FilterBar({
   wrapFilters = false,
   compact = false,
 }: FilterBarProps) {
+  const t = useTranslations('common');
   const [localSearch, setLocalSearch] = useDebouncedSearch(search, onSearchChange);
 
   const handleClear = () => {
@@ -74,9 +76,9 @@ export function FilterBar({
               type="button"
               onClick={handleClear}
               className="absolute end-0 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-squircle text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground sm:end-3 sm:size-6"
-              aria-label="Clear search"
+              aria-label={t('clearSearch')}
             >
-              <X className="h-4 w-4" />
+              <X aria-hidden="true" className="size-4" />
             </button>
           )}
         </div>

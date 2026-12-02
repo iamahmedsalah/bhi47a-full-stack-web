@@ -849,6 +849,7 @@ export function StaffManagementPage() {
         )
       ) : (
         <DataTableShell
+          mobileCards={{ identity: "staff", summary: ["staff","status","lastLogin"] }}
           columns={columns}
           data={staffItems}
           keyExtractor={(staff) => staff._id}

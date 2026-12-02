@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ConfigModule } from '@nestjs/config';
-import { GeminiProvider } from './providers/gemini.provider';
 import { RagService } from './services/rag.service';
 import { StudentChatbotService } from './services/student-chatbot.service';
 import { AdminAiAdvisorService } from './services/admin-ai-advisor.service';
@@ -32,8 +31,7 @@ import {
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { ChatAuditService } from './services/chat-audit.service';
 import { AiSettingsService } from './services/ai-settings.service';
-import { PdfTextExtractionService } from './services/pdf-text-extraction.service';
-import { RagIngestionService } from './services/rag-ingestion.service';
+import { RagIngestionModule } from './rag-ingestion.module';
 import { RagDocumentSearchService } from './services/rag-document-search.service';
 
 @Module({
@@ -42,6 +40,7 @@ import { RagDocumentSearchService } from './services/rag-document-search.service
     FaqsModule,
     GradesModule,
     MaterialStorageModule,
+    RagIngestionModule,
     MongooseModule.forFeature([
       { name: ChatSession.name, schema: ChatSessionSchema },
       { name: AiUsageLog.name, schema: AiUsageLogSchema },
@@ -64,9 +63,6 @@ import { RagDocumentSearchService } from './services/rag-document-search.service
   ],
   controllers: [StudentChatController, AdminAiController],
   providers: [
-    GeminiProvider,
-    PdfTextExtractionService,
-    RagIngestionService,
     RagDocumentSearchService,
     RagService,
     StudentChatbotService,
@@ -78,7 +74,7 @@ import { RagDocumentSearchService } from './services/rag-document-search.service
     StudentChatbotService,
     AdminAiAdvisorService,
     RagService,
-    RagIngestionService,
+    RagIngestionModule,
     RagDocumentSearchService,
   ],
 })

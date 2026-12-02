@@ -326,6 +326,7 @@ function AcademicEmailsPageContent() {
 
       {/* Reusable Data Table Shell */}
       <DataTableShell
+        mobileCards={{ identity: "studentName", summary: ["studentCode","studentName","academicEmail","status"] }}
         columns={columns}
         data={records}
         keyExtractor={(r) => r._id}

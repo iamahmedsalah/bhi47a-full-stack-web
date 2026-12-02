@@ -12,7 +12,10 @@ import {
   AlertTriangle,
   Award,
   CalendarClock,
+  ClipboardList,
   Download,
+  FileCheck2,
+  FileEdit,
   Loader2,
   RefreshCw,
   UploadCloud,
@@ -456,23 +459,31 @@ function GradesPageContent() {
         {tControl("visibilityNote")}
       </HelpNote>
 
-      <div className="flex flex-wrap gap-2 border-b border-border/70 pb-3">
+      <div data-admin-tab-strip="" role="group" aria-label={isAr ? "مكوّنات الدرجات" : "Grade components"} className="flex flex-wrap gap-2 border-b border-border/70 pb-3">
         {[
           {
             key: "final",
             label: isAr ? "الامتحان النهائي" : "Final Exam",
+            shortLabel: isAr ? "النهائي" : "Final",
+            icon: FileCheck2,
           },
           {
             key: "midterm",
             label: isAr ? "الميدتيرم" : "Midterm Exam",
+            shortLabel: isAr ? "الميدتيرم" : "Midterm",
+            icon: FileEdit,
           },
           {
             key: "coursework",
             label: isAr ? "أعمال السنة" : "Coursework",
+            shortLabel: isAr ? "أعمال السنة" : "Coursework",
+            icon: ClipboardList,
           },
         ].map((tab) => (
           <Button
             key={tab.key}
+            aria-pressed={activeTab === tab.key}
+            aria-label={tab.label}
             variant={activeTab === tab.key ? "default" : "outline"}
             className="rounded-squircle font-semibold transition-all px-4"
             onClick={() => {
@@ -480,7 +491,9 @@ function GradesPageContent() {
               setPage(1);
             }}
           >
-            {tab.label}
+            <tab.icon aria-hidden="true" className="size-4 shrink-0" />
+            <span className="md:hidden">{tab.shortLabel}</span>
+            <span className="hidden md:inline">{tab.label}</span>
           </Button>
         ))}
       </div>
@@ -591,6 +604,7 @@ function GradesPageContent() {
       </p>
 
       <DataTableShell
+        mobileCards={{ identity: "studentName", summary: ["studentName","studentCode","course","grade","status"] }}
         columns={columns}
         data={grades}
         keyExtractor={(item) => item._id}

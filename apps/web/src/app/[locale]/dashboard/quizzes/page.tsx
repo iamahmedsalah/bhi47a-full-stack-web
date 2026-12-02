@@ -20,7 +20,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { getStudentQuizzesWithTiming, startQuizAttempt, saveQuizDraft, recordQuizExit, submitQuiz, getQuizReview, type StudentQuizViewItem, type SubmitQuizResult } from '@/features/quizzes/api';
+import { getStudentQuizzesWithTiming, startQuizAttempt, saveQuizDraft, recordQuizExit, submitQuiz, getMyQuizSubmission, getQuizReview, type StudentQuizViewItem, type SubmitQuizResult } from '@/features/quizzes/api';
 
 /* ─── Existing Excel Uploaded Grades Interfaces ─────────── */
 interface QuizEntry {
@@ -361,15 +361,47 @@ function TakeQuizModal({
   }, [attemptData, open, submissionResult, isAr]);
 
   const draftSaveTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
-  const lastSavedHashRef = React.useRef<string>('');
+  const lastSavedHashRef = React.useRef('');
+  const draftInFlightRef = React.useRef<Promise<void> | null>(null);
+  const submittingRef = React.useRef(false);
+  const submittedRef = React.useRef(false);
+  const draftAttemptId = attemptData?.attemptId;
+  const submissionLookupRef = React.useRef<AbortController | null>(null);
 
   useEffect(() => {
+    lastSavedHashRef.current = '';
+    submittedRef.current = false;
     return () => {
-      if (draftSaveTimeoutRef.current) {
-        clearTimeout(draftSaveTimeoutRef.current);
-      }
+      if (draftSaveTimeoutRef.current) clearTimeout(draftSaveTimeoutRef.current);
+      submissionLookupRef.current?.abort();
     };
-  }, []);
+  }, [draftAttemptId, open]);
+
+  const flushQuizDraft = React.useCallback(async () => {
+    if (!quizId) return;
+    if (draftInFlightRef.current) await draftInFlightRef.current;
+    while (!submittingRef.current && !submittedRef.current) {
+      const answers = Object.entries(selectedAnswersRef.current)
+        .filter(([, index]) => index >= 0)
+        .map(([questionId, selectedOptionIndex]) => ({ questionId, selectedOptionIndex }));
+      const hash = JSON.stringify(answers);
+      if (!answers.length || hash === lastSavedHashRef.current) return;
+      if (draftInFlightRef.current) {
+        await draftInFlightRef.current;
+        continue;
+      }
+      const pending = saveQuizDraft(quizId, answers).then((ack) => {
+        if (!ack.success) throw new Error('Quiz draft was not saved');
+        lastSavedHashRef.current = hash;
+      });
+      draftInFlightRef.current = pending;
+      try {
+        await pending;
+      } finally {
+        if (draftInFlightRef.current === pending) draftInFlightRef.current = null;
+      }
+    }
+  }, [quizId]);
 
   const handleSelectOption = React.useCallback(
     (questionId: string, optIndex: number) => {
@@ -387,28 +419,18 @@ function TakeQuizModal({
       }
 
       draftSaveTimeoutRef.current = setTimeout(() => {
-        const current = selectedAnswersRef.current;
-        const answersPayload = Object.entries(current)
-          .filter(([, idx]) => typeof idx === 'number' && idx >= 0)
-          .map(([qId, idx]) => ({
-            questionId: qId,
-            selectedOptionIndex: idx,
-          }));
-
-        const hash = JSON.stringify(answersPayload);
-        if (hash === lastSavedHashRef.current) return;
-        lastSavedHashRef.current = hash;
-
-        if (answersPayload.length > 0) {
-          saveQuizDraft(quizId, answersPayload).catch(() => {});
-        }
-      }, 1000);
+        void flushQuizDraft().catch(() => {
+          // Try the latest version on the next edit or when leaving the quiz.
+        });
+      }, 1_000);
     },
-    [quizId],
+    [quizId, flushQuizDraft],
   );
 
-  const performSubmit = async () => {
-    if (!quiz || !quizId) return;
+  const performSubmit = async (automatic = false) => {
+    if (!quiz || !quizId || submittingRef.current || submittedRef.current) return;
+    submittingRef.current = true;
+    if (draftSaveTimeoutRef.current) clearTimeout(draftSaveTimeoutRef.current);
     setIsSubmitting(true);
     try {
       const currentAnswers = selectedAnswersRef.current;
@@ -418,11 +440,28 @@ function TakeQuizModal({
           currentAnswers[q.id] !== undefined ? currentAnswers[q.id] : -1,
       }));
 
-      const res = await submitQuiz(quizId, {
-        startedAt: attemptData?.startedAt,
-        answers: answersPayload,
-      });
+      let res: SubmitQuizResult | null;
+      try {
+        res = await submitQuiz(quizId, {
+          startedAt: attemptData?.startedAt,
+          answers: answersPayload,
+        });
+      } catch (error) {
+        if (!automatic) throw error;
+        const lookup = new AbortController();
+        submissionLookupRef.current = lookup;
+        res = null;
+        for (const delay of [2_000, 4_000, 8_000, 12_000, 16_000, 20_000]) {
+          await new Promise<void>((resolve) => setTimeout(resolve, delay + Math.random() * 2_000));
+          if (lookup.signal.aborted) return;
+          res = await getMyQuizSubmission(quizId, lookup.signal).catch(() => null);
+          if (lookup.signal.aborted) return;
+          if (res) break;
+        }
+        if (!res) throw error;
+      }
 
+      submittedRef.current = true;
       setSubmissionResult(res);
       toast.success(
         isAr
@@ -438,6 +477,7 @@ function TakeQuizModal({
         ),
       );
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -449,7 +489,7 @@ function TakeQuizModal({
         ? 'انتهى الوقت المحدد للاختبار! جاري تسليم الإجابات تلقائياً...'
         : 'Quiz time is up! Auto-submitting answers...',
     );
-    await performSubmit();
+    await performSubmit(true);
   };
 
   const handleAutoSubmitRef = React.useRef(handleAutoSubmit);
@@ -615,20 +655,11 @@ function TakeQuizModal({
         draftSaveTimeoutRef.current = null;
       }
 
-      const currentAnswers = selectedAnswersRef.current;
-      const answersPayload = Object.entries(currentAnswers)
-        .filter(([, idx]) => typeof idx === 'number' && idx >= 0)
-        .map(([qId, idx]) => ({
-          questionId: qId,
-          selectedOptionIndex: idx,
-        }));
-
-      if (quizId && answersPayload.length > 0) {
-        try {
-          await saveQuizDraft(quizId, answersPayload);
-        } catch {
-          // Handled
-        }
+      try {
+        await flushQuizDraft();
+      } catch (error) {
+        toast.error(getApiErrorMessage(error, isAr ? '????? ??? ???????' : 'Could not save the draft'));
+        return;
       }
 
       queryClient.removeQueries({ queryKey: ['start-quiz-attempt', quizId] });
@@ -652,15 +683,12 @@ function TakeQuizModal({
 
   const handleConfirmExit = async () => {
     setShowExitConfirm(false);
-    try {
-      await performSubmit();
-    } finally {
-      queryClient.removeQueries({ queryKey: ['start-quiz-attempt', quizId] });
-      setSubmissionResult(null);
-      setTerminatedByExit(false);
-      onOpenChange(false);
-      onSubmitted();
-    }
+    await performSubmit();
+    if (!submittedRef.current) return;
+    queryClient.removeQueries({ queryKey: ['start-quiz-attempt', quizId] });
+    setSubmissionResult(null);
+    setTerminatedByExit(false);
+    onOpenChange(false);
   };
 
   return (
@@ -980,7 +1008,7 @@ function TakeQuizModal({
               <Button
                 size="sm"
                 disabled={isSubmitting}
-                onClick={performSubmit}
+                onClick={() => void performSubmit()}
                 className="bg-primary text-white hover:bg-primary-hover rounded-squircle font-semibold text-xs gap-1.5"
               >
                 {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

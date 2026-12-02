@@ -163,11 +163,15 @@ export class AuthPasswordService {
     });
 
     try {
-      await this.emailsService.send({
-        to: [emailTo],
-        ...emailContent,
-        event: 'password_reset_otp',
-      });
+      await this.emailsService.send(
+        {
+          to: [emailTo],
+          ...emailContent,
+          event: 'password_reset_otp',
+        },
+        undefined,
+        user.resetPasswordExpireAt,
+      );
     } catch (err) {
       console.warn('Failed to send forgot password email:', err);
     }
@@ -181,8 +185,8 @@ export class AuthPasswordService {
     const masked = maskEmail(emailTo);
     return {
       message: isEn
-        ? `Verification code sent to email: ${masked}`
-        : `تم إرسال رمز التحقق إلى البريد الإلكتروني: ${masked}`,
+        ? `Check ${masked} for your verification code.`
+        : `تحقق من بريدك الإلكتروني ${masked} للعثور على رمز التحقق.`,
       email: masked,
     };
   }

@@ -168,6 +168,7 @@ function ChatAuditPageContent() {
       />
 
       <DataTableShell
+        mobileCards={{ identity: "student", summary: ["student","activity","status"] }}
         columns={columns}
         data={sessionsQuery.data?.items ?? []}
         keyExtractor={(session) => session._id}

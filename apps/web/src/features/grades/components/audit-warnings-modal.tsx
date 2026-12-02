@@ -221,27 +221,27 @@ export function AuditWarningsModal({
 
             {/* Table of affected students */}
             <div className="max-h-72 overflow-y-auto rounded-xl border border-border/80">
-              <table className="w-full text-start text-sm">
-                <thead className="sticky top-0 bg-secondary/80 text-xs text-muted-foreground backdrop-blur">
-                  <tr>
-                    <th className="p-3 text-start">{isAr ? "كود الطالب" : "Code"}</th>
-                    <th className="p-3 text-start">{isAr ? "اسم الطالب" : "Name"}</th>
-                    <th className="p-3 text-center">CGPA</th>
-                    <th className="p-3 text-center">{isAr ? "الإنذار السابق" : "Prev"}</th>
-                    <th className="p-3 text-center">{isAr ? "الإنذار الجديد" : "New"}</th>
-                    <th className="p-3 text-end">{isAr ? "الحالة" : "Status"}</th>
+              <table role="table" className="admin-record-table w-full text-start text-sm">
+                <thead role="rowgroup" className="sticky top-0 bg-secondary/80 text-xs text-muted-foreground backdrop-blur">
+                  <tr role="row">
+                    <th role="columnheader" scope="col" className="p-3 text-start">{isAr ? "كود الطالب" : "Code"}</th>
+                    <th role="columnheader" scope="col" className="p-3 text-start">{isAr ? "اسم الطالب" : "Name"}</th>
+                    <th role="columnheader" scope="col" className="p-3 text-center">CGPA</th>
+                    <th role="columnheader" scope="col" className="p-3 text-center">{isAr ? "الإنذار السابق" : "Prev"}</th>
+                    <th role="columnheader" scope="col" className="p-3 text-center">{isAr ? "الإنذار الجديد" : "New"}</th>
+                    <th role="columnheader" scope="col" className="p-3 text-end">{isAr ? "الحالة" : "Status"}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border/50 font-mono text-xs">
+                <tbody role="rowgroup" className="divide-y divide-border/50 font-mono text-xs">
                   {filteredDetails.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="p-6 text-center text-muted-foreground">
+                    <tr role="row">
+                      <td role="cell" colSpan={6} className="p-6 text-center text-muted-foreground">
                         {isAr ? "لا توجد نتائج مطابقة" : "No matching records"}
                       </td>
                     </tr>
                   ) : (
                     filteredDetails.map((item) => (
-                      <tr
+                      <tr role="row"
                         key={item.studentId}
                         className={
                           item.status === "WARNED"
@@ -249,13 +249,13 @@ export function AuditWarningsModal({
                             : "hover:bg-muted/30"
                         }
                       >
-                        <td className="p-3 font-bold text-foreground">
+                        <td role="cell" data-record-cell="field" data-record-label={isAr ? "كود الطالب" : "Code"} className="p-3 font-bold text-foreground">
                           {item.studentCode}
                         </td>
-                        <td className="p-3 font-sans font-medium text-foreground">
+                        <td role="cell" data-record-cell="identity" className="p-3 font-sans font-medium text-foreground">
                           {item.studentName}
                         </td>
-                        <td className="p-3 text-center font-bold">
+                        <td role="cell" data-record-cell="field" data-record-label="CGPA" className="p-3 text-center font-bold">
                           <span
                             className={
                               item.gpa < 2.0
@@ -266,10 +266,10 @@ export function AuditWarningsModal({
                             {item.gpa.toFixed(2)}
                           </span>
                         </td>
-                        <td className="p-3 text-center text-muted-foreground">
+                        <td role="cell" data-record-cell="field" data-record-label={isAr ? "الإنذار السابق" : "Prev"} className="p-3 text-center text-muted-foreground">
                           {item.previousWarnings}
                         </td>
-                        <td className="p-3 text-center">
+                        <td role="cell" data-record-cell="field" data-record-label={isAr ? "الإنذار الجديد" : "New"} className="p-3 text-center">
                           <span
                             className={
                               item.newWarnings > 0
@@ -280,7 +280,7 @@ export function AuditWarningsModal({
                             {item.newWarnings}
                           </span>
                         </td>
-                        <td className="p-3 text-end font-sans">
+                        <td role="cell" data-record-cell="field" data-record-label={isAr ? "الحالة" : "Status"} className="p-3 text-end font-sans">
                           <StatusBadge
                             label={
                               item.status === "WARNED"

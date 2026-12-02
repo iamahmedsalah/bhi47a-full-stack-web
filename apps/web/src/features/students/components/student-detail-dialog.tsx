@@ -593,41 +593,41 @@ export function StudentDetailDialog({
           <Tabs value={activeTab} onValueChange={setActiveTab} dir={isAr ? 'rtl' : 'ltr'} className="flex-1 flex flex-col min-h-0">
             {/* Pinned Tab Bar with Compact Rounded Pill Container */}
             <div className="border-b border-border/60 bg-surface/30 px-5 py-2 shrink-0">
-              <TabsList className="inline-flex h-auto items-center gap-1 rounded-full border border-border/70 bg-surface/40 p-1">
+              <TabsList data-admin-tab-strip="" aria-label={isAr ? 'أقسام ملف الطالب' : 'Student profile sections'} className="inline-flex h-auto max-w-full items-center gap-1 rounded-xl border border-border/70 bg-surface/40 p-1">
                 <TabsTrigger
                   value="record"
                   className="rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-all hover:text-foreground cursor-pointer data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:border data-[state=active]:border-primary/40 data-[state=active]:shadow-xs h-7.5"
                 >
-                  <FileSpreadsheet className="h-3.5 w-3.5 me-1.5 inline" />
-                  {isAr ? 'السجل والدرجات' : 'Academic Record'}
+                  <FileSpreadsheet aria-hidden="true" className="size-4 shrink-0" />
+                  {isAr ? 'السجل' : 'Record'}
                 </TabsTrigger>
                 <TabsTrigger
                   value="registration"
                   className="rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-all hover:text-foreground cursor-pointer data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:border data-[state=active]:border-primary/40 data-[state=active]:shadow-xs h-7.5"
                 >
-                  <Layers className="h-3.5 w-3.5 me-1.5 inline" />
-                  {isAr ? 'التسجيل والإرشاد' : 'Registration'}
+                  <Layers aria-hidden="true" className="size-4 shrink-0" />
+                  {isAr ? 'التسجيل' : 'Registration'}
                 </TabsTrigger>
                 <TabsTrigger
                   value="personal"
                   className="rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-all hover:text-foreground cursor-pointer data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:border data-[state=active]:border-primary/40 data-[state=active]:shadow-xs h-7.5"
                 >
-                  <Users className="h-3.5 w-3.5 me-1.5 inline" />
-                  {isAr ? 'البيانات ومقر الامتحان' : 'Personal & Exam'}
+                  <Users aria-hidden="true" className="size-4 shrink-0" />
+                  {isAr ? 'البيانات' : 'Personal'}
                 </TabsTrigger>
                 <TabsTrigger
                   value="contact"
                   className="rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-all hover:text-foreground cursor-pointer data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:border data-[state=active]:border-primary/40 data-[state=active]:shadow-xs h-7.5"
                 >
-                  <Phone className="h-3.5 w-3.5 me-1.5 inline" />
-                  {isAr ? 'العنوان وولي الأمر وبيانات الاتصال' : 'Contact & Guardians'}
+                  <Phone aria-hidden="true" className="size-4 shrink-0" />
+                  {isAr ? 'الاتصال' : 'Contact'}
                 </TabsTrigger>
                 <TabsTrigger
                   value="complaints"
                   className="rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-all hover:text-foreground cursor-pointer data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:border data-[state=active]:border-primary/40 data-[state=active]:shadow-xs h-7.5"
                 >
-                  <Mail className="h-3.5 w-3.5 me-1.5 inline" />
-                  {isAr ? 'الشكاوى والتذاكر' : 'Complaints'}
+                  <Mail aria-hidden="true" className="size-4 shrink-0" />
+                  {isAr ? 'الشكاوى' : 'Complaints'}
                   {stats.openComplaintsCount > 0 && (
                     <span className="ms-1.5 px-1.5 py-0.2 rounded-full bg-warning/20 text-warning text-[9px] font-bold">
                       {stats.openComplaintsCount}
@@ -672,20 +672,20 @@ export function StudentDetailDialog({
                   </div>
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-border/70 bg-surface/20">
-                    <table className="w-full text-start text-sm">
-                      <thead className="bg-surface/60 border-b border-border/60 text-xs font-semibold text-muted-foreground">
-                        <tr>
-                          <th className="p-3 text-start">{isAr ? 'كود المقرر' : 'Code'}</th>
-                          <th className="p-3 text-start">{isAr ? 'اسم المقرر' : 'Course Name'}</th>
-                          <th className="p-3 text-center">{isAr ? 'الساعات' : 'Credits'}</th>
-                          <th className="p-3 text-start">{isAr ? 'السنة / الفصل' : 'Year / Term'}</th>
-                          <th className="p-3 text-center">{isAr ? 'الميدتيرم' : 'Midterm'}</th>
-                          <th className="p-3 text-center">{isAr ? 'الامتحان النهائي' : 'Final Exam'}</th>
-                          <th className="p-3 text-center">{isAr ? 'النسبة والتقدير' : 'Percentage & Grade'}</th>
-                          <th className="p-3 text-center">{isAr ? 'النتيجة النهائية' : 'Final Result'}</th>
+                    <table role="table" className="admin-record-table w-full text-start text-sm">
+                      <thead role="rowgroup" className="bg-surface/60 border-b border-border/60 text-xs font-semibold text-muted-foreground">
+                        <tr role="row">
+                          <th role="columnheader" scope="col" className="p-3 text-start">{isAr ? 'كود المقرر' : 'Code'}</th>
+                          <th role="columnheader" scope="col" className="p-3 text-start">{isAr ? 'اسم المقرر' : 'Course Name'}</th>
+                          <th role="columnheader" scope="col" className="p-3 text-center">{isAr ? 'الساعات' : 'Credits'}</th>
+                          <th role="columnheader" scope="col" className="p-3 text-start">{isAr ? 'السنة / الفصل' : 'Year / Term'}</th>
+                          <th role="columnheader" scope="col" className="p-3 text-center">{isAr ? 'الميدتيرم' : 'Midterm'}</th>
+                          <th role="columnheader" scope="col" className="p-3 text-center">{isAr ? 'الامتحان النهائي' : 'Final Exam'}</th>
+                          <th role="columnheader" scope="col" className="p-3 text-center">{isAr ? 'النسبة والتقدير' : 'Percentage & Grade'}</th>
+                          <th role="columnheader" scope="col" className="p-3 text-center">{isAr ? 'النتيجة النهائية' : 'Final Result'}</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-border/40 font-medium">
+                      <tbody role="rowgroup" className="divide-y divide-border/40 font-medium">
                         {filteredCourses.map((row) => {
                           const courseMeta = coursesMap.get(row.courseCode.toUpperCase());
                           const courseDisplayName = isAr
@@ -694,20 +694,20 @@ export function StudentDetailDialog({
                           const scale = calculateGradeScale(row.percentage, row.final?.status);
 
                           return (
-                            <tr key={row.key} className="hover:bg-surface/40 transition-colors">
-                              <td className="p-3 font-mono font-bold text-primary text-xs">
+                            <tr role="row" key={row.key} className="hover:bg-surface/40 transition-colors">
+                              <td role="cell" data-record-cell="field" data-record-label={isAr ? 'كود المقرر' : 'Code'} className="p-3 font-mono font-bold text-primary text-xs">
                                 {row.courseCode}
                               </td>
-                              <td className="p-3 text-foreground font-semibold">
+                              <td role="cell" data-record-cell="identity" className="p-3 text-foreground font-semibold">
                                 {courseDisplayName}
                               </td>
-                              <td className="p-3 text-center font-mono text-xs font-bold text-teal-400">
+                              <td role="cell" data-record-cell="field" data-record-label={isAr ? 'الساعات' : 'Credits'} className="p-3 text-center font-mono text-xs font-bold text-teal-400">
                                 {row.creditHours ?? 3}
                               </td>
-                              <td className="p-3 text-xs text-muted-foreground whitespace-nowrap">
+                              <td role="cell" data-record-cell="field" data-record-label={isAr ? 'السنة / الفصل' : 'Year / Term'} className="p-3 text-xs text-muted-foreground whitespace-nowrap">
                                 {row.academicYear} · {semesterMap[row.semester] ?? row.semester}
                               </td>
-                              <td className="p-3 text-center">
+                              <td role="cell" data-record-cell="field" data-record-label={isAr ? 'الميدتيرم' : 'Midterm'} className="p-3 text-center">
                                 {row.midterm ? (
                                   <span dir="ltr" className="font-mono text-xs font-bold text-foreground inline-block">
                                     <span className={row.midterm.grade < row.midterm.maxGrade * 0.5 ? 'text-amber-500' : 'text-emerald-500'}>
@@ -719,7 +719,7 @@ export function StudentDetailDialog({
                                   <span className="text-muted-foreground text-xs">—</span>
                                 )}
                               </td>
-                              <td className="p-3 text-center">
+                              <td role="cell" data-record-cell="field" data-record-label={isAr ? 'الامتحان النهائي' : 'Final Exam'} className="p-3 text-center">
                                 {row.final ? (
                                   <span dir="ltr" className="font-mono text-xs font-bold text-foreground inline-block">
                                     <span className={row.final.grade < row.final.maxGrade * 0.5 ? 'text-danger' : 'text-emerald-500'}>
@@ -731,7 +731,7 @@ export function StudentDetailDialog({
                                   <span className="text-muted-foreground text-xs">{isAr ? 'قيد الانتظار' : 'Pending'}</span>
                                 )}
                               </td>
-                              <td className="p-3 text-center">
+                              <td role="cell" data-record-cell="field" data-record-label={isAr ? 'النسبة والتقدير' : 'Percentage & Grade'} className="p-3 text-center">
                                 <div className="inline-flex items-center gap-1.5 flex-wrap justify-center">
                                   <span className="font-mono text-xs font-bold text-foreground">
                                     {row.percentage}%
@@ -748,7 +748,7 @@ export function StudentDetailDialog({
                                   </span>
                                 </div>
                               </td>
-                              <td className="p-3 text-center">
+                              <td role="cell" data-record-cell="field" data-record-label={isAr ? 'النتيجة النهائية' : 'Final Result'} className="p-3 text-center">
                                 {row.status === 'passed' ? (
                                   <StatusBadge
                                     label={isAr ? 'ناجح' : 'Passed'}

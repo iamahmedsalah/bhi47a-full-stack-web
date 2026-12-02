@@ -732,6 +732,7 @@ export function RegistrationTermsPanel({ locale }: { locale: string }) {
       ) : (
         /* Table View */
         <DataTableShell
+          mobileCards={{ identity: "academicYear", summary: ["academicYear","semester","status"] }}
           columns={columns}
           data={flatTerms}
           keyExtractor={(item) => item._id}

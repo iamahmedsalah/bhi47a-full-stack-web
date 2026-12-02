@@ -612,6 +612,7 @@ export function AdminAttendanceOverview({
       </Card>
       <div aria-busy={overview.isFetching || table.isPending}>
       <DataTableShell<AttendanceSessionDto>
+        mobileCards={{ identity: "course", summary: ["course", "type", "date", "attendance", "status"] }}
           columns={columns.map((column) => ({
             ...column,
             render: (session, index) => (

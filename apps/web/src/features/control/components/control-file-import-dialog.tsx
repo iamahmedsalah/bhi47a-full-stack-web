@@ -469,7 +469,7 @@ export function ControlFileImportDialog({
               )}
               <div className="max-h-[45dvh] overflow-auto rounded-2xl border [&_table]:min-w-[860px] [&_table]:table-fixed [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10 [&_th]:bg-muted [&_th]:text-foreground [&_th]:px-2 [&_th]:py-2.5 [&_th]:text-xs [&_th]:whitespace-nowrap [&_td]:px-2 [&_td]:py-2 [&_td]:text-[11px] [&_td]:leading-5 [&_td]:align-top">
                 {reviewRows ? (
-                  <DataTable
+                  <DataTable mobileCards
                     rowClassName={(row) =>
                       row.status === "invalid"
                         ? "bg-rose-500/10 hover:bg-rose-500/15"
@@ -581,7 +581,7 @@ export function ControlFileImportDialog({
                     ]}
                   />
                 ) : (
-                  <DataTable
+                  <DataTable mobileCards
                     rows={filtered
                       .slice((page - 1) * 50, page * 50)
                       .map((change) => ({ ...change, _id: change.studentId }))}

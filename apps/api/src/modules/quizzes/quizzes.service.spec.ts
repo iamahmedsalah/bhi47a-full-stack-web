@@ -55,9 +55,45 @@ describe('QuizzesService Unit Tests', () => {
     jest.clearAllMocks();
 
     mockAttemptModel.findOne = jest.fn();
-    mockAttemptModel.findOneAndUpdate = jest
-      .fn()
-      .mockResolvedValue({ _id: new Types.ObjectId() });
+    mockAttemptModel.findOneAndUpdate = jest.fn(async (filter, update) => {
+      const previous =
+        await mockAttemptModel.findOne.getMockImplementation()?.(filter);
+      const attempt = {
+        _id: filter._id ?? new Types.ObjectId(),
+        status: 'in_progress',
+        quizId: filter.quizId,
+        studentId: filter.studentId ?? new Types.ObjectId(studentUserId),
+        exitCount: 0,
+        expiresAt: new Date(Date.now() + 60_000),
+        ...previous,
+      };
+      if (Array.isArray(update) && update.length === 2) {
+        const exitCount = attempt.exitCount + 1;
+        const [force, intent] = update[1].$set.finalization.$cond;
+        const answers =
+          update[0].$set.draftAnswers?.$literal ?? attempt.draftAnswers ?? [];
+        return {
+          ...attempt,
+          exitCount,
+          finalization:
+            force === true || exitCount >= 2
+              ? { ...intent, answers }
+              : undefined,
+        };
+      }
+      if (Array.isArray(update)) {
+        const intent = update[0].$set.finalization;
+        return {
+          ...attempt,
+          finalization: { ...intent, answers: attempt.draftAnswers ?? [] },
+        };
+      }
+      return {
+        ...attempt,
+        ...update?.$set,
+        exitCount: (attempt.exitCount ?? 0) + (update?.$inc?.exitCount ?? 0),
+      };
+    });
     mockAttemptModel.updateOne = jest
       .fn()
       .mockResolvedValue({ acknowledged: true });
@@ -183,7 +219,7 @@ describe('QuizzesService Unit Tests', () => {
 
     it('grades only saved questions and ignores injected answers from the bank', async () => {
       const { attempt } = setupRandomized();
-      mockAttemptModel.findOneAndUpdate.mockResolvedValue(attempt);
+      mockAttemptModel.findOne.mockResolvedValue(attempt);
       mockSubmissionModel.mockImplementation(function (
         this: Record<string, unknown>,
         data: Record<string, unknown>,
@@ -208,7 +244,8 @@ describe('QuizzesService Unit Tests', () => {
 
     it('auto-submits the saved selection on timeout', async () => {
       const { attempt } = setupRandomized();
-      mockAttemptModel.findById = jest.fn().mockResolvedValue(attempt);
+      attempt.expiresAt = new Date(Date.now() - 20_000);
+      mockAttemptModel.findOne.mockResolvedValue(attempt);
       const save = jest.fn().mockResolvedValue({});
       mockSubmissionModel.mockImplementation(function (
         this: Record<string, unknown>,
@@ -232,7 +269,12 @@ describe('QuizzesService Unit Tests', () => {
           ]),
         }),
       );
-      expect(attempt.status).toBe('timed_out');
+      expect(mockAttemptModel.updateOne).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'in_progress' }),
+        expect.objectContaining({
+          $set: expect.objectContaining({ status: 'timed_out' }),
+        }),
+      );
       expect(save).toHaveBeenCalled();
     });
 
@@ -1159,7 +1201,11 @@ describe('QuizzesService Unit Tests', () => {
 
       expect(res.status).toBe('warning');
       expect((res as any).exitCount).toBe(1);
-      expect(existingAttempt.save).toHaveBeenCalled();
+      expect(mockAttemptModel.findOneAndUpdate).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.any(Array),
+        { new: true },
+      );
       expect(mockSubmissionModel.create).not.toHaveBeenCalled();
     });
 
@@ -1217,8 +1263,12 @@ describe('QuizzesService Unit Tests', () => {
 
       expect(res.status).toBe('terminated_by_exit');
       expect((res as any).exitCount).toBe(2);
-      expect(existingAttempt.status).toBe('terminated_by_exit');
-      expect(existingAttempt.save).toHaveBeenCalled();
+      expect(mockAttemptModel.updateOne).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          $set: expect.objectContaining({ status: 'terminated_by_exit' }),
+        }),
+      );
     });
 
     it('allows in-progress attempt to be resumed in strict mode if exitCount is below threshold', async () => {

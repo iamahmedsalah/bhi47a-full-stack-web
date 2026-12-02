@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Header,
   Post,
   Patch,
   Delete,
@@ -22,6 +23,7 @@ import {
 } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
+import { getRequestQueryContext } from '../../core/metrics/request-query-context';
 import { QuizzesService, QuizListItem } from './quizzes.service';
 import { PaginatedResult } from '../../common/utils/pagination.util';
 import {
@@ -95,7 +97,12 @@ export class QuizzesController {
     @CurrentUser('_id') studentUserId: string,
     @Body() dto: SaveQuizDraftDto,
   ) {
-    return this.quizzesService.saveDraft(quizId, studentUserId, dto);
+    return this.quizzesService.saveDraft(
+      quizId,
+      studentUserId,
+      dto,
+      getRequestQueryContext()?.request.receivedAt,
+    );
   }
 
   @Post('students/me/quizzes/:id/exit')
@@ -109,7 +116,12 @@ export class QuizzesController {
     @CurrentUser('_id') studentUserId: string,
     @Body() dto: ExitQuizAttemptDto,
   ) {
-    return this.quizzesService.recordExit(quizId, studentUserId, dto);
+    return this.quizzesService.recordExit(
+      quizId,
+      studentUserId,
+      dto,
+      getRequestQueryContext()?.request.receivedAt,
+    );
   }
 
   @Post('students/me/quizzes/:id/submit')
@@ -122,7 +134,22 @@ export class QuizzesController {
     @CurrentUser('_id') studentUserId: string,
     @Body() dto: SubmitQuizDto,
   ) {
-    return this.quizzesService.submitQuiz(quizId, studentUserId, dto);
+    return this.quizzesService.submitQuiz(
+      quizId,
+      studentUserId,
+      dto,
+      getRequestQueryContext()?.request.receivedAt,
+    );
+  }
+
+  @Get('students/me/quizzes/:id/submission')
+  @Roles('student')
+  @Header('Cache-Control', 'private, no-store')
+  async getMyQuizSubmission(
+    @Param('id') quizId: string,
+    @CurrentUser('_id') studentUserId: string,
+  ) {
+    return this.quizzesService.getMyQuizSubmission(quizId, studentUserId);
   }
 
   @Get('students/me/quizzes/:id/review')

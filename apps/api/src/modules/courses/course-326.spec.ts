@@ -228,6 +228,11 @@ describe('current student books', () => {
       expect(h.period.resolveRegistrationPeriod).toHaveBeenCalledWith(
         h.studentId.toHexString(),
         semester,
+        expect.objectContaining({
+          semester,
+          department,
+          academicYear: '2026-2027',
+        }),
       );
       expect(h.registrations.findOne).toHaveBeenCalledWith({
         studentId: h.studentId,

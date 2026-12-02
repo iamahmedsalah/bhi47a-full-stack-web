@@ -10,7 +10,6 @@ import {
   ConflictException,
   BadRequestException,
   Optional,
-  OnModuleInit,
   Logger,
 } from '@nestjs/common';
 import { canViewAdmissionResult } from '../admissions/enrollment-policy';
@@ -24,6 +23,7 @@ import {
 import {
   QuizAttempt,
   QuizAttemptDocument,
+  type FinalQuizStatus,
 } from './schemas/quiz-attempt.schema';
 import { Course, CourseDocument } from '../courses/schemas/course.schema';
 import {
@@ -93,9 +93,12 @@ import {
   validateRandomization,
 } from './quiz-randomization.policy';
 import { QueueService } from '../../core/queues/queue.service';
+import { reuseRequestRead } from '../../core/metrics/request-query-context';
+
+const QUIZ_TIMEOUT_GRACE_MS = 15_000;
 
 @Injectable()
-export class QuizzesService implements OnModuleInit {
+export class QuizzesService {
   private readonly logger = new Logger(QuizzesService.name);
 
   constructor(
@@ -116,7 +119,7 @@ export class QuizzesService implements OnModuleInit {
     @Optional() private readonly queueService?: QueueService,
   ) {}
 
-  onModuleInit(): void {
+  registerQueueWorker(): void {
     if (this.queueService) {
       this.queueService.registerWorker<{
         attemptId: string;
@@ -134,27 +137,60 @@ export class QuizzesService implements OnModuleInit {
     quizId: string,
     studentId: string,
   ) {
-    if (!Types.ObjectId.isValid(attemptId)) return;
-
-    const attempt = await this.attemptModel.findById(attemptId);
-    if (!attempt || attempt.status !== 'in_progress') {
+    if (
+      ![attemptId, quizId, studentId].every((id) => Types.ObjectId.isValid(id))
+    )
       return;
-    }
 
+    const attempt = await this.attemptModel.findOne({
+      _id: new Types.ObjectId(attemptId),
+      quizId: new Types.ObjectId(quizId),
+      studentId: new Types.ObjectId(studentId),
+      status: 'in_progress',
+    });
+    if (!attempt) return;
+    if (
+      !attempt.finalization &&
+      attempt.expiresAt.getTime() + QUIZ_TIMEOUT_GRACE_MS > Date.now()
+    )
+      return;
     const quiz = await this.quizModel.findById(quizId);
     if (!quiz) return;
+    await this.autoSubmitAttempt(quiz, attempt, studentId, 'timed_out');
+  }
 
-    try {
-      await this.autoSubmitAttempt(quiz, attempt, studentId, 'timed_out');
-    } catch (err) {
-      console.error(
-        `Failed to auto-submit timed out quiz attempt ${attemptId}:`,
-        err,
+  async recoverQuizSubmissions() {
+    if (!this.queueService) return;
+    const now = Date.now();
+    const shortlist = await this.attemptModel
+      .find({
+        status: 'in_progress',
+        $or: [
+          { expiresAt: { $lte: new Date(now - QUIZ_TIMEOUT_GRACE_MS) } },
+          { 'finalization.receivedAt': { $lte: new Date(now - 30_000) } },
+        ],
+      })
+      .select('_id quizId studentId')
+      .sort({ expiresAt: 1 })
+      .limit(20)
+      .maxTimeMS(2000)
+      .lean();
+    for (const attempt of shortlist) {
+      await this.queueService.add(
+        'quiz-queue',
+        'auto-submit',
+        {
+          attemptId: String(attempt._id),
+          quizId: String(attempt.quizId),
+          studentId: String(attempt.studentId),
+        },
+        undefined,
+        {
+          jobId: `quiz-recovery-${String(attempt._id)}-${Math.floor(now / 60_000)}`,
+        },
       );
     }
   }
-
-  // ─── Staff / Admin Management ─────────────────────────────────────
 
   async create(
     user: AuthenticatedUser,
@@ -825,7 +861,7 @@ export class QuizzesService implements OnModuleInit {
 
     const nowMs = Date.now();
 
-    const profile = await this.admissionProfile(studentUserId);
+    const profile = await this.submissionProfile(studentUserId);
     const policyByTerm = new Map<string, Promise<boolean>>();
     return Promise.all(
       quizzes.map(async (quiz) => {
@@ -1014,6 +1050,15 @@ export class QuizzesService implements OnModuleInit {
     });
 
     if (attempt) {
+      if (attempt.finalization && attempt.status === 'in_progress') {
+        await this.autoSubmitAttempt(
+          quiz,
+          attempt,
+          studentUserId,
+          attempt.finalization.status,
+        );
+        throw new ConflictException('Quiz attempt already submitted');
+      }
       if (
         attempt.status === 'submitted' ||
         attempt.status === 'terminated_by_exit'
@@ -1030,8 +1075,6 @@ export class QuizzesService implements OnModuleInit {
       if (attempt.status === 'in_progress') {
         if (quiz.allowResume === false && (attempt.exitCount || 0) >= 2) {
           // Strict anti-cheat: terminated only when max allowed violations (>= 2) exceeded
-          attempt.status = 'terminated_by_exit';
-          await attempt.save();
           await this.autoSubmitAttempt(
             quiz,
             attempt,
@@ -1044,29 +1087,20 @@ export class QuizzesService implements OnModuleInit {
         }
 
         // Calculate server-side remaining time
-        const attemptStartMs = attempt.startedAt.getTime();
-        const totalDurationSec = (quiz.durationMinutes || 15) * 60;
-        const elapsedSec = Math.max(
-          0,
-          Math.floor((now - attemptStartMs) / 1000),
+        const expiry = Math.min(
+          attempt.expiresAt.getTime(),
+          quiz.endsAt ? new Date(quiz.endsAt).getTime() : Infinity,
         );
-        let remSec = Math.max(0, totalDurationSec - elapsedSec);
-
-        if (quiz.endsAt) {
-          const remToEndSec = Math.max(
-            0,
-            Math.floor((new Date(quiz.endsAt).getTime() - now) / 1000),
-          );
-          remSec = Math.min(remSec, remToEndSec);
-        }
+        const remSec = Math.max(0, Math.ceil((expiry - now) / 1000));
 
         if (remSec <= 0) {
-          await this.autoSubmitAttempt(
-            quiz,
-            attempt,
-            studentUserId,
-            'timed_out',
-          );
+          if (now >= expiry + QUIZ_TIMEOUT_GRACE_MS)
+            await this.autoSubmitAttempt(
+              quiz,
+              attempt,
+              studentUserId,
+              'timed_out',
+            );
           throw new ForbiddenException(
             'انتهى الوقت المخصص للاختبار وتم حفظ إجاباتك تلقائياً',
           );
@@ -1084,7 +1118,10 @@ export class QuizzesService implements OnModuleInit {
             a.selectedOptionIndex >= 0,
         );
 
-        const resumeDelayMs = Math.max(10, remSec + 15) * 1000;
+        const resumeDelayMs = Math.max(
+          0,
+          attempt.expiresAt.getTime() + QUIZ_TIMEOUT_GRACE_MS - Date.now(),
+        );
         if (this.queueService) {
           this.queueService
             .add(
@@ -1098,7 +1135,7 @@ export class QuizzesService implements OnModuleInit {
               undefined,
               {
                 delay: resumeDelayMs,
-                jobId: `quiz-autosubmit:${attempt._id.toString()}`,
+                jobId: `quiz-autosubmit-${attempt._id.toString()}`,
               },
             )
             .catch((err) =>
@@ -1158,7 +1195,10 @@ export class QuizzesService implements OnModuleInit {
     }
     this.metricsService?.updateActiveQuizAttempts(1);
 
-    const initialDelayMs = Math.max(10, remainingSeconds + 15) * 1000;
+    const initialDelayMs = Math.max(
+      0,
+      expiresAt.getTime() + QUIZ_TIMEOUT_GRACE_MS - Date.now(),
+    );
     if (this.queueService) {
       this.queueService
         .add(
@@ -1172,7 +1212,7 @@ export class QuizzesService implements OnModuleInit {
           undefined,
           {
             delay: initialDelayMs,
-            jobId: `quiz-autosubmit:${attempt._id.toString()}`,
+            jobId: `quiz-autosubmit-${attempt._id.toString()}`,
           },
         )
         .catch((err) =>
@@ -1202,8 +1242,8 @@ export class QuizzesService implements OnModuleInit {
     quizId: string,
     studentUserId: string,
     dto: SaveQuizDraftDto,
+    now = new Date(),
   ) {
-    const now = new Date();
     const cleanAnswers = (dto.answers || []).filter(
       (a) =>
         a &&
@@ -1218,6 +1258,8 @@ export class QuizzesService implements OnModuleInit {
         quizId: new Types.ObjectId(quizId),
         studentId: new Types.ObjectId(studentUserId),
         status: 'in_progress',
+        finalization: { $exists: false },
+        expiresAt: { $gte: now },
       },
       {
         $set: {
@@ -1242,15 +1284,17 @@ export class QuizzesService implements OnModuleInit {
     quizId: string,
     studentUserId: string,
     dto: ExitQuizAttemptDto,
+    receivedAt = new Date(),
   ) {
     const quiz = await this.findOne(quizId);
     const attempt = await this.attemptModel.findOne({
       quizId: new Types.ObjectId(quizId),
       studentId: new Types.ObjectId(studentUserId),
       status: 'in_progress',
+      expiresAt: { $gte: receivedAt },
     });
 
-    if (!attempt) {
+    if (!attempt || attempt.finalization) {
       return { handled: false };
     }
 
@@ -1263,29 +1307,53 @@ export class QuizzesService implements OnModuleInit {
         a.selectedOptionIndex >= 0,
     );
 
-    if (cleanAnswers.length > 0) {
-      attempt.draftAnswers = cleanAnswers;
-    }
-
+    const attemptFilter = {
+      _id: attempt._id,
+      status: 'in_progress',
+      finalization: { $exists: false },
+      expiresAt: { $gte: receivedAt },
+    };
+    const draftUpdate =
+      cleanAnswers.length > 0 ? { draftAnswers: cleanAnswers } : {};
     if (quiz.allowResume === false) {
-      const exitCount = (attempt.exitCount || 0) + 1;
-      attempt.exitCount = exitCount;
-      if (cleanAnswers.length > 0) {
-        attempt.draftAnswers = cleanAnswers;
-      }
-      attempt.lastActiveAt = new Date();
-      await attempt.save();
+      const updated = await this.attemptModel.findOneAndUpdate(
+        attemptFilter,
+        [
+          {
+            $set: {
+              exitCount: { $add: [{ $ifNull: ['$exitCount', 0] }, 1] },
+              lastActiveAt: receivedAt,
+              ...(cleanAnswers.length
+                ? { draftAnswers: { $literal: cleanAnswers } }
+                : {}),
+            },
+          },
+          {
+            $set: {
+              finalization: {
+                $cond: [
+                  dto.reason === 'force_terminate'
+                    ? true
+                    : { $gte: ['$exitCount', 2] },
+                  {
+                    status: 'terminated_by_exit',
+                    receivedAt,
+                    answers: { $ifNull: ['$draftAnswers', []] },
+                  },
+                  '$$REMOVE',
+                ],
+              },
+            },
+          },
+        ],
+        { new: true },
+      );
+      if (!updated) return { handled: false };
+      const exitCount = updated.exitCount;
 
-      // Only terminate and auto-submit if threshold reached (>= 2 exits) or explicitly requested
-      if (exitCount >= 2 || dto.reason === 'force_terminate') {
+      if (updated.finalization) {
         this.metricsService?.recordAntiCheatViolation(dto.reason || 'exit');
-        this.metricsService?.updateActiveQuizAttempts(-1);
-        const submission = await this.autoSubmitAttempt(
-          quiz,
-          attempt,
-          studentUserId,
-          'terminated_by_exit',
-        );
+        const submission = await this.finishQuizAttempt(quiz, updated);
 
         return {
           status: 'terminated_by_exit',
@@ -1311,29 +1379,18 @@ export class QuizzesService implements OnModuleInit {
       };
     }
 
-    // Flexible Resume Mode
-    const now = new Date();
-    const draftAnswers =
-      cleanAnswers.length > 0 ? cleanAnswers : attempt.draftAnswers || [];
-
     const updated = await this.attemptModel.findOneAndUpdate(
-      {
-        _id: attempt._id,
-        status: 'in_progress',
-      },
+      attemptFilter,
       {
         $inc: { exitCount: 1 },
-        $set: {
-          draftAnswers,
-          lastActiveAt: now,
-        },
+        $set: { ...draftUpdate, lastActiveAt: receivedAt },
       },
       { new: true },
     );
-
+    if (!updated) return { handled: false };
     return {
       status: 'in_progress',
-      exitCount: updated?.exitCount || (attempt.exitCount || 0) + 1,
+      exitCount: updated.exitCount,
       allowResume: true,
     };
   }
@@ -1341,48 +1398,99 @@ export class QuizzesService implements OnModuleInit {
   /**
    * Submit quiz with automated grading and atomic state locking.
    */
-  async submitQuiz(quizId: string, studentUserId: string, dto: SubmitQuizDto) {
-    const studentUserObjectId = new Types.ObjectId(studentUserId);
-
-    // Concurrently fetch quiz and student profile to reduce submission latency
-    const [quiz, studentProfile] = await Promise.all([
-      this.findOne(quizId),
-      this.studentProfileModel.findOne({ userId: studentUserObjectId }).lean(),
-    ]);
-
-    if (!quiz.isPublished) {
-      throw new ForbiddenException('هذا الاختبار غير متاح');
-    }
-
-    // Atomically lock active attempt to prevent submission race conditions
-    const lockedAttempt = await this.attemptModel.findOneAndUpdate(
-      {
-        quizId: quiz._id,
-        studentId: studentUserObjectId,
-        status: 'in_progress',
-      },
-      {
-        $set: {
-          status: 'submitted',
-          submittedAt: new Date(),
+  async submitQuiz(
+    quizId: string,
+    studentUserId: string,
+    dto: SubmitQuizDto,
+    receivedAt = new Date(),
+  ) {
+    const quiz = await this.findOne(quizId);
+    const identity = {
+      quizId: quiz._id,
+      studentId: new Types.ObjectId(studentUserId),
+    };
+    let attempt: QuizAttemptDocument | null = null;
+    if (
+      quiz.isPublished &&
+      (!quiz.endsAt || receivedAt <= new Date(quiz.endsAt))
+    ) {
+      attempt = await this.attemptModel.findOneAndUpdate(
+        {
+          ...identity,
+          status: 'in_progress',
+          finalization: { $exists: false },
+          expiresAt: { $gte: receivedAt },
         },
-      },
-      { new: false },
-    );
-
-    if (!lockedAttempt) {
-      // Prevent duplicate submissions in QuizSubmission if already locked or finished
-      const existing = await this.submissionModel.findOne({
-        quizId: new Types.ObjectId(quizId),
-        studentId: studentUserObjectId,
-      });
-      if (existing) {
-        throw new ConflictException('لقد قمت بتسليم هذا الاختبار مسبقاً');
-      }
-      throw new ForbiddenException(
-        'لا توجد جلسة اختبار نشطة للتسليم أو تم إنهاؤها مسبقاً',
+        {
+          $set: {
+            finalization: {
+              status: 'submitted',
+              receivedAt,
+              answers: dto.answers,
+            },
+          },
+        },
+        { new: true },
       );
     }
+
+    if (!attempt) attempt = await this.attemptModel.findOne(identity);
+    if (attempt?.status === 'in_progress' && attempt.finalization) {
+      const submission = await this.finishQuizAttempt(quiz, attempt);
+      return this.studentSubmissionView(quiz, submission, studentUserId);
+    }
+
+    const existing = await this.submissionModel.findOne(identity);
+    if (existing)
+      return this.studentSubmissionView(quiz, existing, studentUserId);
+    if (!quiz.isPublished) throw new ForbiddenException('Quiz is unavailable');
+
+    // A late timer click may check for the final result, but only the confirmed
+    // server draft can be used after the deadline.
+    if (
+      attempt?.status === 'in_progress' &&
+      attempt.expiresAt.getTime() + QUIZ_TIMEOUT_GRACE_MS <= Date.now()
+    ) {
+      const submission = await this.autoSubmitAttempt(
+        quiz,
+        attempt,
+        studentUserId,
+        'timed_out',
+      );
+      return this.studentSubmissionView(quiz, submission, studentUserId);
+    }
+
+    if (attempt?.status === 'in_progress' && receivedAt > attempt.expiresAt) {
+      throw new ConflictException({
+        code: 'QUIZ_FINALIZATION_PENDING',
+        message: 'Quiz answers are being finalized',
+      });
+    }
+    throw new ForbiddenException('Quiz attempt is closed');
+  }
+
+  async getMyQuizSubmission(quizId: string, studentId: string) {
+    const quiz = await this.findOne(quizId);
+    const submission = await this.submissionModel.findOne({
+      quizId: quiz._id,
+      studentId: new Types.ObjectId(studentId),
+    });
+    return submission
+      ? this.studentSubmissionView(quiz, submission, studentId)
+      : null;
+  }
+
+  private async finishQuizAttempt(
+    quiz: QuizDocument,
+    attempt: QuizAttemptDocument,
+  ) {
+    const intent = attempt.finalization;
+    if (!intent)
+      throw new ConflictException('Quiz submission was not recorded');
+    const studentUserObjectId = attempt.studentId;
+    const studentProfile = await this.submissionProfile(
+      String(studentUserObjectId),
+    );
 
     const studentCode = studentProfile?.studentCode || 'N/A';
     const studentName =
@@ -1394,11 +1502,11 @@ export class QuizzesService implements OnModuleInit {
       studentProfile?.fullNameAr || studentProfile?.fullName || 'طالب';
 
     const submittedMap = new Map(
-      (dto.answers || []).map((a) => [a.questionId, a.selectedOptionIndex]),
+      (intent.answers || []).map((a) => [a.questionId, a.selectedOptionIndex]),
     );
 
     let totalScore = 0;
-    const selectedQuestions = attemptQuestions(quiz, lockedAttempt);
+    const selectedQuestions = attemptQuestions(quiz, attempt);
     const gradedAnswers = selectedQuestions.map((question) => {
       const selectedIndex = submittedMap.get(question.id);
       const isCorrect =
@@ -1415,23 +1523,18 @@ export class QuizzesService implements OnModuleInit {
       };
     });
 
-    const totalMarks = lockedAttempt.assignedQuestions?.length
+    const totalMarks = attempt.assignedQuestions?.length
       ? selectedQuestions.reduce((sum, q) => sum + q.points, 0) || 1
       : quiz.totalMarks || 1;
     const percentage = Math.round((totalScore / totalMarks) * 100);
     const isPassed =
       totalScore >=
-      (lockedAttempt.assignedQuestions?.length
+      (attempt.assignedQuestions?.length
         ? Math.max(1, Math.round(totalMarks * 0.5))
         : quiz.passingMarks || Math.round(totalMarks * 0.5));
 
-    // The client-supplied startedAt is untrusted; prefer the server-recorded attempt start.
-    const startedAt = lockedAttempt.startedAt
-      ? new Date(lockedAttempt.startedAt)
-      : dto.startedAt
-        ? new Date(dto.startedAt)
-        : new Date();
-    const submittedAt = new Date();
+    const startedAt = attempt.startedAt ?? intent.receivedAt;
+    const submittedAt = intent.receivedAt;
     const durationSeconds = Math.max(
       0,
       Math.round((submittedAt.getTime() - startedAt.getTime()) / 1000),
@@ -1454,56 +1557,46 @@ export class QuizzesService implements OnModuleInit {
       durationSeconds,
     });
 
+    let saved: QuizSubmissionDocument = submission;
     try {
       await submission.save();
-      this.metricsService?.updateActiveQuizAttempts(-1);
-      this.metricsService?.recordQuizSubmission(isPassed);
-      await this.attemptModel.updateOne(
-        {
-          quizId: quiz._id,
-          studentId: studentUserObjectId,
-          status: 'in_progress',
-        },
-        {
-          $set: { status: 'completed', submittedAt },
-        },
-      );
-    } catch (err: any) {
-      if (err?.code === 11000) {
-        throw new ConflictException('لقد قمت بتسليم هذا الاختبار مسبقاً');
-      }
-      // Submission was not persisted: unlock the attempt so the student can retry
-      // instead of being stuck with a 'submitted' attempt that has no result.
-      await this.attemptModel
-        .updateOne(
-          { _id: lockedAttempt._id, status: 'submitted' },
-          { $set: { status: 'in_progress' }, $unset: { submittedAt: 1 } },
-        )
-        .catch(() => undefined);
-      throw err;
+    } catch (error) {
+      if ((error as { code?: number }).code !== 11000) throw error;
+      const existing = await this.submissionModel.findOne({
+        quizId: quiz._id,
+        studentId: studentUserObjectId,
+      });
+      if (!existing) throw error;
+      saved = existing;
     }
 
-    return this.studentSubmissionView(
-      quiz,
+    const finalized = await this.attemptModel.updateOne(
       {
-        score: totalScore,
-        totalMarks,
-        percentage,
-        isPassed,
-        submittedAt,
-        answers: gradedAnswers,
+        _id: attempt._id,
+        status: 'in_progress',
+        'finalization.receivedAt': intent.receivedAt,
       },
-      studentUserId,
+      {
+        $set: { status: intent.status, submittedAt: saved.submittedAt },
+        $unset: { finalization: 1 },
+      },
     );
+    if (finalized.modifiedCount === 1) {
+      this.metricsService?.updateActiveQuizAttempts(-1);
+      this.metricsService?.recordQuizSubmission(saved.isPassed);
+    }
+    return saved;
   }
 
-  private admissionProfile(studentId: string) {
-    return this.studentProfileModel
-      ?.findOne(
-        { userId: new Types.ObjectId(studentId) },
-        'officialEnrollmentStatus academicYear semester',
-      )
-      .lean();
+  private submissionProfile(studentId: string) {
+    return reuseRequestRead(`quiz.submissionProfile:${studentId}`, () =>
+      this.studentProfileModel
+        .findOne(
+          { userId: new Types.ObjectId(studentId) },
+          'studentCode fullName fullNameEn fullNameAr officialEnrollmentStatus academicYear semester',
+        )
+        .lean(),
+    );
   }
 
   private async studentSubmissionView(
@@ -1520,7 +1613,7 @@ export class QuizzesService implements OnModuleInit {
     studentId: string,
   ) {
     const release = getQuizReleaseState(quiz);
-    const profile = await this.admissionProfile(studentId);
+    const profile = await this.submissionProfile(studentId);
     const allowed = await canViewAdmissionResult(
       this.quizModel.db,
       profile,
@@ -1588,101 +1681,44 @@ export class QuizzesService implements OnModuleInit {
     quiz: QuizDocument,
     attempt: QuizAttemptDocument,
     studentUserId: string,
-    forcedStatus:
-      'submitted' | 'terminated_by_exit' | 'timed_out' = 'submitted',
+    forcedStatus: FinalQuizStatus,
   ) {
-    const studentUserObjectId = new Types.ObjectId(studentUserId);
-    attempt.status = forcedStatus;
-    attempt.submittedAt = new Date();
-    await attempt.save();
-
-    const existing = await this.submissionModel.findOne({
+    if (attempt.finalization) return this.finishQuizAttempt(quiz, attempt);
+    const identity = {
       quizId: quiz._id,
-      studentId: studentUserObjectId,
+      studentId: new Types.ObjectId(studentUserId),
+    };
+    const receivedAt = new Date();
+    const claimed = await this.attemptModel.findOneAndUpdate(
+      {
+        ...identity,
+        _id: attempt._id,
+        status: 'in_progress',
+        finalization: { $exists: false },
+      },
+      [
+        {
+          $set: {
+            finalization: {
+              status: forcedStatus,
+              receivedAt,
+              answers: { $ifNull: ['$draftAnswers', []] },
+            },
+          },
+        },
+      ],
+      { new: true },
+    );
+    if (claimed) return this.finishQuizAttempt(quiz, claimed);
+    const winner = await this.attemptModel.findOne({
+      ...identity,
+      _id: attempt._id,
     });
+    if (winner?.status === 'in_progress' && winner.finalization)
+      return this.finishQuizAttempt(quiz, winner);
+    const existing = await this.submissionModel.findOne(identity);
     if (existing) return existing;
-
-    const studentProfile = await this.studentProfileModel
-      .findOne({ userId: studentUserObjectId })
-      .lean();
-    const studentCode = studentProfile?.studentCode || 'N/A';
-    const studentName =
-      studentProfile?.fullName ||
-      studentProfile?.fullNameEn ||
-      studentProfile?.fullNameAr ||
-      'Student';
-    const studentNameAr =
-      studentProfile?.fullNameAr || studentProfile?.fullName || 'طالب';
-
-    const submittedMap = new Map(
-      (attempt.draftAnswers || []).map((a) => [
-        a.questionId,
-        a.selectedOptionIndex,
-      ]),
-    );
-
-    let totalScore = 0;
-    const selectedQuestions = attemptQuestions(quiz, attempt);
-    const gradedAnswers = selectedQuestions.map((question) => {
-      const selectedIndex = submittedMap.get(question.id);
-      const isCorrect =
-        selectedIndex !== undefined &&
-        Number(selectedIndex) === Number(question.correctOptionIndex);
-      const pointsAwarded = isCorrect ? question.points || 1 : 0;
-      totalScore += pointsAwarded;
-
-      return {
-        questionId: question.id,
-        selectedOptionIndex: selectedIndex ?? -1,
-        isCorrect,
-        pointsAwarded,
-      };
-    });
-
-    const totalMarks = attempt.assignedQuestions?.length
-      ? selectedQuestions.reduce((sum, q) => sum + q.points, 0) || 1
-      : quiz.totalMarks || 1;
-    const percentage = Math.round((totalScore / totalMarks) * 100);
-    const isPassed =
-      totalScore >=
-      (attempt.assignedQuestions?.length
-        ? Math.max(1, Math.round(totalMarks * 0.5))
-        : quiz.passingMarks || Math.round(totalMarks * 0.5));
-    const startedAt = attempt.startedAt || new Date();
-    const submittedAt = new Date();
-    const durationSeconds = Math.max(
-      0,
-      Math.round((submittedAt.getTime() - startedAt.getTime()) / 1000),
-    );
-
-    const submission = new this.submissionModel({
-      quizId: quiz._id,
-      courseId: quiz.courseId,
-      studentId: studentUserObjectId,
-      studentCode,
-      studentName,
-      studentNameAr,
-      answers: gradedAnswers,
-      score: totalScore,
-      totalMarks,
-      percentage,
-      isPassed,
-      startedAt,
-      submittedAt,
-      durationSeconds,
-    });
-
-    try {
-      return await submission.save();
-    } catch (err: any) {
-      if (err?.code === 11000) {
-        return (await this.submissionModel.findOne({
-          quizId: quiz._id,
-          studentId: studentUserObjectId,
-        }))!;
-      }
-      throw err;
-    }
+    throw new ConflictException('Quiz submission was not recorded');
   }
 
   /**
@@ -1699,7 +1735,7 @@ export class QuizzesService implements OnModuleInit {
     }
 
     const { reviewAvailable } = getQuizReleaseState(quiz);
-    const profile = await this.admissionProfile(studentUserId);
+    const profile = await this.submissionProfile(studentUserId);
     if (
       !reviewAvailable ||
       !(await canViewAdmissionResult(

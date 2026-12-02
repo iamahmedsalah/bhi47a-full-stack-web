@@ -566,6 +566,7 @@ export function AdmissionRequests({ queue = 'all' }: { queue?: AdmissionQueue | 
       )}
 
       <DataTableShell
+        mobileCards={{ identity: "name", summary: ["code","name","type","status"] }}
         columns={columns}
         data={query.data?.items ?? []}
         keyExtractor={(row) => row._id}

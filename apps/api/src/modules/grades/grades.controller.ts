@@ -121,6 +121,13 @@ export class GradesController {
     return this.gradesService.findStudentResults(studentId);
   }
 
+  @Get('students/me/results-page')
+  @Roles('student')
+  @Header('Cache-Control', 'private, no-store')
+  async getMyResultsPage(@CurrentUser('_id') studentId: string) {
+    return this.gradesService.getStudentResultsPage(studentId);
+  }
+
   @Get('students/me/course-quizzes')
   @Roles('student')
   @ApiOperation({
@@ -130,13 +137,14 @@ export class GradesController {
     return this.gradesService.findStudentQuizzes(studentId);
   }
 
+  @Header('Cache-Control', 'private, no-store')
   @Get('students/me/results-window')
   @Roles('student')
   @ApiOperation({
     summary: 'Check if grades publishing window is open for current student',
   })
   async getMyResultsWindow(@CurrentUser('_id') studentId: string) {
-    return this.gradesService.getStudentResultsStatus(studentId);
+    return this.gradesService.getStudentResultsPageStatus(studentId);
   }
 
   // ─── Admin Endpoints ─────────────────────────────────────────────

@@ -22,6 +22,8 @@ const COMMANDS = new Set([
   'killCursors',
   'commitTransaction',
   'abortTransaction',
+  'createIndexes',
+  'listIndexes',
 ]);
 
 /** Never captures command documents, replies, server addresses or driver error text. */
@@ -113,9 +115,11 @@ export function attachMongoDriverMetrics(
     failure('heartbeat', 'ping', event.duration, event.failure),
   );
   client.on('commandStarted', (event) => {
-    const now = Date.now();
-    for (const [id, entry] of pending)
-      if (now - entry.at > 300_000) pending.delete(id);
+    const now = performance.now();
+    for (const [id, entry] of pending) {
+      if (now - entry.at <= 300_000) break;
+      pending.delete(id);
+    }
     if (pending.size >= 1000) pending.delete(pending.keys().next().value!);
     const context = getRequestQueryContext();
     pending.set(event.requestId, {

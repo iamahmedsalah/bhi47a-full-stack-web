@@ -341,9 +341,11 @@ export default function StaffAttendancePage() {
 
       {/* Admin Tab Switcher */}
       {
-        <div className="flex items-center gap-2 border-b border-border/70 pb-3">
+        <div data-admin-tab-strip="" role="group" aria-label={isArabic ? "أقسام الحضور" : "Attendance views"} className="flex items-center gap-2 border-b border-border/70 pb-3">
           <button
             type="button"
+            aria-pressed={activeTab === "classes"}
+            aria-label={isArabic ? "المقررات وبدء الجلسات" : "My Classes & QR"}
             onClick={() => setActiveTab("classes")}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
               activeTab === "classes"
@@ -351,13 +353,16 @@ export default function StaffAttendancePage() {
                 : "bg-secondary/40 text-muted-foreground hover:text-foreground border border-border/60"
             }`}
           >
-            <BookOpen className="h-4 w-4" />
-            <span>
+            <BookOpen aria-hidden="true" className="size-4" />
+            <span className="md:hidden">{isArabic ? "المقررات" : "Classes"}</span>
+            <span className="hidden md:inline">
               {isArabic ? "المقررات وبدء الجلسات" : "My Classes & QR"}
             </span>
           </button>
           <button
             type="button"
+            aria-pressed={activeTab === "admin-overview"}
+            aria-label={isArabic ? (isAdmin ? "الرقابة وإدارة الحضور العامة" : "جلساتي وسجل الحضور") : (isAdmin ? "System Overview & Sessions" : "My Sessions & Attendance")}
             onClick={() => setActiveTab("admin-overview")}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
               activeTab === "admin-overview"
@@ -365,8 +370,9 @@ export default function StaffAttendancePage() {
                 : "bg-secondary/40 text-muted-foreground hover:text-foreground border border-border/60"
             }`}
           >
-            <Users className="h-4 w-4" />
-            <span>
+            <Users aria-hidden="true" className="size-4" />
+            <span className="md:hidden">{isArabic ? (isAdmin ? "الحضور" : "جلساتي") : "Sessions"}</span>
+            <span className="hidden md:inline">
               {isArabic
                 ? isAdmin
                   ? "الرقابة وإدارة الحضور العامة"

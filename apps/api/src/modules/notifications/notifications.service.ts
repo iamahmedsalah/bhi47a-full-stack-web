@@ -2,13 +2,11 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
-  OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
-import { Job } from 'bullmq';
 import {
   Notification,
   NotificationDocument,
@@ -27,7 +25,10 @@ import {
   buildPaginationOptions,
   createPaginatedResult,
 } from '../../common/utils/pagination.util';
-import { QueueService } from '../../core/queues/queue.service';
+import {
+  QueueService,
+  QueueUnavailableError,
+} from '../../core/queues/queue.service';
 import { getRequestQueryContext } from '../../core/metrics/request-query-context';
 
 interface PushNotificationJob {
@@ -37,8 +38,10 @@ interface PushNotificationJob {
   tokens: string[];
 }
 
+type QueuedPush = { notificationId: string; version: 1 } | PushNotificationJob;
+
 @Injectable()
-export class NotificationsService implements OnModuleInit {
+export class NotificationsService {
   private isFirebaseInitialized = false;
 
   get isInitialized(): boolean {
@@ -83,10 +86,9 @@ export class NotificationsService implements OnModuleInit {
     this.initializeFirebase();
   }
 
-  onModuleInit() {
-    this.queueService.registerWorker<PushNotificationJob>(
-      'notifications',
-      async (job: Job<PushNotificationJob>) => this.deliverPush(job.data),
+  registerQueueWorker() {
+    this.queueService.registerWorker<QueuedPush>('notifications', (job) =>
+      this.processDelivery(job.data),
     );
   }
 
@@ -340,14 +342,6 @@ export class NotificationsService implements OnModuleInit {
       );
     }
 
-    const tokens = await this.collectTargetTokens(dto, targetStudentId);
-    const hasTokens = tokens.length > 0;
-    const deliveryStatus = !hasTokens
-      ? 'skipped'
-      : this.queueService.enabled
-        ? 'queued'
-        : 'pending';
-
     const notification = new this.notificationModel({
       title: dto.title,
       body: dto.body,
@@ -357,11 +351,8 @@ export class NotificationsService implements OnModuleInit {
       sentBy: Types.ObjectId.isValid(String(senderId))
         ? new Types.ObjectId(String(senderId))
         : new Types.ObjectId(),
-      deliveryStatus,
-      pushSuccessCount: !hasTokens ? 0 : undefined,
-      pushFailureCount: !hasTokens ? 0 : undefined,
-      sentAt: !hasTokens ? new Date() : undefined,
-      queuedAt: hasTokens ? new Date() : undefined,
+      deliveryStatus: 'pending',
+      dispatchPending: true,
       meta: {
         ...((dto as any).meta || {}),
         sendWhatsApp: Boolean(dto.sendWhatsApp),
@@ -376,21 +367,78 @@ export class NotificationsService implements OnModuleInit {
 
     await notification.save();
 
-    if (hasTokens) {
-      await this.queueService.add<PushNotificationJob>(
-        'notifications',
-        'send-fcm',
-        {
-          notificationId: notification._id.toString(),
-          title: dto.title,
-          body: dto.body,
-          tokens,
-        },
-        (data) => this.deliverPush(data),
-      );
+    try {
+      await this.enqueueDelivery(String(notification._id));
+    } catch (error) {
+      if (!(error instanceof QueueUnavailableError)) throw error;
     }
 
-    return notification;
+    return this.notificationModel.findById(notification._id).orFail();
+  }
+
+  async dispatchPendingDeliveries() {
+    const pending = await this.notificationModel
+      .find({ deliveryStatus: 'pending', dispatchPending: true })
+      .select('_id')
+      .sort({ createdAt: 1 })
+      .maxTimeMS(2000)
+      .limit(20)
+      .lean();
+    for (const notification of pending)
+      await this.enqueueDelivery(String(notification._id));
+    return pending.length;
+  }
+
+  private async enqueueDelivery(notificationId: string) {
+    const delivery = await this.queueService.add<QueuedPush>(
+      'notifications',
+      'send-fcm',
+      { notificationId, version: 1 },
+      undefined,
+      { jobId: `notification-${notificationId}` },
+    );
+    if (delivery.queued) {
+      await this.notificationModel.updateOne(
+        {
+          _id: notificationId,
+          deliveryStatus: 'pending',
+          dispatchPending: true,
+        },
+        {
+          $set: { deliveryStatus: 'queued', queuedAt: new Date() },
+          $unset: { dispatchPending: 1 },
+        },
+      );
+    }
+  }
+
+  private async processDelivery(data: QueuedPush) {
+    const notification = await this.notificationModel
+      .findById(data.notificationId)
+      .select(
+        'title body targetType targetLevel targetStudentId deliveryStatus',
+      )
+      .lean();
+    if (
+      !notification ||
+      ['sent', 'skipped'].includes(notification.deliveryStatus)
+    )
+      return;
+    const tokens =
+      'tokens' in data
+        ? data.tokens
+        : this.isFirebaseInitialized
+          ? await this.collectTargetTokens(
+              notification,
+              notification.targetStudentId,
+            )
+          : [];
+    await this.deliverPush({
+      notificationId: data.notificationId,
+      title: notification.title,
+      body: notification.body,
+      tokens,
+    });
   }
 
   async listSentHistory(query: QueryNotificationDto) {
@@ -409,7 +457,7 @@ export class NotificationsService implements OnModuleInit {
             readBy: { $slice: [{ $ifNull: ['$readBy', []] }, -5] },
           },
         },
-        { $project: { hiddenBy: 0 } },
+        { $project: { hiddenBy: 0, dispatchPending: 0 } },
       ]),
       this.notificationModel.countDocuments(),
     ]);
@@ -484,20 +532,19 @@ export class NotificationsService implements OnModuleInit {
 
   private async deliverPush(data: PushNotificationJob) {
     try {
-      if (!this.isFirebaseInitialized) {
+      if (!this.isFirebaseInitialized || data.tokens.length === 0) {
         await this.notificationModel.findByIdAndUpdate(data.notificationId, {
           $set: {
             deliveryStatus: 'skipped',
             pushSuccessCount: 0,
             pushFailureCount: data.tokens.length,
-            pushError: 'Firebase credentials are not configured',
+            ...(!this.isFirebaseInitialized && {
+              pushError: 'Firebase credentials are not configured',
+            }),
             sentAt: new Date(),
           },
+          $unset: { dispatchPending: 1 },
         });
-
-        console.log(
-          `[Push Notification Simulation] Title: "${data.title}" | Body: "${data.body}" | Sent to: ${data.tokens.length} virtual devices.`,
-        );
         return;
       }
 
@@ -559,24 +606,32 @@ export class NotificationsService implements OnModuleInit {
               : undefined,
           sentAt: new Date(),
         },
+        $unset: { dispatchPending: 1 },
       });
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);
-      await this.notificationModel.findByIdAndUpdate(data.notificationId, {
-        $set: {
-          deliveryStatus: 'failed',
-          pushSuccessCount: 0,
-          pushFailureCount: data.tokens.length,
-          pushError: errorMessage,
-          sentAt: new Date(),
+      await this.notificationModel.updateOne(
+        {
+          _id: data.notificationId,
+          deliveryStatus: { $nin: ['sent', 'skipped'] },
         },
-      });
+        {
+          $set: {
+            deliveryStatus: 'failed',
+            pushSuccessCount: 0,
+            pushFailureCount: data.tokens.length,
+            pushError: errorMessage,
+            sentAt: new Date(),
+          },
+          $unset: { dispatchPending: 1 },
+        },
+      );
       throw err;
     }
   }
 
   private async collectTargetTokens(
-    dto: SendNotificationDto,
+    dto: Pick<SendNotificationDto, 'targetType' | 'targetLevel'>,
     targetStudentId?: Types.ObjectId,
   ): Promise<string[]> {
     const tokens: string[] = [];
