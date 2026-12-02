@@ -49,6 +49,8 @@ let absentComponent='midterm';
 let course111=false, course111Status='present', tuitionBlocked=false, resultMode='midterm';
 let studentResponseOrder='immediate';
 let emptyResults=false, missingFinal=false, zeroRecorded=false, publishedHistory=false, mixedTerms=false;
+let mobileMidtermGrade;
+const mobileCourseName={en:'Logistics, Procurement and International Supply Chain Management',ar:'إدارة اللوجستيات والمشتريات وسلاسل الإمداد الدولية'};
 const server=http.createServer(async(req,res)=>{
   try {
     const url=new URL(req.url,'http://localhost');
@@ -67,7 +69,20 @@ const server=http.createServer(async(req,res)=>{
       if(mixedTerms)marks.push({...common,_id:'new-midterm',courseCode:'NEW101',academicYear:'2027-2028',examType:'midterm',grade:10,maxGrade:20,status:'present'});
       return send(marks);
     }
-    if(url.pathname==='/students/me/results' && course111)return send([{_id:'course111-midterm',courseCode:'111',courseName:'Synthetic course 111',courseNameAr:'مقرر تجريبي 111',courseNameEn:'Synthetic course 111',examType:'midterm',grade:course111Status==='present'?5:0,maxGrade:20,status:course111Status,academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true}]);
+    if(url.pathname==='/students/me/results' && course111){
+      const common={examType:'midterm',maxGrade:20,academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true};
+      const mobileSample=mobileMidtermGrade!==undefined;
+      const marks=[{...common,_id:'course111-midterm',courseCode:'111',courseName:'Synthetic course 111',courseNameAr:mobileSample?mobileCourseName.ar:'مقرر تجريبي 111',courseNameEn:mobileSample?mobileCourseName.en:'Synthetic course 111',grade:course111Status==='present'?(mobileSample?mobileMidtermGrade:5):0,status:course111Status}];
+      if(mobileSample){
+        for(const [code,name,nameAr,grade] of [
+          ['112','Principles of Microeconomics','مبادئ الاقتصاد الجزئي',14],
+          ['113','Cost Accounting','مبادئ محاسبة التكاليف',12],
+          ['114','Principles of Marketing','مبادئ التسويق',16],
+          ['115','Commercial Law','القانون التجاري',10],
+        ])marks.push({...common,_id:`course${code}-midterm`,courseCode:code,courseName:name,courseNameEn:name,courseNameAr:nameAr,grade,status:'present'});
+      }
+      return send(marks);
+    }
     if(url.pathname==='/students/me/results')return send(Date.now()>=Date.parse(studentCloseAt)?[]:[{_id:'synthetic-midterm',courseCode:'SYNTH101',courseName:'Synthetic course',courseNameEn:'Synthetic course',courseNameAr:'Synthetic course',examType:'midterm',grade:absentComponent==='midterm'?0:15,maxGrade:20,status:absentComponent==='midterm'?'absent':'present',academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true},{_id:'synthetic-final',courseCode:'SYNTH101',courseName:'Synthetic course',examType:'final',grade:absentComponent==='final'?0:55,maxGrade:60,status:absentComponent==='final'?'absent':'present',academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true}]);
     if(url.pathname==='/admin/academic-years/options')return send({items:['2026-2027','2025-2026'],currentYear:'2026-2027',currentSemester:'first'});
     if(url.pathname==='/admin/control/courses')return send({items:catalog.map(course=>({
@@ -112,7 +127,7 @@ const server=http.createServer(async(req,res)=>{
         return send({
           student:{name:'Synthetic Student',nameAr:'طالب تجريبي',code:'260001'},
           status:{isOpen:publishedPreviewWindowOpen,reason:publishedPreviewWindowOpen?undefined:'ended',studentLevel:'1',isLevelPublished:true,visibleExamTypes:['midterm']},
-          simulatedWindow:false,academic:{level:'1'},scoped:false,
+          simulatedWindow:false,academic:{level:'2'},scoped:false,
           grades:active&&publishedPreviewWindowOpen?[{
             _id:'live-midterm',courseCode:'SYNTH101',courseName:'Synthetic course',examType:'midterm',grade:13,maxGrade:30,
             status:'present',academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true,
@@ -153,6 +168,14 @@ try{
   page=await browser.newPage({viewport:{width:1440,height:950}});
   page.on('pageerror',e=>{errors.push(e.message);console.error('Control release browser runtime error:',e.message);});
   const select=async(label,value)=>{await page.getByRole('button',{name:label,exact:true}).click();await page.getByRole('option',{name:value,exact:true}).click();};
+  const resultCards=(scope,locale)=>scope.getByRole('list',{name:locale==='ar'?'نتائج المقررات':'Course results',exact:true});
+  const assertFits=async(scope)=>assert.ok(await scope.evaluate(node=>node.scrollWidth<=node.clientWidth+2),'result content fits without horizontal scrolling');
+  const assertCompactMidterm=async(table,locale)=>{
+    const headerNames=locale==='ar'?['المقرر','الميدترم']:['Course','Midterm'];
+    for(const name of headerNames)await table.getByRole('columnheader',{name,exact:true}).waitFor();
+    assert.equal(await table.getByRole('columnheader').count(),2);
+    await assertFits(table);
+  };
   const chooseCourse=(scope,labels,code='SYNTH101')=>scope.getByRole('checkbox',{name:`${labels.batch.selectCourse} ${code}`,exact:true}).check();
   const confirmPublication=(labels)=>page.getByRole('alertdialog').getByRole('button',{name:labels.batch.confirm,exact:true}).click();
   const showTool=async(scope,labels,tool)=>{
@@ -228,12 +251,26 @@ try{
   }finally{
     previewResponse.resolve();
   }
-  await publishedPreview.getByText('13 / 30',{exact:true}).waitFor();
+  await publishedPreview.getByRole('table').getByText('13 / 30',{exact:true}).waitFor();
   await loading.waitFor({state:'hidden'});
   assert.equal(await publishedPreview.getByText(en.studentPreview.simulatedWindow,{exact:true}).count(),0);
+  const publishedMobileButton=publishedPreview.getByRole('button',{name:en.studentPreview.mobileLayout,exact:true});
+  await publishedMobileButton.click();
+  const publishedTable=publishedPreview.getByRole('table');
+  await publishedTable.getByText('13 / 30',{exact:true}).waitFor();
+  assert.equal(await publishedMobileButton.getAttribute('aria-pressed'),'true');
+  await assertCompactMidterm(publishedTable,'en');
+  await publishedPreview.screenshot({path:path.join(output,'admin-en-student-midterm-mobile-preview.png')});
+  const nextLevel=publishedPreview.getByRole('tab',{name:/^Level 2/});
+  await nextLevel.click();
+  await publishedPreview.getByText('No published results for this level',{exact:true}).waitFor();
+  await publishedPreview.getByRole('button',{name:en.studentPreview.currentLayout,exact:true}).click();
+  assert.equal(await nextLevel.getAttribute('aria-selected'),'true');
+  await publishedPreview.getByRole('tab',{name:/^Level 1/}).click();
+  await publishedPreview.getByRole('table').getByText('13 / 30',{exact:true}).waitFor();
   publishedPreviewWindowOpen=false;
   await publishedPreview.getByRole('button',{name:en.studentPreview.show}).click();
-  await publishedPreview.getByText('13 / 30',{exact:true}).waitFor({state:'hidden'});
+  await publishedPreview.getByRole('table').getByText('13 / 30',{exact:true}).waitFor({state:'hidden'});
   publishedPreviewWindowOpen=true;
   await publishedPreview.getByRole('button',{name:'Close',exact:true}).click();
   await chooseCourse(page,en);
@@ -264,6 +301,20 @@ try{
   await arPreview.getByText('3.30 / 4.00',{exact:true}).waitFor();
   assert.equal(await arPreview.getAttribute('dir'),'rtl');
   assert.ok(await arPreview.evaluate(node=>node.scrollWidth<=node.clientWidth+2),'student preview must fit mobile width');
+  for(const width of [390,320]){
+    await page.setViewportSize({width,height:844});
+    const cards=resultCards(arPreview,'ar');
+    await cards.getByText('48 / 60',{exact:true}).waitFor();
+    assert.equal(await arPreview.getByRole('table').count(),0);
+    await assertFits(cards);
+    await assertFits(arPreview);
+  }
+  await page.setViewportSize({width:1440,height:950});
+  await arPreview.getByRole('table').getByText('48 / 60',{exact:true}).waitFor();
+  await arPreview.getByRole('button',{name:ar.studentPreview.mobileLayout,exact:true}).click();
+  await resultCards(arPreview,'ar').getByText('48 / 60',{exact:true}).waitFor();
+  assert.equal(await arPreview.getByRole('table').count(),0);
+  await arPreview.screenshot({path:path.join(output,'admin-ar-student-mobile-preview.png')});
   await arPreview.getByRole('button',{name:'Close',exact:true}).click();
   await select(ar.component,ar.midterm);
   assert.equal(await page.getByRole('button',{name:ar.activate,exact:true}).isEnabled(),false,'changing component must invalidate the preview');
@@ -387,8 +438,8 @@ try{
   studentCloseAt=new Date(Date.now()+8000).toISOString();
   await page.setViewportSize({width:1440,height:1100});
   await page.goto(`${base}/en/dashboard/results?view=student`);
-  await page.getByText('SYNTH101',{exact:true}).first().waitFor();
   const studentRow=page.getByRole('row').filter({hasText:'SYNTH101'});
+  await studentRow.waitFor();
   await studentRow.getByText('Absent',{exact:true}).first().waitFor();
   await studentRow.getByText('55 / 60',{exact:true}).waitFor();
   await page.getByText('Results Inquiry Window Closed',{exact:true}).waitFor();
@@ -397,7 +448,7 @@ try{
   await page.goto(`${base}/en/dashboard/results?view=student`);
   await page.getByRole('row').filter({hasText:'SYNTH101'}).getByText('15 / 20',{exact:true}).waitFor();
   await page.getByRole('row').filter({hasText:'SYNTH101'}).getByText('Absent',{exact:true}).first().waitFor();
-  course111=true;studentCloseAt=new Date(Date.now()+60000).toISOString();
+  course111=true;studentCloseAt=new Date(Date.now()+180000).toISOString();
   for(const locale of ['ar','en']){
     for(const status of ['present','absent','banned']){
       course111Status=status;
@@ -439,6 +490,25 @@ try{
       assert.equal(await page.getByText('Level Performance',{exact:true}).count(),0);
       await page.evaluate(()=>Promise.all(document.getAnimations().filter(animation=>animation.effect?.getTiming().iterations!==Infinity).map(animation=>animation.finished.catch(()=>{}))));
       await page.screenshot({path:path.join(output,`student-${locale}-${mode}.png`),fullPage:true});
+      for(const width of [320,390]){
+        await page.setViewportSize({width,height:844});
+        if(mode==='midterm'){
+          const table=page.getByRole('table');
+          await table.getByRole('cell',{name:'5 / 20',exact:true}).waitFor();
+          await assertCompactMidterm(table,locale);
+          assert.equal(await resultCards(page,locale).count(),0);
+        }else{
+          const cards=resultCards(page,locale);
+          await cards.getByText('80.0%',{exact:true}).waitFor();
+          assert.equal(await page.getByRole('table').count(),0);
+          assert.equal(await cards.getByRole('listitem').count(),1);
+          if(mode==='both')await cards.getByText('15 / 20',{exact:true}).waitFor();
+          await assertFits(cards);
+        }
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+        await page.screenshot({path:path.join(output,`student-${locale}-${mode}-${width}.png`),fullPage:true});
+      }
+      await page.setViewportSize({width:1440,height:1100});
     }
     resultMode='both';
     for(const status of ['absent','banned','incomplete']){
@@ -460,6 +530,27 @@ try{
     await page.getByRole('row').filter({hasText:'111'}).getByText('15 / 20',{exact:true}).waitFor();
     studentResponseOrder='immediate';
   }
+  for(const locale of ['en','ar']){
+    resultMode='midterm';enabledStudentTypes=['midterm'];studentCloseAt=new Date(Date.now()+120000).toISOString();
+    await page.setViewportSize({width:320,height:844});
+    for(const [status,grade] of [['present',0],['present',null],['absent',0],['banned',0]]){
+      course111Status=status;mobileMidtermGrade=grade;
+      await page.goto(`${base}/${locale}/dashboard/results?view=student`);
+      const table=page.getByRole('table');
+      const row=table.getByRole('row').filter({hasText:mobileCourseName[locale]});
+      const value=status==='present'?(grade===null?'—':'0 / 20'):messages[locale].control.states[status];
+      await row.getByRole('cell',{name:value,exact:true}).waitFor();
+      assert.equal(await row.getByRole('cell').count(),2);
+      assert.equal(await table.getByRole('row').count(),6);
+      const titleSize=await row.getByText(mobileCourseName[locale],{exact:true}).evaluate(node=>getComputedStyle(node).fontSize);
+      assert.equal(titleSize,'12px');
+      await assertCompactMidterm(table,locale);
+      for(const cell of await row.getByRole('cell').all())await assertFits(cell);
+      if(status==='present'&&grade===0)await page.screenshot({path:path.join(output,`student-${locale}-long-title-320.png`),fullPage:true});
+    }
+  }
+  await page.setViewportSize({width:1440,height:1100});
+  mobileMidtermGrade=undefined;
   resultMode='midterm';enabledStudentTypes=['midterm','final'];course111Status='present';
   await page.goto(base+'/en/dashboard/results?view=student');
   await page.getByRole('row').filter({hasText:'111'}).getByText('5 / 20',{exact:true}).waitFor();
@@ -508,8 +599,8 @@ try{
     mixedTerms=true;
     await page.goto(url);
     const midtermTerm=page.getByRole('region',{name:/2027-2028/});
-    await midtermTerm.getByText('10 / 20',{exact:true}).waitFor();
-    assert.equal(await midtermTerm.locator('dl').count(),0);
+    await midtermTerm.getByRole('table').getByText('10 / 20',{exact:true}).waitFor();
+    assert.equal(await midtermTerm.locator('dl:visible').count(),0);
     const officialTerm=page.getByRole('region',{name:/2026-2027/});
     await officialTerm.getByText('2.50 / 4.00',{exact:true}).waitFor();
     assert.equal(await gpa.count(),1);

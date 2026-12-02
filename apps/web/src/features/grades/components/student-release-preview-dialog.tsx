@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { Loader2, Monitor, Smartphone } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { Semester } from "@student-portal/shared";
 import { Button } from "@/components/ui/button";
@@ -56,6 +56,7 @@ export function StudentReleasePreviewDialog({
   const t = useTranslations("controlRelease.studentPreview");
   const published = request.mode === "published";
   const [studentCode, setStudentCode] = useState("");
+  const [mobilePreview, setMobilePreview] = useState(false);
   const preview = useMutation({
     mutationFn: async (code: string) =>
       (
@@ -96,7 +97,7 @@ export function StudentReleasePreviewDialog({
             {t(published ? "publishedDescription" : "description")}
           </DialogDescription>
         </DialogHeader>
-        <DialogBody>
+        <DialogBody className="min-w-0 px-3 sm:px-6">
           <form
             className="flex flex-wrap items-end gap-2"
             onSubmit={(event) => {
@@ -160,17 +161,51 @@ export function StudentReleasePreviewDialog({
                   {t("scoped", { year: request.scope.academicYear })}
                 </p>
               )}
-              <StudentResultView
-                key={data.student.code}
-                preview
-                showAcademicSummary={!data.scoped}
-                locale={locale}
-                results={data.grades}
-                academic={data.academic}
-                statusData={data.status}
-                studentName={name}
-                studentCode={data.student.code}
-              />
+              <div
+                role="group"
+                aria-label={t("layout")}
+                className="flex flex-wrap gap-1.5"
+              >
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={mobilePreview ? "outline" : "default"}
+                  aria-pressed={!mobilePreview}
+                  onClick={() => setMobilePreview(false)}
+                >
+                  <Monitor aria-hidden="true" className="size-4" />
+                  {t("currentLayout")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={mobilePreview ? "default" : "outline"}
+                  aria-pressed={mobilePreview}
+                  onClick={() => setMobilePreview(true)}
+                >
+                  <Smartphone aria-hidden="true" className="size-4" />
+                  {t("mobileLayout")}
+                </Button>
+              </div>
+              <div
+                className={
+                  mobilePreview
+                    ? "mx-auto w-full max-w-[390px] min-w-0"
+                    : "min-w-0"
+                }
+              >
+                <StudentResultView
+                  key={data.student.code}
+                  preview
+                  showAcademicSummary={!data.scoped}
+                  locale={locale}
+                  results={data.grades}
+                  academic={data.academic}
+                  statusData={data.status}
+                  studentName={name}
+                  studentCode={data.student.code}
+                />
+              </div>
             </div>
           )}
         </DialogBody>

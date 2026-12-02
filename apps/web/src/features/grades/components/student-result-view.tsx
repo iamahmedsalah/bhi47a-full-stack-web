@@ -25,6 +25,7 @@ import {
   type GradeStatus,
 } from "@student-portal/shared";
 import type { StudentResultsStatusData } from "@/features/grades/api";
+import { cn } from "@/lib/utils";
 
 export interface StudentResultGrade {
   courseCode: string;
@@ -458,7 +459,7 @@ export function StudentResultView({
 
   return (
     <div
-      className="mx-auto max-w-5xl space-y-6 print:p-0 print:m-0"
+      className="@container/results mx-auto min-w-0 max-w-5xl space-y-4 print:m-0 print:p-0 @min-[640px]/results:space-y-6"
       dir={isEnglish ? "ltr" : "rtl"}
     >
       {/* Title */}
@@ -477,9 +478,9 @@ export function StudentResultView({
                     ? "Published midterm results"
                     : "Published final results"
                 : showMidterm && showFinal
-                  ? "نتائج الميدتيرم والنهائي المنشورة"
+                  ? "نتائج الميدترم والنهائي المنشورة"
                   : showMidterm
-                    ? "نتائج الميدتيرم المنشورة"
+                    ? "نتائج الميدترم المنشورة"
                     : "نتائج النهائي المنشورة"}
             </p>
           )}
@@ -503,7 +504,7 @@ export function StudentResultView({
       >
         <TabsList
           dir={isEnglish ? "ltr" : "rtl"}
-          className="h-auto w-full justify-start rtl:justify-start gap-2 overflow-x-auto rounded-2xl border border-border bg-card/45 p-2"
+          className="h-auto w-full flex-wrap justify-start gap-1.5  rounded-squircle border border-border bg-card/45 p-2"
         >
           {availableLevels.map((level) => {
             const currentLevel = academic?.level ?? selectedLevel;
@@ -513,7 +514,7 @@ export function StudentResultView({
               <TabsTrigger
                 key={level}
                 value={level}
-                className="gap-2 rounded-xl border border-transparent px-4 py-2 data-[state=active]:border-primary/40 data-[state=active]:bg-primary/10"
+                className="max-w-full gap-1.5 whitespace-normal rounded-squircle border border-transparent px-2.5 py-2 text-xs data-[state=active]:border-primary/40 data-[state=active]:bg-primary/10 @min-[640px]/results:px-4 @min-[640px]/results:text-sm"
               >
                 <span>{isEnglish ? `Level ${level}` : `المستوى ${level}`}</span>
                 <span className="rounded-full bg-secondary px-2 py-0.5 text-[9px] font-bold text-muted-foreground">
@@ -549,7 +550,97 @@ export function StudentResultView({
       {sections.map((section) => {
         const { showMidterm, showFinal, showCoursework } = section;
         const showTotal = section.stats.finalized > 0;
-        const showCumulative = showAcademicSummary && latestFinal === section.key;
+        const showCumulative =
+          showAcademicSummary && latestFinal === section.key;
+        const midtermOnly = showMidterm && !showFinal && !showCoursework;
+        const rows = section.groups.map((course) => {
+          const outcome = officialCourseOutcome(course);
+          const isPass = outcome?.passed;
+          const isAbsent =
+            (course.final?.status ?? course.midterm?.status) === "absent";
+          const isBanned =
+            (course.final?.status ?? course.midterm?.status) === "banned";
+
+          let statusText = "—";
+          let statusBadgeClass =
+            "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30";
+
+          if (!course.final && course.midterm && !isAbsent && !isBanned) {
+            statusText = isEnglish ? "Midterm result" : "نتيجة الميدترم";
+            statusBadgeClass = "bg-muted text-muted-foreground border-border";
+          } else if (isBanned) {
+            statusText = isEnglish ? "Banned" : "محروم";
+            statusBadgeClass =
+              "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30";
+          } else if (isAbsent) {
+            statusText = isEnglish ? "Absent" : "غائب";
+            statusBadgeClass =
+              "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30";
+          } else if (
+            course.final?.status === "incomplete" ||
+            course.final?.status === "excused"
+          ) {
+            statusText = tControl(`states.${course.final.status}`);
+            statusBadgeClass =
+              "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30";
+          } else if (!outcome) {
+            statusText = tRelease("pendingResult");
+            statusBadgeClass = "bg-muted text-muted-foreground border-border";
+          } else if (isPass) {
+            statusText = isEnglish ? "Pass" : "ناجح";
+            statusBadgeClass =
+              "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30";
+          } else {
+            statusText = isEnglish ? "Fail" : "راسب";
+            statusBadgeClass =
+              "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30";
+          }
+
+          const scale = calculateGradeScale(
+            outcome?.percentage ?? 0,
+            course.final?.status === "banned"
+              ? "banned"
+              : outcome && !outcome.passed
+                ? "absent"
+                : (course.final?.status ?? course.midterm?.status),
+          );
+
+          let letterColor = "bg-secondary text-foreground border-border";
+          if (scale.letter.startsWith("A")) {
+            letterColor =
+              "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 font-black";
+          } else if (scale.letter.startsWith("B")) {
+            letterColor =
+              "bg-teal-500/15 text-teal-600 dark:text-teal-400 border-teal-500/30 font-bold";
+          } else if (scale.letter.startsWith("C")) {
+            letterColor =
+              "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 font-bold";
+          } else if (scale.letter.startsWith("D")) {
+            letterColor =
+              "bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30 font-bold";
+          } else if (scale.letter === "F" || scale.letter === "FX") {
+            letterColor =
+              "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30 font-black";
+          }
+
+          const letter =
+            course.final?.status === "incomplete"
+              ? "IC"
+              : course.final?.status === "banned"
+                ? "FX"
+                : outcome
+                  ? (outcome.letterGrade ?? scale.letter)
+                  : undefined;
+          return {
+            course,
+            outcome,
+            isPass,
+            statusText,
+            statusBadgeClass,
+            letter,
+            letterColor,
+          };
+        });
         return (
           <Card
             key={section.key}
@@ -557,18 +648,20 @@ export function StudentResultView({
             aria-label={`${semesterName(section.semester)} ${section.academicYear}`}
             className="overflow-hidden bg-card/45 p-0"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
-              <h3 className="flex items-center gap-2 font-bold">
-                {semesterName(section.semester)}{" "}
-                <bdi className="text-sm text-muted-foreground">
-                  {section.academicYear}
-                </bdi>
-              </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-3 @min-[640px]/results:gap-3 @min-[640px]/results:p-4">
+              <div className="min-w-0 space-y-1">
+                <h3 className="flex flex-wrap items-baseline gap-x-2 gap-y-1 font-bold">
+                  {semesterName(section.semester)}
+                  <bdi className="text-sm text-muted-foreground">
+                    {section.academicYear}
+                  </bdi>
+                </h3>
+              </div>
               {!preview && !statusData.provisional && (
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <button
                     onClick={() => handlePrint(certificateData(section))}
-                    className="flex items-center gap-2 rounded-xl border border-border bg-card hover:bg-secondary px-4 py-2.5 text-xs font-semibold text-foreground transition-all cursor-pointer"
+                    className="flex min-h-10 cursor-pointer items-center gap-1.5 rounded-squircle border border-border bg-card px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-secondary"
                   >
                     <Printer className="h-4 w-4" />
                     <span>
@@ -580,7 +673,7 @@ export function StudentResultView({
                       void handleDownload(certificateData(section))
                     }
                     disabled={isDownloading}
-                    className="flex items-center gap-2 rounded-xl bg-primary hover:bg-primary/85 disabled:opacity-60 px-4 py-2.5 text-xs font-semibold text-primary-foreground transition-all cursor-pointer"
+                    className="flex min-h-10 cursor-pointer items-center gap-1.5 rounded-squircle bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/85 disabled:opacity-60"
                   >
                     <Download className="h-4 w-4" />
                     <span>
@@ -597,7 +690,7 @@ export function StudentResultView({
               )}
             </div>
             {(showCumulative || showTotal) && (
-              <dl className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+              <dl className="grid gap-2 p-3 @min-[300px]/results:grid-cols-2 @min-[640px]/results:gap-3 @min-[640px]/results:p-4 @min-[880px]/results:grid-cols-3">
                 {showCumulative && (
                   <>
                     <ResultMetric
@@ -625,7 +718,7 @@ export function StudentResultView({
                     {officialGpaScale && (
                       <ResultMetric
                         label={isEnglish ? "Overall grade" : "التقدير التراكمي"}
-                        value={`${officialGpaScale.letter} ? ${isEnglish ? officialGpaScale.nameEn : officialGpaScale.nameAr}`}
+                        value={`${officialGpaScale.letter} · ${isEnglish ? officialGpaScale.nameEn : officialGpaScale.nameAr}`}
                       />
                     )}
                   </>
@@ -644,14 +737,177 @@ export function StudentResultView({
                 )}
               </dl>
             )}
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-start text-xs">
+            {!midtermOnly && (
+              <ul
+                role="list"
+                aria-label={isEnglish ? "Course results" : "نتائج المقررات"}
+                className="space-y-2 p-3 @min-[640px]/results:hidden print:hidden"
+              >
+                {rows.map(
+                  ({
+                    course,
+                    outcome,
+                    statusText,
+                    statusBadgeClass,
+                    letter,
+                    letterColor,
+                  }) => {
+                    const onlyMidterm = Boolean(
+                      course.midterm && !course.final && !course.coursework,
+                    );
+                    const marks = [
+                      {
+                        key: "coursework",
+                        label: isEnglish ? "Coursework" : "أعمال السنة",
+                        mark: course.coursework,
+                      },
+                      {
+                        key: "midterm",
+                        label: isEnglish ? "Midterm" : "الميدترم",
+                        mark: course.midterm,
+                      },
+                      {
+                        key: "final",
+                        label: isEnglish ? "Final exam" : "الامتحان النهائي",
+                        mark: course.final,
+                      },
+                    ];
+                    return (
+                      <li
+                        key={course.courseCode}
+                        className="min-w-0 rounded-xl border border-border bg-card p-3"
+                      >
+                        <div className="grid min-w-0 gap-2 @min-[320px]/results:grid-cols-[minmax(0,1fr)_auto] @min-[320px]/results:items-start">
+                          <div className="min-w-0 space-y-1">
+                            <h4 className="text-sm leading-snug font-bold [overflow-wrap:anywhere]">
+                              {course.courseName}
+                            </h4>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                              <bdi className="max-w-full rounded-md border border-border bg-muted/30 px-1.5 py-0.5 font-mono [overflow-wrap:anywhere]">
+                                {course.courseCode}
+                              </bdi>
+                              {outcome &&
+                                typeof course.creditHours === "number" && (
+                                  <span>
+                                    {course.creditHours}{" "}
+                                    {isEnglish ? "hrs" : "ساعات"}
+                                  </span>
+                                )}
+                            </div>
+                          </div>
+                          {onlyMidterm && course.midterm && (
+                            <div className="min-w-0 justify-self-start @min-[320px]/results:justify-self-end">
+                              <p className="mb-1 text-xs text-muted-foreground">
+                                {isEnglish ? "Midterm" : "الميدترم"}
+                              </p>
+                              {course.midterm.status === "present" ? (
+                                <bdi
+                                  dir="ltr"
+                                  className="inline-block max-w-full rounded-lg bg-primary/10 px-2.5 py-1 font-mono text-base font-bold text-primary tabular-nums [overflow-wrap:anywhere]"
+                                >
+                                  {formatRecordedMark(course.midterm)}
+                                </bdi>
+                              ) : (
+                                <span className="inline-block max-w-full rounded-lg border border-border bg-muted/30 px-2.5 py-1 text-xs font-bold [overflow-wrap:anywhere]">
+                                  {tControl(`states.${course.midterm.status}`)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {!onlyMidterm && (
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5 @min-[320px]/results:justify-end">
+                              {letter && (
+                                <bdi
+                                  className={`rounded-lg border px-2 py-1 font-mono text-xs ${letterColor}`}
+                                >
+                                  {letter}
+                                </bdi>
+                              )}
+                              <span
+                                className={`max-w-full rounded-lg border px-2 py-1 text-xs font-bold [overflow-wrap:anywhere] ${statusBadgeClass}`}
+                              >
+                                {statusText}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                        {!onlyMidterm && (
+                          <dl className="mt-3 grid min-w-0 grid-cols-2 gap-2 border-t border-border/70 pt-3">
+                            {marks.map(
+                              ({ key, label, mark }) =>
+                                mark && (
+                                  <div
+                                    key={key}
+                                    className="min-w-0 rounded-lg bg-muted/25 px-2 py-1.5"
+                                  >
+                                    <dt className="text-xs text-muted-foreground">
+                                      {label}
+                                    </dt>
+                                    <dd className="mt-0.5 text-sm font-semibold [overflow-wrap:anywhere]">
+                                      {mark.status === "present" ? (
+                                        <bdi
+                                          dir="ltr"
+                                          className="font-mono tabular-nums"
+                                        >
+                                          {formatRecordedMark(mark)}
+                                        </bdi>
+                                      ) : (
+                                        tControl(`states.${mark.status}`)
+                                      )}
+                                    </dd>
+                                  </div>
+                                ),
+                            )}
+                            {outcome && (
+                              <div className="min-w-0 rounded-lg bg-primary/10 px-2 py-1.5">
+                                <dt className="text-xs text-muted-foreground">
+                                  {isEnglish ? "Total grade" : "المجموع الكلي"}
+                                </dt>
+                                <dd className="mt-0.5 text-sm font-bold text-primary">
+                                  <bdi
+                                    dir="ltr"
+                                    className="font-mono tabular-nums"
+                                  >
+                                    {outcome.percentage.toFixed(1)}%
+                                  </bdi>
+                                </dd>
+                              </div>
+                            )}
+                          </dl>
+                        )}
+                      </li>
+                    );
+                  },
+                )}
+              </ul>
+            )}
+            <div
+              className={cn(
+                "@min-[640px]/results:block @min-[640px]/results:overflow-x-auto print:block",
+                midtermOnly
+                  ? "m-3 overflow-hidden rounded-xl border border-border bg-card @min-[640px]/results:m-0 @min-[640px]/results:rounded-none @min-[640px]/results:border-0 @min-[640px]/results:bg-transparent print:m-0 print:rounded-none print:border-0"
+                  : "hidden",
+              )}
+            >
+              <table
+                className={cn(
+                  "w-full border-collapse text-start text-xs",
+                  midtermOnly &&
+                    "table-fixed @min-[640px]/results:table-auto print:table-auto",
+                )}
+              >
                 <thead>
                   <tr className="border-b border-border/80 bg-secondary/20 text-muted-foreground font-bold text-start">
-                    <th className="p-4 text-start">
+                    <th
+                      scope="col"
+                      className="px-2.5 py-2 text-start @min-[640px]/results:p-4 print:p-4"
+                    >
                       <span className="flex items-center gap-1.5">
-                        <BookOpen className="w-3.5 h-3.5 text-primary" />
-                        {isEnglish ? "Course" : "المادة والمقرر"}
+                        <BookOpen
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-primary"
+                        />
+                        {isEnglish ? "Course" : "المقرر"}
                       </span>
                     </th>
                     {showCoursework && (
@@ -660,10 +916,26 @@ export function StudentResultView({
                       </th>
                     )}
                     {showMidterm && (
-                      <th className="p-4 text-center">
+                      <th
+                        scope="col"
+                        className="w-24 px-2 py-2 text-center @min-[640px]/results:w-auto @min-[640px]/results:p-4 print:w-auto print:p-4"
+                      >
                         <span className="flex items-center justify-center gap-1.5">
-                          <FileSpreadsheet className="w-3.5 h-3.5 text-muted-foreground" />
-                          {isEnglish ? "Midterm Exam" : "الميدتيرم"}
+                          <FileSpreadsheet
+                            aria-hidden="true"
+                            className="hidden size-3.5 shrink-0 text-muted-foreground @min-[640px]/results:block print:block"
+                          />
+                          {isEnglish ? (
+                            <span>
+                              Midterm
+                              <span className="hidden @min-[640px]/results:inline print:inline">
+                                {" "}
+                                Exam
+                              </span>
+                            </span>
+                          ) : (
+                            "الميدترم"
+                          )}
                         </span>
                       </th>
                     )}
@@ -684,7 +956,13 @@ export function StudentResultView({
                         </span>
                       </th>
                     )}
-                    <th className="p-4 text-end">
+                    <th
+                      className={cn(
+                        "p-4 text-end",
+                        midtermOnly &&
+                          "hidden @min-[640px]/results:table-cell print:table-cell",
+                      )}
+                    >
                       <span className="flex items-center justify-end gap-1.5">
                         <Award className="w-3.5 h-3.5 text-primary" />
                         {isEnglish ? "Grade & Status" : "التقدير والحالة"}
@@ -693,99 +971,27 @@ export function StudentResultView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
-                  {section.groups.map((course) => {
-                    const outcome = officialCourseOutcome(course);
-                    const isPass = outcome?.passed;
-                    const isAbsent =
-                      (course.final?.status ?? course.midterm?.status) ===
-                      "absent";
-                    const isBanned =
-                      (course.final?.status ?? course.midterm?.status) ===
-                      "banned";
-
-                    let statusText = "—";
-                    let statusBadgeClass =
-                      "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30";
-
-                    if (
-                      !course.final &&
-                      course.midterm &&
-                      !isAbsent &&
-                      !isBanned
-                    ) {
-                      statusText = isEnglish
-                        ? "Midterm result"
-                        : "نتيجة الميدترم";
-                      statusBadgeClass =
-                        "bg-muted text-muted-foreground border-border";
-                    } else if (isBanned) {
-                      statusText = isEnglish ? "Banned" : "محروم";
-                      statusBadgeClass =
-                        "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30";
-                    } else if (isAbsent) {
-                      statusText = isEnglish ? "Absent" : "غائب";
-                      statusBadgeClass =
-                        "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30";
-                    } else if (
-                      course.final?.status === "incomplete" ||
-                      course.final?.status === "excused"
-                    ) {
-                      statusText = tControl(`states.${course.final.status}`);
-                      statusBadgeClass =
-                        "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30";
-                    } else if (!outcome) {
-                      statusText = tRelease("pendingResult");
-                      statusBadgeClass =
-                        "bg-muted text-muted-foreground border-border";
-                    } else if (isPass) {
-                      statusText = isEnglish ? "Pass" : "ناجح";
-                      statusBadgeClass =
-                        "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30";
-                    } else {
-                      statusText = isEnglish ? "Fail" : "راسب";
-                      statusBadgeClass =
-                        "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30";
-                    }
-
-                    const scale = calculateGradeScale(
-                      outcome?.percentage ?? 0,
-                      course.final?.status === "banned"
-                        ? "banned"
-                        : outcome && !outcome.passed
-                          ? "absent"
-                          : (course.final?.status ?? course.midterm?.status),
-                    );
-
-                    let letterColor =
-                      "bg-secondary text-foreground border-border";
-                    if (scale.letter.startsWith("A")) {
-                      letterColor =
-                        "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 font-black";
-                    } else if (scale.letter.startsWith("B")) {
-                      letterColor =
-                        "bg-teal-500/15 text-teal-600 dark:text-teal-400 border-teal-500/30 font-bold";
-                    } else if (scale.letter.startsWith("C")) {
-                      letterColor =
-                        "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 font-bold";
-                    } else if (scale.letter.startsWith("D")) {
-                      letterColor =
-                        "bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30 font-bold";
-                    } else if (scale.letter === "F" || scale.letter === "FX") {
-                      letterColor =
-                        "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30 font-black";
-                    }
-
+                  {rows.map((row) => {
+                    const {
+                      course,
+                      outcome,
+                      isPass,
+                      statusText,
+                      statusBadgeClass,
+                      letter,
+                      letterColor,
+                    } = row;
                     return (
                       <tr
                         key={`${course.academicYear}:${course.semester}:${course.courseCode}`}
                         className="hover:bg-muted/40 transition-colors text-foreground"
                       >
-                        <td className="p-4 text-start">
-                          <span className="font-bold block text-sm text-foreground">
+                        <td className="px-2.5 py-2 text-start @min-[640px]/results:p-4 print:p-4">
+                          <span className="block text-xs leading-snug font-bold text-foreground [overflow-wrap:anywhere] @min-[400px]/results:text-sm">
                             {course.courseName}
                           </span>
                           <div className="flex items-center gap-2 mt-1">
-                            <bdi className="text-[11px] font-mono text-muted-foreground font-semibold px-1.5 py-0.5 rounded bg-muted/60 border border-border/50">
+                            <bdi className="max-w-full rounded border border-border/50 bg-muted/60 px-1.5 font-mono text-[11px] font-semibold text-muted-foreground [overflow-wrap:anywhere] @min-[640px]/results:py-0.5 print:py-0.5">
                               {course.courseCode}
                             </bdi>
                             {outcome &&
@@ -807,16 +1013,17 @@ export function StudentResultView({
                           </td>
                         )}
                         {showMidterm && (
-                          <td className="p-4 text-center">
+                          <td className="px-2 py-2 text-center @min-[640px]/results:p-4 print:p-4">
                             {course.midterm ? (
                               course.midterm.status === "present" ? (
-                                <span className="inline-flex items-center justify-center font-mono font-bold text-xs text-foreground px-2.5 py-1 rounded-squircle bg-muted/50 border border-border/60">
-                                  <bdi>
-                                    {formatRecordedMark(course.midterm)}
-                                  </bdi>
-                                </span>
+                                <bdi
+                                  dir="ltr"
+                                  className="inline-block max-w-full rounded-squircle border border-primary/15 bg-primary/10 px-2 py-1 font-mono text-xs font-bold text-primary tabular-nums [overflow-wrap:anywhere] @min-[640px]/results:border-border/60 @min-[640px]/results:bg-muted/50 @min-[640px]/results:px-2.5 @min-[640px]/results:text-foreground"
+                                >
+                                  {formatRecordedMark(course.midterm)}
+                                </bdi>
                               ) : (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-squircle text-[10px] font-bold bg-rose-500/10 text-rose-600 border border-rose-500/20">
+                                <span className="inline-block max-w-full rounded-squircle border border-rose-500/20 bg-rose-500/10 px-2 py-0.5 text-xs font-bold text-rose-600 [overflow-wrap:anywhere] dark:text-rose-400 @min-[640px]/results:text-[10px]">
                                   {tControl(`states.${course.midterm.status}`)}
                                 </span>
                               )
@@ -872,19 +1079,19 @@ export function StudentResultView({
                             )}
                           </td>
                         )}
-                        <td className="p-4 text-end">
+                        <td
+                          className={cn(
+                            "p-4 text-end",
+                            midtermOnly &&
+                              "hidden @min-[640px]/results:table-cell print:table-cell",
+                          )}
+                        >
                           <div className="flex items-center justify-end gap-2">
-                            {(outcome ||
-                              course.final?.status === "incomplete" ||
-                              course.final?.status === "banned") && (
+                            {letter && (
                               <span
                                 className={`font-mono text-xs px-2.5 py-1 rounded-squircle border shadow-xs ${letterColor}`}
                               >
-                                {course.final?.status === "incomplete"
-                                  ? "IC"
-                                  : course.final?.status === "banned"
-                                    ? "FX"
-                                    : (outcome?.letterGrade ?? scale.letter)}
+                                {letter}
                               </span>
                             )}
                             <span
