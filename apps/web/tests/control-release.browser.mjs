@@ -21,10 +21,34 @@ await write('loader.cjs',`const ts=require(${JSON.stringify(requireWeb.resolve('
 await write('auth.ts',`export const useAuth=()=>{const role=new URLSearchParams(location.search).get('role');return {user:{_id:'fixture-admin',role:role?'staff':'admin',permissions:role==='visibility'?['grades.visibility.manage']:role==='editor'?['grades.write']:role==='publisher'?['grades.publish']:role==='results-manager'?['grades.visibility.manage','grades.publish']:[]}}};`);
 // Render the real panel outside Next while retaining observable navigation.
 await write('navigation.ts',`window.__controlNavigations=[];const router={push:url=>window.__controlNavigations.push(url)};export const useSearchParams=()=>new URLSearchParams(location.search);export const useRouter=()=>router;export const useParams=()=>({locale:location.pathname.includes('/ar/')?'ar':'en'});`);
-await write('api.ts',`const call=async(method,url,body)=>{const response=await fetch(url,{method,...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});const envelope=await response.json();if(!response.ok)throw Object.assign(new Error(envelope.message),{isAxiosError:true,response:{status:response.status}});return envelope;};export const getApiErrorMessage=e=>e.message;export default {get:u=>call('GET',u),post:(u,b)=>call('POST',u,b),patch:(u,b)=>call('PATCH',u,b)};`);
-const local = relative => path.join(web,relative).replaceAll('\\','/');
+const local = relative => path.join(web, relative).replaceAll('\\', '/');
+await write('api.ts', `
+  export { getApiErrorDetails, getApiErrorMessage } from ${JSON.stringify(local('src/lib/api.ts'))};
+
+  async function call(method, url, body, signal) {
+    const response = await fetch(url, {
+      method,
+      signal,
+      ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    });
+    const envelope = await response.json();
+    if (!response.ok) {
+      throw Object.assign(new Error(envelope.message), {
+        isAxiosError: true,
+        response: { status: response.status, data: { statusCode: response.status, ...envelope } },
+      });
+    }
+    return envelope;
+  }
+
+  export default {
+    get: (url, config) => call('GET', url, undefined, config?.signal),
+    post: (url, body) => call('POST', url, body),
+    patch: (url, body) => call('PATCH', url, body),
+  };
+`);
 await write('entry.tsx',`import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{QueryClient,QueryClientProvider}from'@tanstack/react-query';import{NextIntlClientProvider}from'next-intl';import{Toaster}from'sonner';import{GradeFormDialog}from'${local('src/features/grades/components/grade-form-dialog.tsx')}';import{ControlReleasePanel}from'${local('src/features/grades/components/control-release-panel.tsx')}';import{GradesPublishingModal}from'${local('src/features/grades/components/grades-publishing-modal.tsx')}';import Results from '${local('src/app/[locale]/dashboard/results/page.tsx')}';import ar from'${local('src/messages/ar.json')}';import en from'${local('src/messages/en.json')}';const locale=location.pathname.includes('/ar/')?'ar':'en';const view=new URLSearchParams(location.search).get('view');document.documentElement.dir=locale==='ar'?'rtl':'ltr';const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});function VisibilityFixture(){const [open,setOpen]=useState(true);return <><button onClick={()=>setOpen(true)}>Reopen visibility settings</button><ControlReleasePanel locale={locale}/><GradesPublishingModal open={open} onOpenChange={setOpen} isAr={locale==='ar'}/></>;}createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}><main className="max-w-6xl mx-auto p-6"><span data-testid="fixture-ready"/>{view==='form'?<GradeFormDialog open onOpenChange={()=>{}} isEditing courses={[]} onSubmit={async()=>{}} isSubmitting={false}/>:view==='visibility'?<VisibilityFixture/>:view==='student'?<Results/>:<ControlReleasePanel locale={locale}/>}</main><Toaster/></QueryClientProvider></NextIntlClientProvider>);`);
-await new Promise((resolve,reject)=>webpack({mode:'development',devtool:false,context:web,entry:path.join(output,'entry.tsx'),output:{path:output,filename:'app.js',publicPath:'/'},module:{rules:[{test:/\.tsx?$/,exclude:/node_modules/,use:path.join(output,'loader.cjs')}]},resolve:{extensions:['.tsx','.ts','.js','.jsx'],modules:[path.join(web,'node_modules'),'node_modules'],alias:{'next/navigation':path.join(output,'navigation.ts'),'@/lib/api':path.join(output,'api.ts'),'@/providers/auth-provider':path.join(output,'auth.ts'),'@':path.join(web,'src')}}},(error,stats)=>error||stats.hasErrors()?reject(error||new Error(stats.toString({all:false,errors:true}))):resolve()));
+await new Promise((resolve,reject)=>webpack({mode:'development',devtool:false,context:web,entry:path.join(output,'entry.tsx'),plugins:[new webpack.DefinePlugin({'process.env.NEXT_PUBLIC_API_URL':JSON.stringify('/api')})],output:{path:output,filename:'app.js',publicPath:'/'},module:{rules:[{test:/\.tsx?$/,exclude:/node_modules/,use:path.join(output,'loader.cjs')}]},resolve:{extensions:['.tsx','.ts','.js','.jsx'],modules:[path.join(web,'node_modules'),'node_modules'],alias:{'next/navigation':path.join(output,'navigation.ts'),'@/lib/api':path.join(output,'api.ts'),'@/providers/auth-provider':path.join(output,'auth.ts'),'@':path.join(web,'src')}}},(error,stats)=>error||stats.hasErrors()?reject(error||new Error(stats.toString({all:false,errors:true}))):resolve()));
 const css=await requireWeb('postcss')([requireWeb('@tailwindcss/postcss')({base:web})]).process(await fs.readFile(path.join(web,'src/app/globals.css'),'utf8'),{from:path.join(web,'src/app/globals.css')});
 await write('styles.css',css.css);
 const courseId='100000000000000000000001';
@@ -44,46 +68,75 @@ let policyReads=0, historyReads=0, historyUnavailable=true;
 let settings={gradesSystemOpen:false,gradesLevelBasis:'student',gradesOpenAt:'2026-11-13T08:00:00Z',gradesCloseAt:'2026-11-14T08:00:00Z',gradesPublishedLevels:['1'],gradesPublishedExamTypes:['final'],gradesVisibilityRules:[]};
 const visibilityWrites=[];
 let studentCloseAt;
+let studentResultsRevision = 0;
+let studentResultsReads = 0;
 let enabledStudentTypes;
 let absentComponent='midterm';
 let course111=false, course111Status='present', tuitionBlocked=false, resultMode='midterm';
-let studentResponseOrder='immediate';
 let emptyResults=false, missingFinal=false, zeroRecorded=false, publishedHistory=false, mixedTerms=false;
 let mobileMidtermGrade;
 const mobileCourseName={en:'Logistics, Procurement and International Supply Chain Management',ar:'إدارة اللوجستيات والمشتريات وسلاسل الإمداد الدولية'};
+function studentResultsStatus() {
+  const ended = Date.now() >= Date.parse(studentCloseAt);
+  return {
+    visibleExamTypes: enabledStudentTypes,
+    isOpen: !tuitionBlocked && !ended,
+    visibilityVersion: `${studentResultsRevision}:${tuitionBlocked}`,
+    closeAt: studentCloseAt,
+    reason: ended ? 'ended' : tuitionBlocked ? 'tuition_blocked' : undefined,
+    studentLevel: course111 ? '3' : '1',
+    isLevelPublished: !course111,
+  };
+}
+
+function studentResults() {
+  if (emptyResults) return [];
+  if(course111 && resultMode!=='midterm'){
+    const common={courseCode:'111',courseName:'Synthetic course 111',courseNameEn:'Synthetic course 111',academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true};
+    const final={...common,_id:'final-111',examType:'final',grade:course111Status==='present'?48:0,maxGrade:60,status:course111Status,officialResult:{official:course111Status!=='incomplete',total:course111Status==='present'?80:32,totalMax:100,passed:course111Status==='present',percentage:course111Status==='present'?80:32,gradePoints:course111Status==='present'?3.3:0,letterGrade:course111Status==='banned'?'FX':course111Status==='incomplete'?'IC':course111Status==='present'?'B+':'F'}};
+    if(missingFinal){final.grade=null;final.officialResult={...final.officialResult,total:null,percentage:null,gradePoints:null};}
+    if(zeroRecorded){final.grade=0;final.officialResult={...final.officialResult,total:0,percentage:0,passed:false,gradePoints:0,letterGrade:'F'};}
+    if(publishedHistory)final.historicalImport=true;
+    const marks=resultMode==='both'?[{...common,_id:'midterm-111',examType:'midterm',grade:15,maxGrade:20,status:'present'},final]:[final];
+    if(mixedTerms)marks.push({...common,_id:'new-midterm',courseCode:'NEW101',academicYear:'2027-2028',examType:'midterm',grade:10,maxGrade:20,status:'present'});
+    return marks;
+  }
+  if(course111){
+    const common={examType:'midterm',maxGrade:20,academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true};
+    const mobileSample=mobileMidtermGrade!==undefined;
+    const marks=[{...common,_id:'course111-midterm',courseCode:'111',courseName:'Synthetic course 111',courseNameAr:mobileSample?mobileCourseName.ar:'مقرر تجريبي 111',courseNameEn:mobileSample?mobileCourseName.en:'Synthetic course 111',grade:course111Status==='present'?(mobileSample?mobileMidtermGrade:5):0,status:course111Status}];
+    if(mobileSample){
+      for(const [code,name,nameAr,grade] of [
+        ['112','Principles of Microeconomics','مبادئ الاقتصاد الجزئي',14],
+        ['113','Cost Accounting','مبادئ محاسبة التكاليف',12],
+        ['114','Principles of Marketing','مبادئ التسويق',16],
+        ['115','Commercial Law','القانون التجاري',10],
+      ])marks.push({...common,_id:`course${code}-midterm`,courseCode:code,courseName:name,courseNameEn:name,courseNameAr:nameAr,grade,status:'present'});
+    }
+    return marks;
+  }
+  return [{_id:'synthetic-midterm',courseCode:'SYNTH101',courseName:'Synthetic course',courseNameEn:'Synthetic course',courseNameAr:'Synthetic course',examType:'midterm',grade:absentComponent==='midterm'?0:15,maxGrade:20,status:absentComponent==='midterm'?'absent':'present',academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true},{_id:'synthetic-final',courseCode:'SYNTH101',courseName:'Synthetic course',examType:'final',grade:absentComponent==='final'?0:55,maxGrade:60,status:absentComponent==='final'?'absent':'present',academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true}];
+}
+
 const server=http.createServer(async(req,res)=>{
   try {
     const url=new URL(req.url,'http://localhost');
-    if((url.pathname==='/students/me/results'&&studentResponseOrder==='profile-first')||(url.pathname==='/students/me/profile'&&studentResponseOrder==='results-first')) await new Promise(resolve=>setTimeout(resolve,200));
     const send=(data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(status===200?{success:true,data,timestamp:new Date().toISOString()}:data));};
-    if(url.pathname==='/students/me/results-window')return send({visibleExamTypes:enabledStudentTypes,isOpen:!tuitionBlocked&&Date.now()<Date.parse(studentCloseAt),visibilityVersion:tuitionBlocked?'tuition-blocked':'tuition-clear',closeAt:studentCloseAt,reason:Date.now()>=Date.parse(studentCloseAt)?'ended':tuitionBlocked?'tuition_blocked':undefined,studentLevel:course111?'3':'1',isLevelPublished:!course111});
-    if(url.pathname==='/students/me/results' && (tuitionBlocked||emptyResults))return send([]);
-    if(url.pathname==='/students/me/profile')return send({level:course111?'3':'1',gpa:publishedHistory?2.5:0,completedCreditHours:publishedHistory?3:0,hasAcademicResults:zeroRecorded||publishedHistory,academicWarnings:2});
-    if(url.pathname==='/students/me/results' && course111 && resultMode!=='midterm'){
-      const common={courseCode:'111',courseName:'Synthetic course 111',courseNameEn:'Synthetic course 111',academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true};
-      const final={...common,_id:'final-111',examType:'final',grade:course111Status==='present'?48:0,maxGrade:60,status:course111Status,officialResult:{official:course111Status!=='incomplete',total:course111Status==='present'?80:32,totalMax:100,passed:course111Status==='present',percentage:course111Status==='present'?80:32,gradePoints:course111Status==='present'?3.3:0,letterGrade:course111Status==='banned'?'FX':course111Status==='incomplete'?'IC':course111Status==='present'?'B+':'F'}};
-      if(missingFinal){final.grade=null;final.officialResult={...final.officialResult,total:null,percentage:null,gradePoints:null};}
-      if(zeroRecorded){final.grade=0;final.officialResult={...final.officialResult,total:0,percentage:0,passed:false,gradePoints:0,letterGrade:'F'};}
-      if(publishedHistory)final.historicalImport=true;
-      const marks=resultMode==='both'?[{...common,_id:'midterm-111',examType:'midterm',grade:15,maxGrade:20,status:'present'},final]:[final];
-      if(mixedTerms)marks.push({...common,_id:'new-midterm',courseCode:'NEW101',academicYear:'2027-2028',examType:'midterm',grade:10,maxGrade:20,status:'present'});
-      return send(marks);
+    if (url.pathname === '/students/me/results-window') return send(studentResultsStatus());
+    if (url.pathname === '/students/me/results-page') {
+      studentResultsReads++;
+      const status = studentResultsStatus();
+      return send({
+        status,
+        results: status.isOpen ? studentResults() : [],
+        academic: status.isOpen ? {
+          level: status.studentLevel,
+          gpa: publishedHistory ? 2.5 : 0,
+          completedCreditHours: publishedHistory ? 3 : 0,
+          academicWarnings: 2,
+        } : null,
+      });
     }
-    if(url.pathname==='/students/me/results' && course111){
-      const common={examType:'midterm',maxGrade:20,academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true};
-      const mobileSample=mobileMidtermGrade!==undefined;
-      const marks=[{...common,_id:'course111-midterm',courseCode:'111',courseName:'Synthetic course 111',courseNameAr:mobileSample?mobileCourseName.ar:'مقرر تجريبي 111',courseNameEn:mobileSample?mobileCourseName.en:'Synthetic course 111',grade:course111Status==='present'?(mobileSample?mobileMidtermGrade:5):0,status:course111Status}];
-      if(mobileSample){
-        for(const [code,name,nameAr,grade] of [
-          ['112','Principles of Microeconomics','مبادئ الاقتصاد الجزئي',14],
-          ['113','Cost Accounting','مبادئ محاسبة التكاليف',12],
-          ['114','Principles of Marketing','مبادئ التسويق',16],
-          ['115','Commercial Law','القانون التجاري',10],
-        ])marks.push({...common,_id:`course${code}-midterm`,courseCode:code,courseName:name,courseNameEn:name,courseNameAr:nameAr,grade,status:'present'});
-      }
-      return send(marks);
-    }
-    if(url.pathname==='/students/me/results')return send(Date.now()>=Date.parse(studentCloseAt)?[]:[{_id:'synthetic-midterm',courseCode:'SYNTH101',courseName:'Synthetic course',courseNameEn:'Synthetic course',courseNameAr:'Synthetic course',examType:'midterm',grade:absentComponent==='midterm'?0:15,maxGrade:20,status:absentComponent==='midterm'?'absent':'present',academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true},{_id:'synthetic-final',courseCode:'SYNTH101',courseName:'Synthetic course',examType:'final',grade:absentComponent==='final'?0:55,maxGrade:60,status:absentComponent==='final'?'absent':'present',academicYear:'2026-2027',semester:'first',academicLevel:'1',isPublished:true}]);
     if(url.pathname==='/admin/academic-years/options')return send({items:['2026-2027','2025-2026'],currentYear:'2026-2027',currentSemester:'first'});
     if(url.pathname==='/admin/control/courses')return send({items:catalog.map(course=>({
       ...course,rosterCount:1,components:['coursework','midterm','final'].map(key=>({key,sheetId:course.sheetId,
@@ -211,7 +264,7 @@ try{
   await page.getByRole('button',{name:en.preview,exact:true}).click();
   await page.getByRole('button',{name:en.activate,exact:true}).click();
   await confirmPublication(en);
-  await page.getByText('Release preview changed; preview again',{exact:true}).waitFor();
+  await page.getByText('Release preview changed; please click Preview Release again before activating',{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:en.activate,exact:true}).isEnabled(),false);
   await page.getByRole('button',{name:en.preview,exact:true}).click();
   await page.getByRole('status').getByText(en.newRelease,{exact:true}).waitFor();
@@ -444,10 +497,18 @@ try{
   await studentRow.getByText('55 / 60',{exact:true}).waitFor();
   await page.getByText('Results Inquiry Window Closed',{exact:true}).waitFor();
   assert.equal(await page.getByText('SYNTH101',{exact:true}).count(),0,'an already-open student page must hide cached results at the closing deadline');
-  absentComponent='final';studentCloseAt=new Date(Date.now()+8000).toISOString();
+  const readsBeforeReopen = studentResultsReads;
+  studentCloseAt = new Date(Date.now() + 120_000).toISOString();
   await page.goto(`${base}/en/dashboard/results?view=student`);
-  await page.getByRole('row').filter({hasText:'SYNTH101'}).getByText('15 / 20',{exact:true}).waitFor();
-  await page.getByRole('row').filter({hasText:'SYNTH101'}).getByText('Absent',{exact:true}).first().waitFor();
+  await studentRow.getByText('55 / 60', { exact: true }).waitFor();
+  assert.equal(studentResultsReads, readsBeforeReopen + 1);
+
+  absentComponent = 'final';
+  studentResultsRevision++;
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await studentRow.getByText('15 / 20', { exact: true }).waitFor();
+  await studentRow.getByText('Absent', { exact: true }).first().waitFor();
+  assert.equal(studentResultsReads, readsBeforeReopen + 2, 'a new publication revision reloads the results once');
   course111=true;studentCloseAt=new Date(Date.now()+180000).toISOString();
   for(const locale of ['ar','en']){
     for(const status of ['present','absent','banned']){
@@ -512,7 +573,6 @@ try{
     }
     resultMode='both';
     for(const status of ['absent','banned','incomplete']){
-      studentResponseOrder='profile-first';
       course111Status=status;
       await page.goto(`${base}/${locale}/dashboard/results?view=student`);
       const row=page.getByRole('row').filter({hasText:'111'});
@@ -525,10 +585,6 @@ try{
       if(status==='incomplete')assert.equal(await academicWarnings.count(),0,'an incomplete result must not display official academic summary cards');
       else await academicWarnings.waitFor();
     }
-    studentResponseOrder='results-first';course111Status='present';
-    await page.goto(`${base}/${locale}/dashboard/results?view=student`);
-    await page.getByRole('row').filter({hasText:'111'}).getByText('15 / 20',{exact:true}).waitFor();
-    studentResponseOrder='immediate';
   }
   for(const locale of ['en','ar']){
     resultMode='midterm';enabledStudentTypes=['midterm'];studentCloseAt=new Date(Date.now()+120000).toISOString();
@@ -628,7 +684,7 @@ try{
   await resetDialog.getByLabel('Type the course code to confirm').fill('SYNTH101');
   await resetDialog.getByLabel('Reset reason').fill('Synthetic cleanup');
   await resetDialog.getByRole('button',{name:'Confirm reset',exact:true}).click();
-  await resetDialog.getByRole('alert').getByText('Reset processing is busy. Retry shortly.',{exact:true}).waitFor();assert.equal(resets,0);
+  await resetDialog.getByRole('alert').getByText(/No course data was reset\. Wait for processing to finish, then retry/).waitFor();assert.equal(resets,0);
   await resetDialog.getByRole('button',{name:'Confirm reset',exact:true}).click();
   await resetDialog.waitFor({state:'hidden'});assert.equal(resets,1);
   await page.goto(`${base}/en/admin/grades`);
