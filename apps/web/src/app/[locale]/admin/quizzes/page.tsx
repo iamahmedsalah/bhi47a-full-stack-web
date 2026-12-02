@@ -2536,7 +2536,12 @@ function AdminQuizzesContent() {
         <TableCell className="p-4 text-end">
           <DropdownMenu.Root dir={isAr ? 'rtl' : 'ltr'}>
             <DropdownMenu.Trigger asChild>
-              <Button variant="ghost" size="sm" className="h-8 w-8 p-0 rounded-squircle">
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={isAr ? 'إجراءات الاختبار' : 'Quiz actions'}
+                className="h-8 w-8 p-0 rounded-squircle"
+              >
                 <MoreVertical className="h-4 w-4" />
               </Button>
             </DropdownMenu.Trigger>

@@ -158,6 +158,12 @@ const server = http.createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const address = `http://127.0.0.1:${server.address().port}`;
+async function openQuizEditor(page, locale = 'en') {
+  const row = page.getByRole('row').filter({ hasText: 'Release fixture' });
+  await row.getByRole('button', { name: locale === 'ar' ? 'إجراءات الاختبار' : 'Quiz actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: locale === 'ar' ? 'تعديل الاختبار' : 'Edit Quiz', exact: true }).click();
+}
+
 let browser;
 let page;
 try {
@@ -396,8 +402,7 @@ try {
   reset(-60000);settings.resultsReleaseMode = 'manual';settings.reviewReleaseMode = 'manual';
   const oldDeadline = settings.endsAt;
   await page.goto(`${address}/en/admin/quizzes`);
-  const row = page.getByRole('row').filter({ hasText: 'Release fixture' });await row.waitFor();
-  await row.locator('button').last().click();await page.getByRole('menuitem', { name: 'Edit Quiz', exact: true }).click();
+  await openQuizEditor(page);
   for (const name of ['Marks release', 'Answer review']) {
     await page.getByRole('button', { name, exact: true }).click();
     await page.getByRole('menuitemradio', { name: 'Release automatically after closing', exact: true }).click();
@@ -412,9 +417,7 @@ try {
     const foreign = await browser.newPage({ timezoneId });
     reset(); settings.endsAt = '2027-07-15T09:00:00.000Z';
     await foreign.goto(`${address}/en/admin/quizzes`);
-    const quizRow = foreign.getByRole('row').filter({ hasText: 'Release fixture' });
-    await quizRow.waitFor(); await quizRow.locator('button').last().click();
-    await foreign.getByRole('menuitem', { name: 'Edit Quiz', exact: true }).click();
+    await openQuizEditor(foreign);
     await foreign.getByRole('button', { name: /15\/07\/2027 12:00 PM/ }).click();
     await foreign.getByRole('button', { name: 'HH', exact: true }).click();
     await foreign.getByRole('option', { name: '01', exact: true }).click();
@@ -428,9 +431,7 @@ try {
   for (const locale of ['en', 'ar']) {
     reset(); settings.resultsReleaseMode = 'manual'; settings.reviewReleaseMode = 'manual';
     await page.goto(`${address}/${locale}/admin/quizzes`);
-    const quizRow = page.getByRole('row').filter({ hasText: 'Release fixture' });
-    await quizRow.waitFor(); await quizRow.locator('button').last().click();
-    await page.getByRole('menuitem', { name: locale === 'ar' ? 'تعديل الاختبار' : 'Edit Quiz', exact: true }).click();
+    await openQuizEditor(page, locale);
     const uploaded = [{ ...base.questions[0], id: 'import-q1', correctOptionIndex: 1 }, { ...base.questions[0], id: 'import-q2', text: 'Second imported question' }];
     importResult = { questions: uploaded, errors: [], validCount: 2, totalRows: 2 };
     const file = { name: 'questions.csv', mimeType: 'text/csv', buffer: Buffer.from('fixture') };

@@ -394,7 +394,7 @@ function AdminLoginContent() {
           </div>
 
           <NextImage unoptimized
-            src="https://res.cloudinary.com/dkocrxpu4/image/upload/v1770685642/logo_k8bbtk.webp"
+            src="https://res.cloudinary.com/dkocrxpu4/image/upload/w_144,h_144,c_limit,f_auto,q_auto/v1770685642/logo_k8bbtk.webp"
             alt="Institute Logo"
             width={144}
             height={144}
