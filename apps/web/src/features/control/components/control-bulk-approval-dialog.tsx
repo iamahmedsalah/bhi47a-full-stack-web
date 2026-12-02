@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslations } from "next-intl";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import {
   CONTROL_COMPONENT_KEYS,
@@ -44,6 +45,8 @@ import {
   type BulkApprovalResultRow,
 } from "../api";
 
+import { ControlReviewCounts } from "./control-review-counts";
+
 const labels = {
   coursework: ["أعمال السنة", "Coursework"],
   midterm: ["الميدتيرم", "Midterm"],
@@ -57,9 +60,11 @@ const labels = {
     "Sheet is not pending approval",
   ],
   RESULT_INCOMPLETE: [
-    "الدرجات غير مكتملة أو تحتاج مراجعة",
-    "Marks are incomplete or need review",
+    "فعّل السماح بالدرجات غير المرصودة وأعد المعاينة",
+    "Allow unentered marks and preview again",
   ],
+  CONTROL_EMPTY_ROSTER: ["لا يوجد طلبة مسجلون", "No registered students"],
+  CONTROL_INVALID_MARKS: ["درجات غير صالحة", "Invalid marks"],
   ATTEMPT_REVIEW_REQUIRED: [
     "راجع مقارنة المحاولات من داخل الكشف",
     "Review previous attempts in the sheet",
@@ -125,6 +130,7 @@ export function ControlBulkApprovalDialog({
   onClose: () => void;
 }) {
   const isAr = locale === "ar";
+  const t = useTranslations("control");
   const dir = isAr ? "rtl" : "ltr";
   const text = (key: string) =>
     (labels[key as keyof typeof labels] ?? labels.APPROVAL_FAILED)[
@@ -143,6 +149,7 @@ export function ControlBulkApprovalDialog({
   const [search, setSearch] = useState("");
   const [level, setLevel] = useState("all");
   const [reason, setReason] = useState("");
+  const [allowMissing, setAllowMissing] = useState(false);
   const queryClient = useQueryClient();
   const courses = useQuery({
     queryKey: controlKeys.courses(term.academicYear, term.semester),
@@ -176,6 +183,7 @@ export function ControlBulkApprovalDialog({
             ...term,
             courseIds: ids,
             components,
+            allowMissing,
           })),
         );
       }
@@ -197,6 +205,7 @@ export function ControlBulkApprovalDialog({
             ...(await approveControlBulkSheets({
               sheets,
               reason: reason.trim() || undefined,
+              allowMissing,
             })),
           );
         } catch {
@@ -262,13 +271,16 @@ export function ControlBulkApprovalDialog({
                       key={`${row.courseId}:${row.component}`}
                       className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-secondary/20 p-3 text-sm"
                     >
-                      <div>
+                      <div className="min-w-0 space-y-1 wrap-anywhere">
                         <bdi>
                           {courseNames.get(row.courseId) ?? row.courseId}
                         </bdi>
                         <span className="ms-2 text-muted-foreground">
                           {text(row.component)}
                         </span>
+                        <ControlReviewCounts
+                          summary={outcome?.reviewSummary ?? row.reviewSummary}
+                        />
                       </div>
                       <Badge variant={failure ? "outline" : "success"}>
                         {failure
@@ -445,6 +457,22 @@ export function ControlBulkApprovalDialog({
                   </div>
                 )}
               </div>
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-muted/20 p-3">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={allowMissing}
+                  disabled={busy}
+                  onCheckedChange={(checked) => setAllowMissing(checked === true)}
+                />
+                <span className="space-y-1 text-sm">
+                  <span className="block font-medium">
+                    {t("bulkApproveAllowMissing")}
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    {t("bulkMissingHint")}
+                  </span>
+                </span>
+              </label>
               <div className="space-y-2">
                 <Label htmlFor="bulk-approval-note">
                   {isAr

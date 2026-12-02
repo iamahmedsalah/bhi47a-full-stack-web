@@ -1,4 +1,5 @@
 import { attemptConflict } from './utils/attempt-errors.util';
+import { getCancelledControlStudents } from './utils/control-roster.util';
 import { ConflictException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Types } from 'mongoose';
@@ -65,18 +66,25 @@ export class ControlAttemptStore {
           academicYear: scope.academicYear,
           semester: scope.semester,
           status: 'approved',
-          courses: scope.courseCode,
+          courses: { $in: [scope.courseCode.toUpperCase(), scope.courseCode] },
         },
         { session, projection: { studentId: 1 } },
       )
       .limit(10001)
       .toArray();
-    const ids = [
+    const registered = [
       ...new Map(
         registrations.map((r) => [String(r.studentId), r.studentId]),
       ).values(),
     ];
-    if (ids.length > 10000) throw attemptConflict('ATTEMPT_SCOPE_TOO_LARGE');
+    if (registered.length > 10000)
+      throw attemptConflict('ATTEMPT_SCOPE_TOO_LARGE');
+    const cancelled = await getCancelledControlStudents(
+      this.connection,
+      registered,
+      session,
+    );
+    const ids = registered.filter((id) => !cancelled.has(String(id)));
     const marks = ids.length
       ? await this.collection('Grade', 'grades')
           .find(

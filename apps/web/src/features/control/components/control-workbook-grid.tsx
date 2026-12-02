@@ -1387,12 +1387,15 @@ export function ControlWorkbookGrid({
           }
         }
         const latest = await getControlSheet(sheet.id);
-        await reviewControlSheet(sheet.id, {
+        const updated = await reviewControlSheet(sheet.id, {
           action: transitionAction,
           ...attemptReview,
           expectedRevision: latest.sheet.revision,
           allowMissing: readiness.total > readiness.entered,
         });
+        const excluded = updated.reviewSummary?.excludedCount ?? 0;
+        if (excluded > 0)
+          toast.warning(t("reviewExcludedNotice", { count: excluded }));
       }
       setAction(null);
       await refresh();

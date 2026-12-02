@@ -102,7 +102,17 @@ export interface ControlPartialCandidatesResponse {
   candidates: ControlPartialCandidate[];
 }
 
+export interface ControlReviewSummary {
+  rosterSize: number;
+  enteredCount: number;
+  missingCount: number;
+  deferredCount: number;
+  invalidCount: number;
+  excludedCount: number;
+}
+
 export interface ControlSheetDetails {
+  reviewSummary?: ControlReviewSummary;
   sheet: {
     id: string;
     slug?: string;

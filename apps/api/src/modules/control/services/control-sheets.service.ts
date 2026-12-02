@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { StudentProfile } from '../../students/schemas/student-profile.schema';
+import { getCancelledControlStudents } from '../utils/control-roster.util';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import type { ClientSession } from 'mongoose';
@@ -1306,18 +1307,12 @@ export class ControlSheetsService {
       .lean();
     const roster = new Set(rows.map((r) => String(r.studentId)));
     if (!includeArchived && roster.size) {
-      const archived =
-        (await this.registrationModel.db?.db
-          ?.collection<StudentProfile>('student_profiles')
-          .find(
-            {
-              userId: { $in: rows.map((row) => row.studentId) },
-              officialEnrollmentStatus: 'CANCELLED',
-            },
-            { session, projection: { userId: 1 } },
-          )
-          .toArray()) ?? [];
-      for (const student of archived) roster.delete(String(student.userId));
+      const cancelled = await getCancelledControlStudents(
+        this.registrationModel.db,
+        rows.map(({ studentId }) => studentId),
+        session,
+      );
+      for (const id of cancelled) roster.delete(id);
     }
     return roster;
   }

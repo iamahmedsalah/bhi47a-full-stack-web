@@ -50,10 +50,28 @@ import { GradingSchemeService } from './grading-scheme.service';
 import { toControlEntry } from '../utils/control-entry.util';
 import type {
   BulkApproveControlSheetsDto,
-  BulkLockControlSheetsDto,
+  PreviewBulkControlApprovalDto,
   GradeChangeDto,
   ReviewSheetDto,
 } from '../dto/control.dto';
+
+export interface ReviewSummary {
+  rosterSize: number;
+  enteredCount: number;
+  missingCount: number;
+  deferredCount: number;
+  invalidCount: number;
+  excludedCount: number;
+}
+
+class ReviewReadinessConflict extends ConflictException {
+  constructor(
+    code: string,
+    readonly summary: ReviewSummary,
+  ) {
+    super({ message: code, code, details: summary });
+  }
+}
 
 const STATUS_ARABIC_LABELS: Record<string, string> = {
   present: 'حاضر',
@@ -453,7 +471,7 @@ export class ControlWorkbookService {
 
   async previewBulkApproval(
     user: AuthenticatedUser,
-    dto: BulkLockControlSheetsDto,
+    dto: PreviewBulkControlApprovalDto,
   ) {
     this.assertBulkApprovalAccess(user);
     const courseIds = [...new Set(dto.courseIds.map((id) => id.toLowerCase()))];
@@ -487,18 +505,31 @@ export class ControlWorkbookService {
         const sheetId = String(sheet._id);
         const expectedRevision = sheet.revision ?? 0;
         try {
-          await this.reviewTransition(
+          const reviewSummary = await this.reviewTransition(
             user,
             sheetId,
-            { action: 'APPROVE', expectedRevision },
+            {
+              action: 'APPROVE',
+              expectedRevision,
+              allowMissing: dto.allowMissing,
+            },
             'preview',
           );
-          rows.push({ courseId, component, sheetId, expectedRevision });
+          rows.push({
+            courseId,
+            component,
+            sheetId,
+            expectedRevision,
+            reviewSummary,
+          });
         } catch (error) {
           rows.push({
             courseId,
             component,
             reason: this.bulkApprovalFailure(error),
+            ...(error instanceof ReviewReadinessConflict
+              ? { reviewSummary: error.summary }
+              : {}),
           });
         }
       }
@@ -508,26 +539,38 @@ export class ControlWorkbookService {
 
   async bulkApprove(user: AuthenticatedUser, dto: BulkApproveControlSheetsDto) {
     this.assertBulkApprovalAccess(user);
-    const results: { sheetId: string; approved: boolean; reason?: string }[] =
-      [];
+    const results: {
+      sheetId: string;
+      approved: boolean;
+      reason?: string;
+      reviewSummary?: ReviewSummary;
+    }[] = [];
     const seen = new Set<string>();
     for (const { sheetId, expectedRevision } of dto.sheets) {
       const id = sheetId.toLowerCase();
       if (seen.has(id)) continue;
       seen.add(id);
       try {
-        await this.reviewTransition(
+        const reviewSummary = await this.reviewTransition(
           user,
           id,
-          { action: 'APPROVE', expectedRevision, reason: dto.reason?.trim() },
+          {
+            action: 'APPROVE',
+            expectedRevision,
+            reason: dto.reason?.trim(),
+            allowMissing: dto.allowMissing,
+          },
           'bulk',
         );
-        results.push({ sheetId: id, approved: true });
+        results.push({ sheetId: id, approved: true, reviewSummary });
       } catch (error) {
         results.push({
           sheetId: id,
           approved: false,
           reason: this.bulkApprovalFailure(error),
+          ...(error instanceof ReviewReadinessConflict
+            ? { reviewSummary: error.summary }
+            : {}),
         });
       }
     }
@@ -535,8 +578,14 @@ export class ControlWorkbookService {
   }
 
   async review(user: AuthenticatedUser, sheetId: string, dto: ReviewSheetDto) {
-    await this.reviewTransition(user, sheetId, dto, 'single');
-    return this.sheetService.getSheet(user, sheetId);
+    const reviewSummary = await this.reviewTransition(
+      user,
+      sheetId,
+      dto,
+      'single',
+    );
+    const detail = await this.sheetService.getSheet(user, sheetId);
+    return { ...detail, reviewSummary };
   }
 
   private async reviewTransition(
@@ -544,7 +593,7 @@ export class ControlWorkbookService {
     sheetId: string,
     dto: ReviewSheetDto,
     mode: 'single' | 'preview' | 'bulk',
-  ): Promise<void> {
+  ): Promise<ReviewSummary | undefined> {
     const { sheet: targetSheet, course } =
       await this.sheetService.requireSheetInScope(user, sheetId);
     const requiredPermission = {
@@ -567,7 +616,7 @@ export class ControlWorkbookService {
     const resolvedSheetId = String(targetSheet?._id ?? sheetId);
     const session = await this.sheets.db.startSession();
     try {
-      await session.withTransaction(async () => {
+      return await session.withTransaction(async () => {
         const sheet = await this.sheets
           .findById(resolvedSheetId)
           .session(session)
@@ -644,7 +693,8 @@ export class ControlWorkbookService {
         )!;
         if (mode !== 'single' && !component?.enabled)
           throw new ConflictException('COMPONENT_DISABLED');
-        const enteredIds = new Set(docs.map((d) => String(d.studentId)));
+        const rosterDocs = docs.filter((d) => roster.has(String(d.studentId)));
+        const enteredIds = new Set(rosterDocs.map((d) => String(d.studentId)));
         const missingIds = [...roster].filter((id) => !enteredIds.has(id));
         // A financial hold is not an exam status or a zero mark. Only missing
         // exam entries may be deferred; existing marks still need validation.
@@ -671,7 +721,7 @@ export class ControlWorkbookService {
               roster: [...roster].sort(),
               scheme,
               tuitionDeferredStudentIds,
-              marks: docs.map((d) => [
+              marks: rosterDocs.map((d) => [
                 String(d.studentId),
                 d.grade,
                 d.status,
@@ -682,10 +732,8 @@ export class ControlWorkbookService {
             }),
           )
           .digest('hex');
+        let reviewSummary: ReviewSummary | undefined;
         if (['SUBMIT', 'SUBMIT_APPROVAL', 'APPROVE'].includes(dto.action)) {
-          const rosterDocs = docs.filter((d) =>
-            roster.has(String(d.studentId)),
-          );
           const invalidRosterDocs = rosterDocs.filter(
             (d) =>
               d.maxGrade !== component.max ||
@@ -695,26 +743,32 @@ export class ControlWorkbookService {
           const missingCount = missingIds.filter(
             (id) => !deferredIds.has(id),
           ).length;
-          if (
-            !roster.size ||
-            docs.length !== rosterDocs.length ||
-            (missingCount > 0 && dto.allowMissing !== true) ||
-            invalidRosterDocs.length > 0
-          )
-            throw new ConflictException({
-              message: 'RESULT_INCOMPLETE',
-              code: 'RESULT_INCOMPLETE',
-              details: {
-                rosterSize: roster.size,
-                enteredCount: rosterDocs.length,
-                missingCount,
-                deferredCount: deferredIds.size,
-                invalidCount: invalidRosterDocs.length,
-              },
-            });
+          reviewSummary = {
+            rosterSize: roster.size,
+            enteredCount: enteredIds.size,
+            missingCount,
+            deferredCount: deferredIds.size,
+            invalidCount: invalidRosterDocs.length,
+            excludedCount: docs.length - rosterDocs.length,
+          };
+          if (!roster.size)
+            throw new ReviewReadinessConflict(
+              'CONTROL_EMPTY_ROSTER',
+              reviewSummary,
+            );
+          if (invalidRosterDocs.length > 0)
+            throw new ReviewReadinessConflict(
+              'CONTROL_INVALID_MARKS',
+              reviewSummary,
+            );
+          if (missingCount > 0 && dto.allowMissing !== true)
+            throw new ReviewReadinessConflict(
+              'RESULT_INCOMPLETE',
+              reviewSummary,
+            );
           if (
             sheet.component === 'coursework' &&
-            docs.some(
+            rosterDocs.some(
               (d) =>
                 !d.carriedFrom &&
                 !(CONTROL_SCORELESS_STATES as readonly string[]).includes(
@@ -750,7 +804,7 @@ export class ControlWorkbookService {
               (await this.attempts.requiresApprovalReview(sheet, session))
             )
               throw new ConflictException('ATTEMPT_REVIEW_REQUIRED');
-            return;
+            return reviewSummary;
           }
           if (sheet.component === 'final')
             await this.attempts.approve(
@@ -762,7 +816,7 @@ export class ControlWorkbookService {
               session,
             );
           await this.grades.updateMany(
-            { _id: { $in: docs.map((d) => d._id) } },
+            { _id: { $in: rosterDocs.map((d) => d._id) } },
             [
               {
                 $set: {
@@ -864,12 +918,14 @@ export class ControlWorkbookService {
                 digest,
                 tuitionDeferredStudentIds,
                 unenteredStudentIds: [...missingIds].sort(),
+                ...(reviewSummary ? { reviewSummary } : {}),
               },
               reason: dto.reason,
             },
           ],
           { session },
         );
+        return reviewSummary;
       });
     } finally {
       await session.endSession();

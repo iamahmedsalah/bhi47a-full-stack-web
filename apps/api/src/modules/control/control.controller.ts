@@ -45,6 +45,7 @@ import {
   ApplyChangesDto,
   BulkLockControlSheetsDto,
   BulkApproveControlSheetsDto,
+  PreviewBulkControlApprovalDto,
   ControlAuditQueryDto,
   ControlEntriesQueryDto,
   ControlTermQueryDto,
@@ -208,7 +209,7 @@ export class ControlController {
   @Post('sheets/bulk-approve/preview')
   previewBulkApproval(
     @CurrentUser() user: AuthenticatedUser,
-    @Body() dto: BulkLockControlSheetsDto,
+    @Body() dto: PreviewBulkControlApprovalDto,
   ) {
     return this.workbook.previewBulkApproval(user, dto);
   }

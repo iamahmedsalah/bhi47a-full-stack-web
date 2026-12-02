@@ -612,7 +612,7 @@ describe('Control real replica-set persistence, approval and Grades visibility',
       independentApprover,
       selection,
     );
-    expect(preview.rows).toEqual([
+    expect(preview.rows).toMatchObject([
       {
         courseId: String(courseId),
         component: 'midterm',
@@ -629,7 +629,7 @@ describe('Control real replica-set persistence, approval and Grades visibility',
       ],
       reason: 'Independent approval',
     });
-    expect(approval.results).toEqual([
+    expect(approval.results).toMatchObject([
       { sheetId: detail.sheet.id, approved: true },
     ]);
     windowOpen = true;
@@ -1504,12 +1504,13 @@ describe('Control real replica-set persistence, approval and Grades visibility',
   });
 
   it.each([true, false])(
-    'approves confirmed blank exams and publishes complete students (financial hold: %s)',
+    'approves confirmed blank exams and publishes complete registered students (financial hold: %s)',
     async (financialHold) => {
       const id = new Types.ObjectId();
       const code = 'HOLD-' + randomUUID().slice(0, 8).toUpperCase();
       const entered = new Types.ObjectId(),
-        held = new Types.ObjectId();
+        held = new Types.ObjectId(),
+        cancelled = new Types.ObjectId();
       await connection.models.Course.collection.insertOne({
         _id: id,
         code,
@@ -1521,7 +1522,7 @@ describe('Control real replica-set persistence, approval and Grades visibility',
         creditHours: 3,
       });
       await connection.models.User.collection.insertMany(
-        [entered, held].map((studentId, i) => ({
+        [entered, held, cancelled].map((studentId, i) => ({
           _id: studentId,
           name: 'Hold fixture ' + i,
           studentCode: code + i,
@@ -1530,7 +1531,7 @@ describe('Control real replica-set persistence, approval and Grades visibility',
         })),
       );
       await connection.models.CourseRegistration.collection.insertMany(
-        [entered, held].map((studentId) => ({
+        [entered, held, cancelled].map((studentId) => ({
           studentId,
           courses: [code],
           academicYear: year,
@@ -1538,11 +1539,14 @@ describe('Control real replica-set persistence, approval and Grades visibility',
           status: 'approved',
         })),
       );
-      await connection.models.StudentProfile.collection.insertOne({
-        userId: held,
-        isBlocked: financialHold,
-        tuitionFeesStatus: financialHold ? 'unpaid' : 'paid',
-      });
+      await connection.models.StudentProfile.collection.insertMany([
+        {
+          userId: held,
+          isBlocked: financialHold,
+          tuitionFeesStatus: financialHold ? 'unpaid' : 'paid',
+        },
+        { userId: cancelled, officialEnrollmentStatus: 'CANCELLED' },
+      ]);
       await gradeModel.collection.insertMany(
         (['coursework', 'midterm', 'final'] as const).flatMap((component) =>
           [entered, held]
@@ -1580,6 +1584,21 @@ describe('Control real replica-set persistence, approval and Grades visibility',
             })),
         ),
       );
+      await gradeModel.collection.insertOne({
+        studentId: cancelled,
+        studentCode: code + '2',
+        courseId: id,
+        courseCode: code,
+        academicYear: year,
+        semester: 'first',
+        examType: 'midterm',
+        grade: 25,
+        maxGrade: 30,
+        status: 'present',
+        rev: 1,
+        controlManaged: true,
+        isPublished: false,
+      });
       for (const component of ['coursework', 'midterm', 'final'] as const) {
         let detail = await sheets.openSheet(actor, {
           courseId: String(id),
@@ -1587,12 +1606,45 @@ describe('Control real replica-set persistence, approval and Grades visibility',
           semester: 'first',
           component,
         });
-        for (const action of ['SUBMIT', 'SUBMIT_APPROVAL', 'APPROVE'] as const)
-          detail = await workbook.review(actor, detail.sheet.id, {
+        for (const action of ['SUBMIT', 'SUBMIT_APPROVAL'] as const) {
+          const reviewed = await workbook.review(actor, detail.sheet.id, {
             action,
             expectedRevision: detail.sheet.revision,
             allowMissing: true,
           });
+          expect(reviewed.reviewSummary?.excludedCount).toBe(
+            component === 'midterm' ? 1 : 0,
+          );
+          detail = reviewed;
+        }
+        const selection = {
+          academicYear: year,
+          semester: 'first' as const,
+          courseIds: [String(id)],
+          components: [component],
+        };
+        if (!financialHold && component === 'midterm') {
+          const blocked = await workbook.previewBulkApproval(actor, selection);
+          expect(blocked.rows[0]).toMatchObject({
+            reason: 'RESULT_INCOMPLETE',
+            reviewSummary: { missingCount: 1, excludedCount: 1 },
+          });
+        }
+        const ready = await workbook.previewBulkApproval(actor, {
+          ...selection,
+          allowMissing: true,
+        });
+        expect(ready.rows[0]).toMatchObject({ sheetId: detail.sheet.id });
+        const bulk = await workbook.bulkApprove(actor, {
+          sheets: [
+            {
+              sheetId: detail.sheet.id,
+              expectedRevision: detail.sheet.revision,
+            },
+          ],
+          allowMissing: true,
+        });
+        expect(bulk.results[0]).toMatchObject({ approved: true });
         const snapshot = await connection.models.ControlSheet.findById(
           detail.sheet.id,
         ).lean<{
@@ -1637,6 +1689,17 @@ describe('Control real replica-set persistence, approval and Grades visibility',
       expect(release?.results).toHaveLength(1);
       expect(String(release?.results[0].studentId)).toBe(String(entered));
       expect(release?.results[0].result.total).toBe(80);
+      expect(
+        release?.marks.every(
+          (mark: { studentId: Types.ObjectId }) =>
+            String(mark.studentId) !== String(cancelled),
+        ),
+      ).toBe(true);
+      const excludedMark = await gradeModel
+        .findOne({ courseId: id, studentId: cancelled })
+        .lean();
+      expect(excludedMark).toMatchObject({ grade: 25, isPublished: false });
+      expect(excludedMark?.controlApprovedRev).toBeUndefined();
       expect(
         (await grades.previewControlRelease(scope)).sheets[0].students,
       ).toBe(1);

@@ -17,8 +17,17 @@ await fs.mkdir(output, { recursive: true });
 const write = (name, source) => fs.writeFile(path.join(output, name), source);
 await write('loader.cjs', `const ts=require(${JSON.stringify(requireWeb.resolve('typescript'))});module.exports=source=>ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,esModuleInterop:true}}).outputText;`);
 await write('navigation.ts', `import {useSyncExternalStore} from 'react';const subscribe=fn=>{window.addEventListener('popstate',fn);return()=>window.removeEventListener('popstate',fn);};const nativeReplace=history.replaceState.bind(history);history.replaceState=(...args)=>{nativeReplace(...args);window.dispatchEvent(new PopStateEvent('popstate'));};const router={push:url=>{location.href=url;},replace:url=>{window.__serverNavigations=(window.__serverNavigations||0)+1;history.replaceState(null,'',url);window.dispatchEvent(new PopStateEvent('popstate'));}};export const useRouter=()=>router;export const usePathname=()=>location.pathname;export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(subscribe,()=>location.search));`);
-await write('api.ts', `const call=async(method,url,body,config)=>{const target=new URL(url,location.origin);for(const [k,v] of Object.entries(config?.params??{}))target.searchParams.set(k,String(v));const r=await fetch(target,{method,...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});if(!r.ok){const error=await r.json();throw Object.assign(new Error(error.message),error);}return config?.responseType==='blob'?r.blob():{success:true,data:await r.json(),timestamp:new Date().toISOString()};};export const getApiErrorDetails=e=>({code:e.code,message:e.message});export const getApiErrorMessage=e=>e.message;export default {get:(u,c)=>call('GET',u,null,c),post:(u,b)=>call('POST',u,b),patch:(u,b)=>call('PATCH',u,b),put:(u,b)=>call('PUT',u,b)};`);
-await write('entry.tsx', `import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {NextIntlClientProvider} from 'next-intl';import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';import {Toaster} from 'sonner';import {ControlWorkbookGrid} from '${path.join(web, 'src/features/control/components/control-workbook-grid.tsx').replaceAll('\\','/')}';import {controlKeys,controlSheetOptions,lockControlSheet,unlockControlSheet} from '${path.join(web,'src/features/control/api.ts').replaceAll('\\','/')}';import ar from '${path.join(web,'src/messages/ar.json').replaceAll('\\','/')}';import en from '${path.join(web,'src/messages/en.json').replaceAll('\\','/')}';const locale=location.pathname.split('/')[1];const id=location.pathname.split('/').at(-1);const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});function App(){const [search,setSearch]=useState('');const [show,setShow]=useState(true);const {data,refetch}=useQuery(controlSheetOptions(id,'fixture-user',client));const isUnlocker=new URLSearchParams(location.search).has('unlocker');async function toggleLock(){if(data.sheet.locked){await unlockControlSheet(id);await refetch();}else{client.setQueryData(controlKeys.sheet(id),await lockControlSheet(id));}}return data?<main className="p-6"><h1 className="text-2xl mb-5">{locale==='ar'?'دفتر درجات الكنترول':'Control grade workbook'}</h1><button onClick={()=>setShow(!show)}>Toggle fixture editor</button>{show&&<ControlWorkbookGrid principalId="fixture-user" sheetDetails={{...data,capabilities:{...data.capabilities,canUnlock:isUnlocker&&data.sheet.locked}}} locale={locale} search={search} onSearchChange={setSearch} onOpenScheme={()=>{}} onOpenSheetAudit={()=>{}} onOpenRowAudit={()=>{}} onLockToggleRequest={toggleLock}/>}</main>:null}document.documentElement.dir=locale==='ar'?'rtl':'ltr';createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}><App/><Toaster/></QueryClientProvider></NextIntlClientProvider>);`);
+await write('api.ts', `const call=async(method,url,body,config)=>{const target=new URL(url,location.origin);for(const [k,v] of Object.entries(config?.params??{}))target.searchParams.set(k,String(v));const r=await fetch(target,{method,...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});if(!r.ok){const error=await r.json();throw Object.assign(new Error(error.message),error);}return config?.responseType==='blob'?r.blob():{success:true,data:await r.json(),timestamp:new Date().toISOString()};};export const getApiErrorDetails=e=>({code:e.code,message:e.message,statusCode:e.statusCode,details:e.details});export const getApiErrorMessage=e=>e.message;export default {get:(u,c)=>call('GET',u,null,c),post:(u,b)=>call('POST',u,b),patch:(u,b)=>call('PATCH',u,b),put:(u,b)=>call('PUT',u,b)};`);
+const bulkCourses = [
+  ['one', '111', 'Innovative Thinking', 'التفكير الابتكاري', 'APPROVED'],
+  ['two', '112', 'Economics', 'الاقتصاد', 'IN_REVIEW'],
+  ['three', '113', 'Management', 'الإدارة', 'IN_REVIEW'],
+  ['four', '114', 'Accounting', 'المحاسبة', 'IN_REVIEW'],
+].map(([courseId, code, name, nameAr, workflowState]) => ({
+  courseId, code, name, nameAr,
+  components: [{ key: 'midterm', sheetId: 'bulk-' + courseId, workflowState }],
+}));
+await write('entry.tsx', `import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {NextIntlClientProvider} from 'next-intl';import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';import {Toaster} from 'sonner';import {ControlBulkSubmitDialog} from '${path.join(web, 'src/features/control/components/control-bulk-submit-dialog.tsx').replaceAll('\\','/')}';import {ControlWorkbookGrid} from '${path.join(web, 'src/features/control/components/control-workbook-grid.tsx').replaceAll('\\','/')}';import {controlKeys,controlSheetOptions,lockControlSheet,unlockControlSheet} from '${path.join(web,'src/features/control/api.ts').replaceAll('\\','/')}';import ar from '${path.join(web,'src/messages/ar.json').replaceAll('\\','/')}';import en from '${path.join(web,'src/messages/en.json').replaceAll('\\','/')}';const locale=location.pathname.split('/')[1];const id=location.pathname.split('/').at(-1);const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});function App(){const [search,setSearch]=useState('');const [show,setShow]=useState(true);const {data,refetch}=useQuery(controlSheetOptions(id,'fixture-user',client));const isUnlocker=new URLSearchParams(location.search).has('unlocker');async function toggleLock(){if(data.sheet.locked){await unlockControlSheet(id);await refetch();}else{client.setQueryData(controlKeys.sheet(id),await lockControlSheet(id));}}return data?<main className="p-6"><h1 className="text-2xl mb-5">{locale==='ar'?'دفتر درجات الكنترول':'Control grade workbook'}</h1><button onClick={()=>setShow(!show)}>Toggle fixture editor</button>{show&&<ControlWorkbookGrid principalId="fixture-user" sheetDetails={{...data,capabilities:{...data.capabilities,canUnlock:isUnlocker&&data.sheet.locked}}} locale={locale} search={search} onSearchChange={setSearch} onOpenScheme={()=>{}} onOpenSheetAudit={()=>{}} onOpenRowAudit={()=>{}} onLockToggleRequest={toggleLock}/>}</main>:null}document.documentElement.dir=locale==='ar'?'rtl':'ltr';createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}>{id==='bulk-fixture'?<ControlBulkSubmitDialog locale={locale} action="SUBMIT_APPROVAL" component="midterm" courses={${JSON.stringify(bulkCourses)}} onClose={()=>{}}/>:<App/>}<Toaster/></QueryClientProvider></NextIntlClientProvider>);`);
 await new Promise((resolve, reject) => webpack({ mode: 'development', devtool: false, context: web,
   entry: path.join(output, 'entry.tsx'), output: { path: output, filename: 'app.js', publicPath: '/' },
   module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: path.join(output, 'loader.cjs') }] },
@@ -43,9 +52,31 @@ let workbookReads=0;
 let checkpointEnabled=false;
 let bulkSpecialStatesAllowed=true;
 const checkpoints=new Map();
+const bulkStates = new Map();
+const bulkPosts = [];
+const bulkSummary = { rosterSize: 10, enteredCount: 6, missingCount: 4, deferredCount: 0, invalidCount: 0, excludedCount: 2 };
 const server = http.createServer(async (req,res)=>{
   try {
     const url=new URL(req.url,'http://localhost');
+    const bulkSheet = url.pathname.match(/^\/admin\/control\/sheets\/(bulk-\w+)(?:\/review)?$/)?.[1];
+    if (bulkSheet) {
+      res.setHeader('Content-Type', 'application/json');
+      const sheet = bulkStates.get(bulkSheet) ?? { revision: 2, workflowState: 'IN_REVIEW', locked: false };
+      if (req.method === 'GET') return res.end(JSON.stringify({ sheet, capabilities: { canSubmitApproval: true } }));
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const request = JSON.parse(Buffer.concat(chunks).toString());
+      assert.equal(request.action, 'SUBMIT_APPROVAL');
+      assert.equal(request.expectedRevision, sheet.revision);
+      bulkPosts.push({ id: bulkSheet, allowMissing: request.allowMissing });
+      if (bulkSheet === 'bulk-two' && !request.allowMissing) {
+        res.statusCode = 409;
+        return res.end(JSON.stringify({ code: 'RESULT_INCOMPLETE', statusCode: 409, details: bulkSummary }));
+      }
+      bulkStates.set(bulkSheet, { ...sheet, workflowState: 'PENDING_APPROVAL', revision: 3 });
+      if (bulkSheet === 'bulk-four') return res.destroy();
+      return res.end(JSON.stringify({ reviewSummary: bulkSheet === 'bulk-two' ? bulkSummary : undefined }));
+    }
     if(url.pathname.startsWith('/admin/control/')) {
       if(url.pathname.endsWith('/template')||url.pathname.endsWith('/report')){downloadRequests.push({path:url.pathname,...Object.fromEntries(url.searchParams)});res.setHeader('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');return res.end(Buffer.from('synthetic workbook; real XLSX tested at API'));}
       res.setHeader('Content-Type','application/json');
@@ -95,6 +126,44 @@ const server = http.createServer(async (req,res)=>{
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const base=`http://127.0.0.1:${server.address().port}`;
+
+async function assertBulkSheetSubmission(browser) {
+  for (const locale of ['ar', 'en']) {
+    const ar = locale === 'ar';
+    const label = (english, arabic) => ar ? arabic : english;
+    const pane = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    bulkStates.clear();
+    bulkPosts.length = 0;
+    try {
+      await pane.goto(`${base}/${locale}/admin/control/bulk-fixture`);
+      const dialog = pane.getByRole('dialog');
+      const approved = dialog.getByRole('listitem').filter({ hasText: label('Innovative Thinking', 'التفكير الابتكاري') });
+      await approved.getByText(label('Skipped', 'تم التخطي'), { exact: true }).waitFor();
+      await approved.getByText(label('The sheet is already approved.', 'الكشف معتمد بالفعل.')).waitFor();
+      await dialog.getByRole('button', { name: label('Send for approval (3)', 'إرسال للاعتماد (3)') }).click();
+      const missing = dialog.getByRole('listitem').filter({ hasText: label('Economics', 'الاقتصاد') });
+      await missing.getByText(label('Unentered: 4', 'غير مرصود: 4')).waitFor();
+      await dialog.getByText(label('The sheet has already reached the requested stage.', 'الكشف وصل بالفعل للمرحلة المطلوبة.')).waitFor();
+      const retry = dialog.getByRole('button', { name: label('Retry failed sheets (1)', 'إعادة محاولة المتعثر (1)') });
+      await retry.waitFor();
+      await dialog.getByText(label('Unentered marks stay blank and can be recorded later.', 'تظل الخانات غير المرصودة فارغة ويمكن استكمالها لاحقًا.')).click();
+      assert.equal(await dialog.getByRole('checkbox').isChecked(), true);
+      await retry.click();
+      await missing.getByText(label('Sent', 'تم الإرسال'), { exact: true }).waitFor();
+      await missing.getByText(label('Marks outside roster: 2', 'درجات خارج الكشف: 2')).waitFor();
+      assert.deepEqual(bulkPosts, [
+        { id: 'bulk-two', allowMissing: false },
+        { id: 'bulk-three', allowMissing: false },
+        { id: 'bulk-four', allowMissing: false },
+        { id: 'bulk-two', allowMissing: true },
+      ]);
+      const box = await dialog.boundingBox();
+      assert.ok(box && box.width <= 390);
+    } finally {
+      await pane.close();
+    }
+  }
+}
 
 async function assertPassRateLayout(page, rate) {
   await rate.waitFor({state:'visible'});
@@ -544,6 +613,7 @@ try {
   assert.equal(await arabicChangeStatus.innerText(), '');
   await arabicChangeStatus.click();
   await page.getByRole('menuitem', {name:'غائب', exact:true}).waitFor();
+  await assertBulkSheetSubmission(browser);
   console.log('Control browser acceptance passed: 3001-student paginated/searchable bilingual real grid, all grade columns, autosave/retry, keyboard navigation, coursework 5/15, desktop/mobile screenshots. API persistence is covered separately.');
   }
 } catch(error) { if(page) await page.screenshot({path:path.join(output,'failure.png'),fullPage:true});throw error; }

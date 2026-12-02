@@ -20,6 +20,7 @@ import type {
   ControlPetitionStatus,
   ControlPetitionsSummary,
   ControlRosterRow,
+  ControlReviewSummary,
   ControlSheetDetails,
   ControlWorkflowHistory,
   GradeChangeInput,
@@ -66,12 +67,14 @@ export interface BulkApprovalPreviewRow {
   sheetId?: string;
   expectedRevision?: number;
   reason?: string;
+  reviewSummary?: ControlReviewSummary;
 }
 
 export interface BulkApprovalResultRow {
   sheetId: string;
   approved: boolean;
   reason?: string;
+  reviewSummary?: ControlReviewSummary;
 }
 
 export async function previewControlBulkApproval(dto: {
@@ -79,6 +82,7 @@ export async function previewControlBulkApproval(dto: {
   semester: Semester;
   courseIds: string[];
   components: ControlComponentKey[];
+  allowMissing?: boolean;
 }) {
   const { data } = await api.post<{ rows: BulkApprovalPreviewRow[] }>("/admin/control/sheets/bulk-approve/preview", dto);
   return data.rows;
@@ -87,6 +91,7 @@ export async function previewControlBulkApproval(dto: {
 export async function approveControlBulkSheets(dto: {
   sheets: { sheetId: string; expectedRevision: number }[];
   reason?: string;
+  allowMissing?: boolean;
 }) {
   const { data } = await api.post<{ results: BulkApprovalResultRow[] }>("/admin/control/sheets/bulk-approve", dto);
   return data.results;

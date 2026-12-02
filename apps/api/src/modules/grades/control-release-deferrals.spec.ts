@@ -48,9 +48,11 @@ function fixture(component: 'midterm' | 'final' = 'final') {
               ? sheets
               : name === 'course_registrations'
                 ? [enteredId, heldId].map((studentId) => ({ studentId }))
-                : marks.filter(
-                    (m) => component === 'final' || m.examType === component,
-                  );
+                : name === 'student_profiles'
+                  ? []
+                  : marks.filter(
+                      (m) => component === 'final' || m.examType === component,
+                    );
           const cursor = {
             sort: () => cursor,
             batchSize: () => cursor,
@@ -99,6 +101,21 @@ describe('financially deferred release entries', () => {
       .spyOn(ControlAttemptStore.prototype, 'assertReviewed')
       .mockResolvedValue(undefined),
   );
+  it('omits unregistered marks before checking approved revisions', async () => {
+    const ctx = fixture('midterm');
+    const outsider = new Types.ObjectId();
+    ctx.marks.push({
+      ...ctx.marks.find((mark) => mark.examType === 'midterm')!,
+      _id: new Types.ObjectId(),
+      studentId: outsider,
+      controlApprovedRev: 0,
+    });
+    const preview = await ctx.store.preview(ctx.sheet);
+    expect(preview.marks.map((mark) => String(mark.studentId))).toEqual([
+      String(ctx.enteredId),
+    ]);
+    expect(ctx.marks.some((mark) => mark.studentId === outsider)).toBe(true);
+  });
   afterEach(() => jest.restoreAllMocks());
 
   it.each(['midterm', 'final'] as const)(

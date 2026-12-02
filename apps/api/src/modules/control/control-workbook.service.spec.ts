@@ -1012,8 +1012,24 @@ describe('Control workbook import and review', () => {
         expectedRevision: 0,
       }),
     ).rejects.toMatchObject({
-      response: { code: 'RESULT_INCOMPLETE', details: { invalidCount: 1 } },
+      response: { code: 'CONTROL_INVALID_MARKS', details: { invalidCount: 1 } },
     });
+  });
+  it('rejects an empty roster even with explicit confirmation', async () => {
+    const ctx = build();
+    jest
+      .spyOn(ctx.sheetService, 'getRosterStudentIds')
+      .mockResolvedValue(new Set());
+    await expect(
+      ctx.service.review(ctx.user, ctx.sheetId, {
+        action: 'SUBMIT',
+        expectedRevision: 0,
+        allowMissing: true,
+      }),
+    ).rejects.toMatchObject({
+      response: { code: 'CONTROL_EMPTY_ROSTER', details: { rosterSize: 0 } },
+    });
+    expect(ctx.sheet.workflowState).toBe('DRAFT');
   });
   it.each(['midterm', 'final', 'coursework'] as const)(
     'requires explicit confirmation then reviews and approves a blank %s without a reason',
@@ -1224,7 +1240,9 @@ describe('Control workbook import and review', () => {
     const result = await ctx.service.bulkApprove(ctx.user, {
       sheets: [{ sheetId: ctx.sheetId, expectedRevision: 3 }],
     });
-    expect(result.results).toEqual([{ sheetId: ctx.sheetId, approved: true }]);
+    expect(result.results).toEqual([
+      expect.objectContaining({ sheetId: ctx.sheetId, approved: true }),
+    ]);
     expect(ctx.sheet.workflowState).toBe('APPROVED');
     expect(ctx.audit.create).toHaveBeenCalledTimes(3);
     const retry = await ctx.service.bulkApprove(ctx.user, {

@@ -40,6 +40,7 @@ export interface ApiErrorDetails {
   path?: string;
   timestamp?: string;
   errors?: unknown;
+  details?: Record<string, unknown>;
 }
 
 const rawApiBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
@@ -346,6 +347,7 @@ export function getApiErrorDetails(
     path: readString(payload, 'path'),
     timestamp: readString(payload, 'timestamp'),
     errors: payload.errors,
+    ...(isRecord(payload.details) ? { details: payload.details } : {}),
   };
 }
 
@@ -509,8 +511,16 @@ const ERROR_TRANSLATIONS: Record<string, { ar: string; en: string }> = {
     en: 'The grade was changed by someone else concurrently. Please refresh',
   },
   RESULT_INCOMPLETE: {
-    ar: 'لا يمكن إرسال الكشف للمراجعة أو الاعتماد قبل استكمال رصد جميع الطلاب المسجلين في المقرر (سواء بدرجة أو بحالة غياب/عذر/حرمان)',
-    en: 'Cannot submit or approve the sheet until all registered students have an entered mark or status (absent/excused/banned)',
+    ar: 'توجد درجات غير مرصودة. راجع الكشف قبل المتابعة.',
+    en: 'Some marks are missing. Review the sheet before continuing.',
+  },
+  CONTROL_EMPTY_ROSTER: {
+    ar: 'لا يوجد طلبة مسجلون في كشف المقرر لهذا الترم.',
+    en: 'No students are registered on this sheet for the term.',
+  },
+  CONTROL_INVALID_MARKS: {
+    ar: 'راجع الدرجات غير الصالحة في الكشف وصحّحها قبل المتابعة.',
+    en: 'Review and correct the invalid marks in this sheet before continuing.',
   },
   STALE_REVISION: {
     ar: 'تم تحديث الكشف بواسطة مستخدم آخر. يرجى تحديث الصفحة والمحاولة مجدداً',
@@ -918,10 +928,11 @@ export function getApiErrorMessage(error: unknown, fallback = 'Something went wr
           ? details.missingCount
           : Math.max(0, rosterSize - enteredCount);
       const invalidCount = typeof details.invalidCount === 'number' ? details.invalidCount : 0;
+      if (invalidCount > 0) return localizeErrorMessage('CONTROL_INVALID_MARKS');
       if (isEn) {
-        return `Cannot submit or approve an incomplete sheet: ${enteredCount} of ${rosterSize} registered students have marks or statuses entered (${missingCount} still missing${invalidCount > 0 ? `, and ${invalidCount} invalid` : ''}).`;
+        return `${enteredCount} of ${rosterSize} registered students recorded (${missingCount} unentered). Confirm that blanks may remain to continue.`;
       }
-      return `لا يمكن إرسال الكشف للمراجعة أو الاعتماد لعدم اكتمال رصد جميع الطلاب المسجلين: تم رصد ${enteredCount} من أصل ${rosterSize} طالباً (يتبقى ${missingCount} بدون درجة أو حالة غياب/عذر${invalidCount > 0 ? `، ويوجد ${invalidCount} بدرجة غير متوافقة` : ''}).`;
+      return `تم رصد ${enteredCount} من أصل ${rosterSize} طالبًا (${missingCount} بدون رصد). أكّد المتابعة بالخانات الفارغة.`;
     }
     if (Array.isArray(message)) {
       return message.map(localizeErrorMessage).join('، ');

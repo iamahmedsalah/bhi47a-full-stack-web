@@ -64,6 +64,10 @@ export class BulkApprovalSheetDto {
 }
 
 export class BulkApproveControlSheetsDto {
+  @IsOptional()
+  @IsBoolean()
+  allowMissing?: boolean;
+
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(50)
@@ -207,6 +211,12 @@ export class BulkLockControlSheetsDto extends ControlTermQueryDto {
   @IsString()
   @MaxLength(500)
   reason?: string;
+}
+
+export class PreviewBulkControlApprovalDto extends BulkLockControlSheetsDto {
+  @IsOptional()
+  @IsBoolean()
+  allowMissing?: boolean;
 }
 
 export class UpdatePassThresholdDto {

@@ -1,4 +1,5 @@
 import { ControlAttemptStore } from '../control/control-attempt.store';
+import { getCancelledControlStudents } from '../control/utils/control-roster.util';
 import { canViewAdmissionResult } from '../admissions/enrollment-policy';
 import type { StudentProfile } from '../students/schemas/student-profile.schema';
 import { ConflictException } from '@nestjs/common';
@@ -322,22 +323,6 @@ export class ControlReleaseStore {
       throw new ConflictException(
         'Approve all required component sheets before releasing the final result',
       );
-    const allMarks = await this.db
-      .collection<Mark>(this.names.grades)
-      .find(
-        { ...filter, examType: { $in: needed }, cleared: { $ne: true } },
-        { session },
-      )
-      .sort({ studentId: 1, examType: 1 })
-      .batchSize(500)
-      .toArray();
-    if (allMarks.some((m) => m.controlApprovedRev !== (m.rev ?? 0)))
-      throw new ConflictException('Unapproved release');
-    if (sheet.component === 'final')
-      await new ControlAttemptStore(this.connection).assertReviewed(
-        sheet,
-        session,
-      );
     const registrations = await this.db
       .collection<{ studentId: Types.ObjectId; courses: string[] }>(
         this.names.registrations,
@@ -347,13 +332,45 @@ export class ControlReleaseStore {
           academicYear: sheet.academicYear,
           semester: sheet.semester,
           status: 'approved',
-          courses: sheet.courseCode,
+          courses: { $in: [sheet.courseCode.toUpperCase(), sheet.courseCode] },
         },
         { session, projection: { studentId: 1, _id: 0 } },
       )
       .batchSize(500)
       .toArray();
-    const roster = new Set(registrations.map((r) => String(r.studentId)));
+    const registeredIds = registrations.map(({ studentId }) => studentId);
+    const cancelled = await getCancelledControlStudents(
+      this.connection,
+      registeredIds,
+      session,
+    );
+    const eligibleIds = registeredIds.filter(
+      (id) => !cancelled.has(String(id)),
+    );
+    const roster = new Set(eligibleIds.map(String));
+    if (!roster.size)
+      throw new ConflictException(
+        'Roster changed; reopen and review the sheet',
+      );
+
+    const allMarks = (
+      await this.db
+        .collection<Mark>(this.names.grades)
+        .find(
+          { ...filter, examType: { $in: needed }, cleared: { $ne: true } },
+          { session },
+        )
+        .sort({ studentId: 1, examType: 1 })
+        .batchSize(500)
+        .toArray()
+    ).filter((mark) => roster.has(String(mark.studentId)));
+    if (allMarks.some((m) => m.controlApprovedRev !== (m.rev ?? 0)))
+      throw new ConflictException('Unapproved release');
+    if (sheet.component === 'final')
+      await new ControlAttemptStore(this.connection).assertReviewed(
+        sheet,
+        session,
+      );
     const presentComponents = new Map<string, Set<string>>();
     for (const mark of allMarks) {
       const id = String(mark.studentId);
@@ -375,32 +392,33 @@ export class ControlReleaseStore {
     const excluded =
       sheet.component === 'final'
         ? await this.db
-            .collection<StudentProfile>('student_profiles')
+            .collection<StudentProfile>(
+              this.connection.models.StudentProfile?.collection.name ??
+                'student_profiles',
+            )
             .find(
               {
-                userId: { $in: registrations.map((row) => row.studentId) },
-                officialEnrollmentStatus: { $in: ['PROVISIONAL', 'CANCELLED'] },
+                userId: { $in: eligibleIds },
+                officialEnrollmentStatus: 'PROVISIONAL',
               },
               { session, projection: { userId: 1 } },
             )
             .toArray()
         : [];
-    const deferredStudents = excluded.map((profile) => String(profile.userId));
+    const deferredIds = new Set(
+      excluded.map((profile) => String(profile.userId)),
+    );
     for (const id of roster) {
-      if (deferredStudents.includes(id)) continue;
+      if (deferredIds.has(id)) continue;
       const missing = needed.filter(
         (key) => !presentComponents.get(id)?.has(key),
       );
       if (!missing.length) continue;
       if (missing.some((key) => !deferredByComponent.get(key)?.has(id)))
         throw new ConflictException('RESULT_INCOMPLETE');
-      deferredStudents.push(id);
+      deferredIds.add(id);
     }
-    if (!roster.size || allMarks.some((m) => !roster.has(String(m.studentId))))
-      throw new ConflictException(
-        'Roster changed; reopen and review the sheet',
-      );
-    const deferredIds = new Set(deferredStudents);
+    const deferredStudents = [...deferredIds];
     // Publish complete attempts only. Never fabricate a zero or partial final
     // total for a student whose exam was deferred; keep their other marks intact.
     const releasedRoster = [...roster].filter((id) => !deferredIds.has(id));
@@ -411,6 +429,7 @@ export class ControlReleaseStore {
       (await this.db.collection(this.names.grades).findOne(
         {
           ...filter,
+          studentId: { $in: eligibleIds },
           examType: { $in: ['final', 'total'] },
           controlManaged: { $ne: true },
           cleared: { $ne: true },
