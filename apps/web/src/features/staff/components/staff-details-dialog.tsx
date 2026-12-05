@@ -213,16 +213,11 @@ export function StaffDetailsDialog({
           </div>
 
           {/* Navigation tabs */}
-          <div data-admin-tab-strip="" role="group" aria-label={t('details.overview')} className="mt-4 flex gap-1 border-b border-border/50 text-xs font-semibold">
+          <div data-admin-tab-strip="" role="group" aria-label={t('details.overview')} className="mt-4">
             <button
               type="button"
               aria-pressed={activeTab === 'overview'}
               onClick={() => setActiveTab('overview')}
-              className={`pb-2.5 px-3 transition-colors border-b-2 -mb-px flex items-center gap-1.5 ${
-                activeTab === 'overview'
-                  ? 'border-primary text-primary font-bold'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-              }`}
             >
               <User className="h-3.5 w-3.5" />
               <span>{t('details.overview')}</span>
@@ -231,11 +226,6 @@ export function StaffDetailsDialog({
               type="button"
               aria-pressed={activeTab === 'courses'}
               onClick={() => setActiveTab('courses')}
-              className={`pb-2.5 px-3 transition-colors border-b-2 -mb-px flex items-center gap-1.5 ${
-                activeTab === 'courses'
-                  ? 'border-primary text-primary font-bold'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-              }`}
             >
               <BookOpen className="h-3.5 w-3.5" />
               <span>{t('details.courses')}</span>
@@ -249,11 +239,6 @@ export function StaffDetailsDialog({
               type="button"
               aria-pressed={activeTab === 'permissions'}
               onClick={() => setActiveTab('permissions')}
-              className={`pb-2.5 px-3 transition-colors border-b-2 -mb-px flex items-center gap-1.5 ${
-                activeTab === 'permissions'
-                  ? 'border-primary text-primary font-bold'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-              }`}
             >
               <Shield className="h-3.5 w-3.5" />
               <span>{t('details.permissions')}</span>

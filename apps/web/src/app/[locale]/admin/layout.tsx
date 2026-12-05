@@ -8,14 +8,14 @@ import { Footer } from '@/components/ui/footer';
 import { useUIStore } from '@/store/ui-store';
 import { useAuth } from '@/providers/auth-provider';
 import { RestrictedFeature } from '@/components/admin/restricted-feature';
-import { PERMISSIONS } from '@student-portal/shared';
+import { PERMISSIONS, STUDENT_READ_PERMISSIONS } from '@student-portal/shared';
 import { cn } from '@/lib/cn';
 import { LoadingState } from '@/components/ui/feedback';
 
 interface AdminRouteRule {
   pattern: RegExp;
   permission?: string;
-  permissions?: string[];
+  permissions?: readonly string[];
   adminOnly?: boolean;
   nameAr: string;
   nameEn: string;
@@ -54,7 +54,7 @@ const ADMIN_ROUTE_RULES: AdminRouteRule[] = [
   },
   {
     pattern: /^\/[^/]+\/admin\/students/,
-    permission: PERMISSIONS.STUDENTS_READ,
+    permissions: STUDENT_READ_PERMISSIONS,
     nameAr: 'إدارة شؤون الطلاب',
     nameEn: 'Students Management',
   },

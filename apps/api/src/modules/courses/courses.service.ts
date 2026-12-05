@@ -47,6 +47,7 @@ import {
   getCourseCurricula,
   MAX_COURSE_DOCTORS,
   PERMISSIONS,
+  COURSE_ENROLLMENT_BLOCK_VALUES,
   type CourseMaterialType,
   type CourseMaterialsResponse,
   normalizeDepartment,
@@ -106,6 +107,15 @@ import type { AuthenticatedUser } from '../auth/types/authenticated-request';
 export interface CourseEnrollmentOptions extends EnrollmentOptionsDto {
   actor?: { _id: string; role: string };
   requireApprovedRegistration?: boolean;
+}
+
+function parseEnrollmentBlockStatus(raw: string) {
+  const value = raw.toLowerCase().replace(/\u0640|[\u064B-\u065F]|\u0670/g, '');
+  if (Object.hasOwn(COURSE_ENROLLMENT_BLOCK_VALUES, value)) {
+    return COURSE_ENROLLMENT_BLOCK_VALUES[
+      value as keyof typeof COURSE_ENROLLMENT_BLOCK_VALUES
+    ];
+  }
 }
 
 export interface CourseSyllabusFile {
@@ -2624,6 +2634,22 @@ export class CoursesService {
       addedRow.font = { name: 'Segoe UI', size: 10 };
     });
 
+    // ExcelJS supports range validation through its worksheet model.
+    const { dataValidations } = sheet as ExcelJS.Worksheet & {
+      dataValidations: {
+        add(range: string, rule: ExcelJS.DataValidation): void;
+      };
+    };
+    dataValidations.add('C2:C10001', {
+      type: 'list',
+      allowBlank: true,
+      formulae: [`"${Object.keys(COURSE_ENROLLMENT_BLOCK_VALUES).join(',')}"`],
+      showErrorMessage: true,
+      errorStyle: 'stop',
+      errorTitle: 'حالة الحجب غير صالحة',
+      error: 'اختر محجوب أو مفعل أو قيمة إنجليزية من القائمة.',
+    });
+
     const uint8Array = await workbook.xlsx.writeBuffer();
     return {
       buffer: Buffer.from(uint8Array),
@@ -2850,28 +2876,20 @@ export class CoursesService {
     buffer: Buffer,
     originalname: string,
     options: CourseEnrollmentOptions = {},
-  ): Promise<{
-    courseId: string;
-    courseCode: string;
-    courseName: string;
-    totalRows: number;
-    enrolledCount: number;
-    alreadyEnrolledCount: number;
-    skippedBlockedCount: number;
-    errorCount: number;
-    errors: string[];
-  }> {
+  ): Promise<CourseEnrollmentResult> {
     const course = await this.findOne(courseId);
+    const sourceRows: number[] = [];
     const rawRows = await this.parseEnrollmentWorkbookRows(
       buffer,
       originalname,
+      sourceRows,
     );
     if (rawRows.length === 0) {
       throw new BadRequestException(
         'الملف فارغ أو لا يحتوي على صفوف بيانات صالحة',
       );
     }
-    return this.processEnrollmentRows(course, rawRows, options);
+    return this.processEnrollmentRows(course, rawRows, options, sourceRows);
   }
 
   /**
@@ -2881,17 +2899,7 @@ export class CoursesService {
     courseId: string,
     rawRows: Record<string, any>[],
     options: CourseEnrollmentOptions = {},
-  ): Promise<{
-    courseId: string;
-    courseCode: string;
-    courseName: string;
-    totalRows: number;
-    enrolledCount: number;
-    alreadyEnrolledCount: number;
-    skippedBlockedCount: number;
-    errorCount: number;
-    errors: string[];
-  }> {
+  ): Promise<CourseEnrollmentResult> {
     const course = await this.findOne(courseId);
     if (!rawRows || rawRows.length === 0) {
       throw new BadRequestException('الدفعة فارغة أو لا تحتوي على صفوف صالحة');
@@ -2906,6 +2914,7 @@ export class CoursesService {
     course: CourseDocument,
     rawRows: Record<string, any>[],
     options: CourseEnrollmentOptions = {},
+    sourceRows?: number[],
   ): Promise<CourseEnrollmentResult> {
     const allowLimitOverride = options.overrideRegistrationLimits === true;
     const overrideReason = options.overrideReason?.trim();
@@ -2960,7 +2969,12 @@ export class CoursesService {
     const matchingProfiles: Array<
       Pick<
         StudentProfile,
-        'studentCode' | 'userId' | 'isBlocked' | 'department' | 'level'
+        | 'studentCode'
+        | 'userId'
+        | 'isBlocked'
+        | 'tuitionFeesStatus'
+        | 'department'
+        | 'level'
       > & { _id: Types.ObjectId }
     > = [];
     const matchingStudentUsers: Array<
@@ -2974,7 +2988,9 @@ export class CoursesService {
           Promise.all([
             this.studentProfileModel
               .find({ studentCode: { $in: candidates } })
-              .select('_id studentCode userId isBlocked department level')
+              .select(
+                '_id studentCode userId isBlocked tuitionFeesStatus department level',
+              )
               .lean()
               .exec(),
             this.userModel
@@ -3085,6 +3101,7 @@ export class CoursesService {
     let overriddenCount = 0;
     const limitIssues = new Map<number, CourseEnrollmentIssue>();
     let alreadyEnrolledCount = 0;
+    let statusUpdatedCount = 0;
     let skippedBlockedCount = 0;
     const errors: string[] = [];
 
@@ -3097,7 +3114,7 @@ export class CoursesService {
 
     for (let index = 0; index < rawRows.length; index++) {
       const row = rawRows[index];
-      const rowNum = index + 2;
+      const rowNum = sourceRows?.[index] ?? index + 2;
 
       const rawCode = this.extractFieldValue(row, [
         'كود الطالب',
@@ -3140,6 +3157,14 @@ export class CoursesService {
         continue;
       }
 
+      const tuitionStatus = parseEnrollmentBlockStatus(rawBlock);
+      if (rawBlock && !tuitionStatus) {
+        errors.push(
+          `السطر ${rowNum}: حالة الحجب للطالب ${rawCode} غير صالحة. اختر محجوب أو مفعل / Row ${rowNum}: Invalid block status for student ${rawCode}. Use blocked, active, unpaid, or paid`,
+        );
+        continue;
+      }
+
       const cleanCode = rawCode.trim().toLowerCase();
       const profile = profileByCode.get(cleanCode);
       const studentUser = userByCode.get(cleanCode);
@@ -3149,6 +3174,13 @@ export class CoursesService {
       if (!studentUserId) {
         errors.push(
           `السطر ${rowNum}: لم يتم العثور على طالب مسجل بالكود "${rawCode}" (${rawName || ''})`,
+        );
+        continue;
+      }
+
+      if (tuitionStatus && !profile?._id) {
+        errors.push(
+          `السطر ${rowNum}: تعذر تحديث حالة الحجب للطالب ${rawCode} لعدم وجود ملف طالب / Row ${rowNum}: Cannot update block status for student ${rawCode} without a student profile`,
         );
         continue;
       }
@@ -3214,29 +3246,21 @@ export class CoursesService {
       }
 
       // Sync level & block/tuition status if profile exists
-      let isStudentBlocked = profile?.isBlocked || false;
+      const isStudentBlocked = tuitionStatus
+        ? tuitionStatus === 'unpaid'
+        : Boolean(profile?.isBlocked);
       const profileUpdates: Record<string, any> = {};
-
-      if (rawBlock) {
-        const isMarkedBlocked =
-          rawBlock.includes('محجوب') ||
-          rawBlock.toLowerCase() === 'blocked' ||
-          rawBlock.toLowerCase() === 'unpaid';
-        const isMarkedActive =
-          rawBlock.includes('مفعل') ||
-          rawBlock.toLowerCase() === 'active' ||
-          rawBlock.toLowerCase() === 'paid';
-
-        if (isMarkedBlocked) {
-          isStudentBlocked = true;
-          profileUpdates.isBlocked = true;
-          profileUpdates.tuitionFeesStatus = 'unpaid';
+      const statusChanged =
+        tuitionStatus !== undefined &&
+        (Boolean(profile?.isBlocked) !== isStudentBlocked ||
+          profile?.tuitionFeesStatus !== tuitionStatus);
+      if (statusChanged) {
+        profileUpdates.isBlocked = isStudentBlocked;
+        profileUpdates.tuitionFeesStatus = tuitionStatus;
+        if (isStudentBlocked) {
           profileUpdates.blockReason = 'عدم سداد المصروفات الدراسية';
           profileUpdates.blockedAt = new Date();
-        } else if (isMarkedActive) {
-          isStudentBlocked = false;
-          profileUpdates.isBlocked = false;
-          profileUpdates.tuitionFeesStatus = 'paid';
+        } else {
           profileUpdates.unblockedAt = new Date();
         }
       }
@@ -3277,9 +3301,16 @@ export class CoursesService {
       }
 
       if (profile?._id && Object.keys(profileUpdates).length > 0) {
+        if (statusChanged) statusUpdatedCount++;
         profileBulkOps.push({
           updateOne: {
-            filter: { _id: profile._id },
+            filter: {
+              _id: profile._id,
+              ...(statusChanged && {
+                isBlocked: profile.isBlocked ?? null,
+                tuitionFeesStatus: profile.tuitionFeesStatus ?? null,
+              }),
+            },
             update: { $set: profileUpdates },
           },
         });
@@ -3421,6 +3452,7 @@ export class CoursesService {
       totalRows: rawRows.length,
       enrolledCount,
       alreadyEnrolledCount,
+      statusUpdatedCount,
       skippedBlockedCount,
       errorCount: errors.length,
       overriddenCount,
@@ -3481,56 +3513,47 @@ export class CoursesService {
   private async parseEnrollmentWorkbookRows(
     buffer: Buffer,
     originalname: string,
+    sourceRows?: number[],
   ): Promise<Record<string, any>[]> {
     const isCsv = originalname.toLowerCase().endsWith('.csv');
-
-    if (isCsv) {
-      const text = buffer.toString('utf-8');
-      const lines = text
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => l.length > 0);
-
-      if (lines.length <= 1) return [];
-
-      const headers = lines[0].split(/[,;\t]/).map((h) =>
-        this.cleanFieldValue(h)
-          .replace(/^["']|["']$/g, '')
-          .toLowerCase(),
-      );
-
-      const rows: Record<string, any>[] = [];
-      for (let i = 1; i < lines.length; i++) {
-        const parts = lines[i]
-          .split(/[,;\t]/)
-          .map((p) => this.cleanFieldValue(p).replace(/^["']|["']$/g, ''));
-        if (parts.some((p) => p.length > 0)) {
-          const rowData: Record<string, any> = {};
-          headers.forEach((h, idx) => {
-            if (h) rowData[h] = parts[idx] ?? '';
-          });
-          rows.push(rowData);
-        }
-      }
-      return rows;
-    }
-
     const workbook = new ExcelJS.Workbook();
-    try {
-      await workbook.xlsx.load(buffer as any);
-    } catch {
-      throw new BadRequestException(
-        'تعذر قراءة ملف Excel. احفظه بصيغة XLSX أو CSV ثم أعد الرفع / Could not read the workbook. Save it as XLSX or CSV and upload again',
-      );
+    let sheet: ExcelJS.Worksheet | undefined;
+    if (isCsv) {
+      const text = buffer.toString('utf-8').replace(/^\uFEFF/, '');
+      const header = text.split(/\r?\n/).find((line) => line.trim());
+      if (!header) return [];
+      const delimiter = header.includes('\t')
+        ? '\t'
+        : header.includes(';')
+          ? ';'
+          : ',';
+      try {
+        sheet = await workbook.csv.read(Readable.from([text]), {
+          parserOptions: { delimiter, trim: true },
+          map: (value: string) => value.replace(/^'(.*)'$/s, '$1') || null,
+        });
+      } catch {
+        throw new BadRequestException(
+          'تنسيق ملف CSV غير صالح / Invalid CSV format',
+        );
+      }
+    } else {
+      try {
+        await workbook.xlsx.load(buffer as any);
+        sheet = workbook.worksheets[0];
+      } catch {
+        throw new BadRequestException(
+          'تعذر قراءة ملف Excel. احفظه بصيغة XLSX أو CSV ثم أعد الرفع / Could not read the workbook. Save it as XLSX or CSV and upload again',
+        );
+      }
     }
-    const sheet = workbook.worksheets[0];
     if (!sheet || sheet.rowCount <= 1) return [];
 
     const rows: Record<string, any>[] = [];
     let headers: string[] = [];
 
     sheet.eachRow((row, rowNumber) => {
-      if (rowNumber === 1) {
+      if (headers.length === 0) {
         const values = row.values as any[];
         headers = (Array.isArray(values) ? values.slice(1) : []).map((v) =>
           this.cleanFieldValue(v).toLowerCase(),
@@ -3554,6 +3577,7 @@ export class CoursesService {
 
       if (hasData) {
         rows.push(rowData);
+        sourceRows?.push(rowNumber);
       }
     });
 

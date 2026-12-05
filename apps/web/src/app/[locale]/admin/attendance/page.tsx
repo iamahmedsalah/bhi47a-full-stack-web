@@ -341,17 +341,12 @@ export default function StaffAttendancePage() {
 
       {/* Admin Tab Switcher */}
       {
-        <div data-admin-tab-strip="" role="group" aria-label={isArabic ? "أقسام الحضور" : "Attendance views"} className="flex items-center gap-2 border-b border-border/70 pb-3">
+        <div data-admin-tab-strip="" role="group" aria-label={isArabic ? "أقسام الحضور" : "Attendance views"}>
           <button
             type="button"
             aria-pressed={activeTab === "classes"}
             aria-label={isArabic ? "المقررات وبدء الجلسات" : "My Classes & QR"}
             onClick={() => setActiveTab("classes")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-              activeTab === "classes"
-                ? "bg-primary text-primary-foreground font-bold shadow-sm"
-                : "bg-secondary/40 text-muted-foreground hover:text-foreground border border-border/60"
-            }`}
           >
             <BookOpen aria-hidden="true" className="size-4" />
             <span className="md:hidden">{isArabic ? "المقررات" : "Classes"}</span>
@@ -364,11 +359,6 @@ export default function StaffAttendancePage() {
             aria-pressed={activeTab === "admin-overview"}
             aria-label={isArabic ? (isAdmin ? "الرقابة وإدارة الحضور العامة" : "جلساتي وسجل الحضور") : (isAdmin ? "System Overview & Sessions" : "My Sessions & Attendance")}
             onClick={() => setActiveTab("admin-overview")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-              activeTab === "admin-overview"
-                ? "bg-primary text-primary-foreground font-bold shadow-sm"
-                : "bg-secondary/40 text-muted-foreground hover:text-foreground border border-border/60"
-            }`}
           >
             <Users aria-hidden="true" className="size-4" />
             <span className="md:hidden">{isArabic ? (isAdmin ? "الحضور" : "جلساتي") : "Sessions"}</span>

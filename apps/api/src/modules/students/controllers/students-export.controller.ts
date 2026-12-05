@@ -1,12 +1,19 @@
-import { curriculumDepartmentLabel } from '@student-portal/shared';
+import {
+  curriculumDepartmentLabel,
+  PERMISSIONS,
+  STUDENT_READ_PERMISSIONS,
+} from '@student-portal/shared';
 import { Controller, Get, HttpStatus, Query, Res } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import type { Response } from 'express';
 import * as ExcelJS from 'exceljs';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
-import { RequirePermissions } from '../../auth/decorators/permissions.decorator';
-import { PERMISSIONS } from '@student-portal/shared';
+import {
+  RequireAnyPermissions,
+  RequirePermissions,
+} from '../../auth/decorators/permissions.decorator';
+import type { AuthenticatedUser } from '../../auth/types/authenticated-request';
 import { StudentQueryService } from '../services/student-query.service';
 import { SearchStudentQuery } from '../dto/student.dto';
 
@@ -17,14 +24,15 @@ export class StudentsExportController {
 
   @Get('export/excel')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.STUDENTS_READ, PERMISSIONS.STUDENTS_EXPORT)
+  @RequireAnyPermissions(...STUDENT_READ_PERMISSIONS)
+  @RequirePermissions(PERMISSIONS.STUDENTS_EXPORT)
   @ApiOperation({
     summary: 'Stream students list as Excel file with constant O(1) memory',
   })
   async exportExcel(
     @Query() query: SearchStudentQuery,
     @Res() res: Response,
-    @CurrentUser() user: any,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
     const dateStr = new Date().toISOString().slice(0, 10);
     const slugParts = ['students-registry'];
@@ -47,6 +55,8 @@ export class StudentsExportController {
     }
     slugParts.push(dateStr);
     const filename = `${slugParts.join('-')}.xlsx`;
+
+    const cursor = await this.studentQueryService.getExportCursor(query, user);
 
     res.status(HttpStatus.OK);
     res.setHeader(
@@ -84,8 +94,6 @@ export class StudentsExportController {
     ];
 
     try {
-      const cursor = this.studentQueryService.getExportCursor(query, user);
-
       for await (const student of cursor) {
         worksheet
           .addRow({

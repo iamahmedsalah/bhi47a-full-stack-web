@@ -28,9 +28,12 @@ import {
 import { Roles } from '../auth/decorators/roles.decorator';
 import { Public } from '../auth/decorators/public.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import {
+  RequireAnyPermissions,
+  RequirePermissions,
+} from '../auth/decorators/permissions.decorator';
 import { ParseObjectIdPipe } from '../../common/pipes/parse-objectid.pipe';
-import { PERMISSIONS } from '@student-portal/shared';
+import { PERMISSIONS, STUDENT_READ_PERMISSIONS } from '@student-portal/shared';
 import type { AuthenticatedUser } from '../auth/types/authenticated-request';
 
 @ApiTags('Students')
@@ -42,8 +45,8 @@ export class StudentsController {
 
   @Get('admin/students')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.STUDENTS_READ)
-  @ApiOperation({ summary: 'List all students (admin/staff)' })
+  @RequireAnyPermissions(...STUDENT_READ_PERMISSIONS)
+  @ApiOperation({ summary: 'List students visible to the current user' })
   async findAll(
     @Query() query: SearchStudentQuery,
     @CurrentUser() user: AuthenticatedUser,
@@ -53,15 +56,14 @@ export class StudentsController {
 
   @Get('admin/students-stats')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.STUDENTS_READ)
+  @RequireAnyPermissions(...STUDENT_READ_PERMISSIONS)
   @ApiOperation({ summary: 'Get student count statistics (admin/staff)' })
-  async getStats() {
-    return this.studentsService.getStats();
+  async getStats(@CurrentUser() user: AuthenticatedUser) {
+    return this.studentsService.getStats(user);
   }
 
   @Get('admin/students/active-sessions')
   @Roles('admin')
-  @RequirePermissions(PERMISSIONS.STUDENTS_READ)
   @ApiOperation({ summary: 'Get active online student sessions (admin only)' })
   async getActiveSessions(@Query('windowMinutes') windowMinutes?: number) {
     return this.studentsService.getActiveSessions(Number(windowMinutes) || 60);
@@ -69,7 +71,7 @@ export class StudentsController {
 
   @Get('admin/students/:id')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.STUDENTS_READ)
+  @RequireAnyPermissions(...STUDENT_READ_PERMISSIONS)
   @ApiOperation({ summary: 'Get student full profile (admin/staff)' })
   async findOne(
     @Param('id') id: string,
@@ -146,7 +148,7 @@ export class StudentsController {
 
   @Get('admin/students-must-change-password-summary')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.STUDENTS_READ)
+  @RequirePermissions(PERMISSIONS.STUDENTS_READ_ALL)
   @ApiOperation({
     summary: 'Get summary of mustChangePassword status across all students',
   })
@@ -156,7 +158,7 @@ export class StudentsController {
 
   @Get('admin/students-must-change-password-codes')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.STUDENTS_READ)
+  @RequirePermissions(PERMISSIONS.STUDENTS_READ_ALL)
   async getMustChangePasswordCodes(
     @Query() query: PasswordRequirementCodesQuery,
   ) {
@@ -227,7 +229,7 @@ export class StudentsController {
 
   @Get('admin/portal-settings')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.STUDENTS_READ)
+  @RequireAnyPermissions(...STUDENT_READ_PERMISSIONS)
   @ApiOperation({
     summary: 'Get current portal feature settings (admin/staff)',
   })

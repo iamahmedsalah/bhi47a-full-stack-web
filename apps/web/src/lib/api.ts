@@ -514,6 +514,14 @@ const ERROR_TRANSLATIONS: Record<string, { ar: string; en: string }> = {
     ar: 'توجد درجات غير مرصودة. راجع الكشف قبل المتابعة.',
     en: 'Some marks are missing. Review the sheet before continuing.',
   },
+  PARTIAL_RESULT_INCOMPLETE: {
+    ar: 'راجع درجات الرصد الجزئي. صحّح أي درجة غير صالحة وأكّد المتابعة إذا بقيت خانات فارغة.',
+    en: 'Review the partial marks. Correct invalid marks and confirm if any entries will stay blank.',
+  },
+  PARTIAL_TUITION_BLOCKED: {
+    ar: 'فُرض حجب مصروفات بعد رصد درجة في هذه الدورة. راجع حالة المصروفات قبل المتابعة.',
+    en: 'A tuition hold was placed after a mark was entered in this cycle. Review the hold before continuing.',
+  },
   CONTROL_EMPTY_ROSTER: {
     ar: 'لا يوجد طلبة مسجلون في كشف المقرر لهذا الترم.',
     en: 'No students are registered on this sheet for the term.',

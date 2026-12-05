@@ -49,7 +49,7 @@ import { RecalculateLevelsModal } from "@/features/grades/components/recalculate
 import { AuditWarningsModal } from "@/features/grades/components/audit-warnings-modal";
 import { GradesPublishingModal } from "@/features/grades/components/grades-publishing-modal";
 import { HistoricalPublicationModal } from "@/features/grades/components/historical-publication-modal";
-import { calculateGradeScale } from "@student-portal/shared";
+import { calculateGradeScale, STUDENT_READ_PERMISSIONS } from "@student-portal/shared";
 
 interface CourseOption {
   _id: string;
@@ -236,7 +236,7 @@ function GradesPageContent() {
       render: (item) => (
         <TableCell className="p-4 font-mono">
           <bdi className="font-semibold text-foreground px-2 py-0.5 rounded-squircle bg-muted/60 border border-border/50 text-xs inline-block">
-            {isAdmin || user?.permissions?.includes("students.read") ? (
+            {isAdmin || STUDENT_READ_PERMISSIONS.some((permission) => user?.permissions?.includes(permission)) ? (
               <Link
                 className="text-primary underline-offset-4 hover:underline focus-visible:underline"
                 href={`/${locale}/admin/students?tab=students&profile=${encodeURIComponent(item.studentCode)}&search=${encodeURIComponent(item.studentCode)}`}
@@ -459,7 +459,7 @@ function GradesPageContent() {
         {tControl("visibilityNote")}
       </HelpNote>
 
-      <div data-admin-tab-strip="" role="group" aria-label={isAr ? "مكوّنات الدرجات" : "Grade components"} className="flex flex-wrap gap-2 border-b border-border/70 pb-3">
+      <div data-admin-tab-strip="" role="group" aria-label={isAr ? "مكوّنات الدرجات" : "Grade components"}>
         {[
           {
             key: "final",
@@ -480,12 +480,11 @@ function GradesPageContent() {
             icon: ClipboardList,
           },
         ].map((tab) => (
-          <Button
+          <button
             key={tab.key}
+            type="button"
             aria-pressed={activeTab === tab.key}
             aria-label={tab.label}
-            variant={activeTab === tab.key ? "default" : "outline"}
-            className="rounded-squircle font-semibold transition-all px-4"
             onClick={() => {
               setActiveTab(tab.key);
               setPage(1);
@@ -494,7 +493,7 @@ function GradesPageContent() {
             <tab.icon aria-hidden="true" className="size-4 shrink-0" />
             <span className="md:hidden">{tab.shortLabel}</span>
             <span className="hidden md:inline">{tab.label}</span>
-          </Button>
+          </button>
         ))}
       </div>
 

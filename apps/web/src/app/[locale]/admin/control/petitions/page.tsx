@@ -591,7 +591,7 @@ function ControlPetitionsContent() {
       ) : (
         <div className="space-y-6">
           {/* Quick View Tabs with Live Notification Counts */}
-          <div data-admin-tab-strip="" role="group" aria-label={isAr ? "طلبات الالتماس" : "Petition views"} className="flex flex-wrap items-center gap-2">
+          <div data-admin-tab-strip="" role="group" aria-label={isAr ? "طلبات الالتماس" : "Petition views"}>
             {[
               {
                 key: "all",
@@ -620,17 +620,11 @@ function ControlPetitionsContent() {
                 type="button"
                 aria-pressed={activeTab === tab.key}
                 onClick={() => setFilter("tab", tab.key)}
-                className={cn(
-                  "inline-flex items-center gap-2 rounded-squircle border px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer",
-                  activeTab === tab.key
-                    ? "border-primary bg-primary/15 text-primary shadow-xs"
-                    : "border-border/70 bg-card/60 text-muted-foreground hover:text-foreground",
-                )}
               >
                 <tab.icon aria-hidden="true" className="size-4" />
                 <span>{isAr ? tab.labelAr : tab.labelEn}</span>
                 {tab.badge !== null && (tab.key === "mine" || tab.badge > 0) && (
-                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground">
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-squircle bg-background/30 px-1.5 text-[10px] font-bold">
                     {tab.badge}
                   </span>
                 )}

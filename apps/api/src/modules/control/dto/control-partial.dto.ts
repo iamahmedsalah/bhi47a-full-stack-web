@@ -57,6 +57,11 @@ export class SubmitPartialEntryDto {
   @Min(0)
   expectedPartialRevision!: number;
 
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  allowMissing?: boolean;
+
   @ApiPropertyOptional({ maxLength: 500 })
   @IsOptional()
   @IsString()
@@ -77,18 +82,7 @@ export class ReturnPartialEntryDto {
   reason!: string;
 }
 
-export class ApprovePartialEntryDto {
-  @ApiProperty()
-  @IsInt()
-  @Min(0)
-  expectedPartialRevision!: number;
-
-  @ApiPropertyOptional({ maxLength: 500 })
-  @IsOptional()
-  @IsString()
-  @MaxLength(500)
-  reason?: string;
-
+export class ApprovePartialEntryDto extends SubmitPartialEntryDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

@@ -464,6 +464,18 @@ describe('ControlPartialEntryService & Coexistence', () => {
         findById: () => chain(course),
       } as never,
       { exists: () => chain({ _id: new Types.ObjectId() }) } as never,
+      {
+        findById: () =>
+          chain({
+            controlCourseScopes: [
+              {
+                courseId: String(courseId),
+                academicYear: '2026-2027',
+                semester: 'first',
+              },
+            ],
+          }),
+      } as never,
     );
     const sheetsService = {
       requireSheetInScope: jest.fn().mockResolvedValue({ sheet, course }),
@@ -526,7 +538,6 @@ describe('ControlPartialEntryService & Coexistence', () => {
       sheetsService as never,
       schemesService as never,
       { approve: jest.fn().mockResolvedValue(undefined) } as never,
-      { scheduleControlReleases: jest.fn() } as never,
     );
 
     const gradesService = new ControlGradesService(
@@ -575,6 +586,7 @@ describe('ControlPartialEntryService & Coexistence', () => {
       PERMISSIONS.CONTROL_SHEETS_APPROVE,
       PERMISSIONS.CONTROL_SHEETS_APPROVE_OWN,
     ]);
+    head.staffType = 'control_head';
     await h.partialService.openPartial(head, String(sheetId), {
       studentIds: [String(unenteredStudentId)],
       expectedRevision: 3,
@@ -622,14 +634,19 @@ describe('ControlPartialEntryService & Coexistence', () => {
       PERMISSIONS.CONTROL_PARTIAL_OPEN,
       PERMISSIONS.CONTROL_GRADES_ENTER,
       PERMISSIONS.CONTROL_SHEETS_SUBMIT,
+      PERMISSIONS.CONTROL_SHEETS_SUBMIT_APPROVAL,
+      PERMISSIONS.CONTROL_GRADES_REVIEW_EDIT,
+      PERMISSIONS.CONTROL_SHEETS_RETURN,
       PERMISSIONS.CONTROL_PETITIONS_CREATE,
     ]);
+    controlHead.staffType = 'control_head';
     const dean = makeStaff(deanId, [
       PERMISSIONS.CONTROL_SHEETS_VIEW,
       PERMISSIONS.CONTROL_SHEETS_APPROVE,
       PERMISSIONS.CONTROL_SHEETS_RETURN,
       PERMISSIONS.CONTROL_PETITIONS_APPROVE,
     ]);
+    dean.staffType = 'dean';
 
     // 1. Candidates exclude 22-score AND 0-score students
     const candRes = await h.partialService.listCandidates(
@@ -735,10 +752,24 @@ describe('ControlPartialEntryService & Coexistence', () => {
       3,
     );
 
-    // 7. Submit partial marks -> locks editing during PENDING_APPROVAL
-    await h.partialService.submitPartial(controlHead, String(sheetId), {
-      expectedPartialRevision: h.sheet.partialCycle.revision,
-    });
+    const submit = (forApproval: boolean) =>
+      h.partialService.submitPartial(
+        controlHead,
+        String(sheetId),
+        {
+          expectedPartialRevision: h.sheet.partialCycle.revision,
+          allowMissing: true,
+        },
+        forApproval,
+      );
+    await expect(
+      h.partialService.submitPartial(controlHead, String(sheetId), {
+        expectedPartialRevision: h.sheet.partialCycle.revision,
+      }),
+    ).rejects.toThrow('PARTIAL_RESULT_INCOMPLETE');
+    await submit(false);
+    expect(h.sheet.partialCycle.phase).toBe('IN_REVIEW');
+    await submit(true);
     expect(h.sheet.partialCycle.phase).toBe('PENDING_APPROVAL');
 
     await expect(
@@ -757,7 +788,7 @@ describe('ControlPartialEntryService & Coexistence', () => {
     ).rejects.toBeInstanceOf(ConflictException);
 
     // 8. Return for review -> reopens editing ONLY for allowed student
-    await h.partialService.returnPartial(dean, String(sheetId), {
+    await h.partialService.returnPartial(controlHead, String(sheetId), {
       expectedPartialRevision: h.sheet.partialCycle.revision,
       reason: 'مراجعة درجة السكشن',
     });
@@ -781,27 +812,27 @@ describe('ControlPartialEntryService & Coexistence', () => {
     );
     expect(revisedEdit.summary.ok).toBe(1);
 
-    // 9. Submit again & prevent self-approval
-    await h.partialService.submitPartial(controlHead, String(sheetId), {
-      expectedPartialRevision: h.sheet.partialCycle.revision,
-    });
+    // Submitting does not grant approval permission.
+    await submit(false);
+    await submit(true);
 
-    const selfApproveUser = makeStaff(controlHeadId, [
-      PERMISSIONS.CONTROL_SHEETS_APPROVE,
-    ]);
     await expect(
-      h.partialService.approvePartial(selfApproveUser, String(sheetId), {
+      h.partialService.approvePartial(controlHead, String(sheetId), {
         expectedPartialRevision: h.sheet.partialCycle.revision,
+        allowMissing: true,
       }),
     ).rejects.toBeInstanceOf(ForbiddenException);
-
-    // 10. Dean approves -> publishes ONLY new student mark, closes cycle, notifies only new student
     const revBeforeApproveOriginal = h.gradesMap.get(
       String(approvedStudentId),
     )!.rev;
+    await expect(
+      h.partialService.approvePartial(dean, String(sheetId), {
+        expectedPartialRevision: h.sheet.partialCycle.revision,
+      }),
+    ).rejects.toThrow('PARTIAL_RESULT_INCOMPLETE');
     await h.partialService.approvePartial(dean, String(sheetId), {
       expectedPartialRevision: h.sheet.partialCycle.revision,
-      reason: 'اعتماد العميد للدرجة الجديدة',
+      allowMissing: true,
     });
 
     expect(h.sheet.workflowState).toBe('APPROVED');
@@ -812,21 +843,119 @@ describe('ControlPartialEntryService & Coexistence', () => {
     const approvedPartialMark = h.gradesMap.get(String(unenteredStudentId))!;
     expect(approvedPartialMark.grade).toBe(25);
     expect(approvedPartialMark.controlApprovedRev).toBe(2);
-    expect(approvedPartialMark.isPublished).toBe(true);
-    expect(h.outbox.map((o) => String(o.studentId))).toEqual([
+    expect(approvedPartialMark.isPublished).toBe(false);
+    expect(h.outbox.map((o) => String(o.studentId))).not.toContain(
       String(unenteredStudentId),
-    ]);
+    );
+    expect(h.gradesMap.has(String(blockedStudentId))).toBe(false);
     expect(h.audits.map((a) => a.action)).toEqual(
       expect.arrayContaining([
         'PARTIAL_OPEN',
         'CREATE',
         'PETITION_APPROVE',
         'PARTIAL_SUBMIT',
+        'PARTIAL_SUBMIT_REVIEW',
         'PARTIAL_RETURN',
         'UPDATE',
         'PARTIAL_APPROVE',
       ]),
     );
+  });
+
+  it('allows a midterm make-up for an absent student and locks entry for the original sender during review', async () => {
+    const h = buildHarness({ activePointer: true });
+    const absentId = String(zeroScoreStudentId);
+    const heldId = String(blockedStudentId);
+    const opener = makeStaff(controlHeadId, [], 'admin');
+    const teacher = makeStaff(new Types.ObjectId().toString(), [
+      PERMISSIONS.CONTROL_SHEETS_SUBMIT,
+      PERMISSIONS.CONTROL_GRADES_ENTER,
+    ]);
+    const reviewer = makeStaff(new Types.ObjectId().toString(), [
+      PERMISSIONS.CONTROL_SHEETS_SUBMIT_APPROVAL,
+      PERMISSIONS.CONTROL_GRADES_REVIEW_EDIT,
+    ]);
+    Object.assign(h.gradesMap.get(absentId)!, { status: 'absent' });
+    const { candidates } = await h.partialService.listCandidates(
+      opener,
+      String(sheetId),
+    );
+    expect(candidates).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ studentId: absentId, reasonKind: 'absent' }),
+      ]),
+    );
+    await h.partialService.openPartial(opener, String(sheetId), {
+      studentIds: [absentId, String(unenteredStudentId)],
+      expectedRevision: 3,
+    });
+    const submitOptions = () => ({
+      expectedPartialRevision: h.sheet.partialCycle.revision,
+      allowMissing: true,
+    });
+    await expect(
+      h.partialService.submitPartial(
+        reviewer,
+        String(sheetId),
+        submitOptions(),
+        true,
+      ),
+    ).rejects.toThrow('INVALID_WORKFLOW_TRANSITION');
+    await h.partialService.submitPartial(
+      teacher,
+      String(sheetId),
+      submitOptions(),
+    );
+    expect(h.gradesMap.get(absentId)).toMatchObject({
+      status: 'absent',
+      controlApprovedRev: 1,
+    });
+
+    const changes = {
+      expectedSchemeVersion: 1,
+      changes: [
+        {
+          studentId: absentId,
+          score: 19,
+          status: 'present' as const,
+          expectedRev: 1,
+          opId: 'op-midterm-makeup',
+        },
+      ],
+    };
+    await expect(
+      h.gradesService.applyChanges(teacher, String(sheetId), changes),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(
+      (await h.gradesService.applyChanges(reviewer, String(sheetId), changes))
+        .summary.ok,
+    ).toBe(1);
+    await h.partialService.submitPartial(
+      reviewer,
+      String(sheetId),
+      submitOptions(),
+      true,
+    );
+    await h.partialService.approvePartial(
+      {
+        ...reviewer,
+        permissions: [
+          ...reviewer.permissions,
+          PERMISSIONS.CONTROL_SHEETS_APPROVE,
+        ],
+      },
+      String(sheetId),
+      submitOptions(),
+    );
+
+    expect(h.gradesMap.get(absentId)).toMatchObject({
+      status: 'present',
+      grade: 19,
+      controlApprovedRev: 2,
+      isPublished: false,
+    });
+    expect(h.gradesMap.has(heldId)).toBe(false);
+    expect(h.gradesMap.has(String(unenteredStudentId))).toBe(false);
   });
 
   it('rejects petition on an unapproved draft grade when sheet is not in partial cycle', async () => {

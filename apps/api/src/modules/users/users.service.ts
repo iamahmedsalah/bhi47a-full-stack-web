@@ -5,7 +5,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, type Types } from 'mongoose';
 import { User, UserDocument } from './schemas/user.schema';
 import {
   PasswordHasher,
@@ -84,9 +84,13 @@ export class UsersService {
       .lean()) as unknown as UserDocument | null;
   }
 
-  async countActiveOnlineStudents(windowMinutes = 60): Promise<number> {
+  async countActiveOnlineStudents(
+    windowMinutes = 60,
+    studentIds?: Types.ObjectId[],
+  ): Promise<number> {
     const threshold = new Date(Date.now() - windowMinutes * 60 * 1000);
     return this.userModel.countDocuments({
+      ...(studentIds ? { _id: { $in: studentIds } } : {}),
       role: 'student',
       isActive: true,
       lastActiveAt: { $gte: threshold },

@@ -10,6 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Types } from 'mongoose';
 import type { ClientSession, Model } from 'mongoose';
 import {
+  CONTROL_PARTIAL_REENTRY_STATUSES,
   CONTROL_SCORELESS_STATES,
   PERMISSIONS,
   computeCoursework,
@@ -17,8 +18,6 @@ import {
 } from '@student-portal/shared';
 import type { AuthenticatedUser } from '../../auth/types/authenticated-request';
 import { Grade, type GradeDocument } from '../../grades/schemas/grade.schema';
-import { ControlReleaseStore } from '../../grades/control-release.store';
-import { GradesService } from '../../grades/grades.service';
 import {
   StudentProfile,
   type StudentProfileDocument,
@@ -46,13 +45,20 @@ import { GradingSchemeService } from './grading-scheme.service';
 
 const SCORELESS = CONTROL_SCORELESS_STATES as readonly string[];
 
+function canReenterStatus(status: string, includeExcused: boolean) {
+  return (
+    status === 'absent' ||
+    (includeExcused && CONTROL_PARTIAL_REENTRY_STATUSES.includes(status))
+  );
+}
+
 export interface PartialCandidate {
   studentId: string;
   studentCode: string;
   name: string;
   nameAr: string | null;
   currentStatus: string | null;
-  reasonKind: 'unentered' | 'excused' | 'incomplete';
+  reasonKind: 'unentered' | 'absent' | 'excused' | 'incomplete';
   tuitionBlocked: boolean;
   tuitionStatus: string | null;
 }
@@ -74,7 +80,6 @@ export class ControlPartialEntryService {
     private readonly sheets: ControlSheetsService,
     private readonly schemes: GradingSchemeService,
     private readonly attempts: ControlAttemptsService,
-    private readonly grades: GradesService,
   ) {}
 
   private computePartialDigest(
@@ -104,29 +109,12 @@ export class ControlPartialEntryService {
       .digest('hex');
   }
 
-  private assertCanSubmitPartial(user: AuthenticatedUser) {
-    this.access.assertPermission(user, PERMISSIONS.CONTROL_ACCESS);
-    const caps = this.access.getCapabilities(user);
-    if (!caps.canSubmit && !caps.canReview) {
-      throw new ForbiddenException('Insufficient permissions');
-    }
-  }
-
   private assertCanReturnPartial(user: AuthenticatedUser) {
     this.access.assertPermission(user, PERMISSIONS.CONTROL_ACCESS);
     const caps = this.access.getCapabilities(user);
     if (!caps.canReturn) {
       throw new ForbiddenException('Insufficient permissions');
     }
-  }
-
-  private assertCanApprovePartial(user: AuthenticatedUser, component: string) {
-    this.access.assertPermission(
-      user,
-      component === 'final'
-        ? PERMISSIONS.CONTROL_FINAL_APPROVE
-        : PERMISSIONS.CONTROL_SHEETS_APPROVE,
-    );
   }
 
   async listCandidates(
@@ -203,6 +191,8 @@ export class ControlPartialEntryService {
       let reasonKind: PartialCandidate['reasonKind'] | null = null;
       if (!grade || grade.cleared) {
         reasonKind = 'unentered';
+      } else if (grade.status === 'absent') {
+        reasonKind = 'absent';
       } else if (
         allowExcusedStates &&
         (grade.status === 'excused' || grade.status === 'incomplete')
@@ -335,14 +325,7 @@ export class ControlPartialEntryService {
             );
           }
           const existing = gradeByStudent.get(sid);
-          const isAllowedExcused =
-            allowExcused &&
-            Boolean(
-              existing &&
-              (existing.status === 'excused' ||
-                existing.status === 'incomplete'),
-            );
-          if (existing && !existing.cleared && !isAllowedExcused) {
+          if (existing && !canReenterStatus(existing.status, allowExcused)) {
             throw new ConflictException(
               `الطالب ${student.studentCode ?? student.name} لديه درجة/حالة مرصودة ومعتمدة بالفعل ولا يمكن تعديلها عبر الرصد الجزئي`,
             );
@@ -350,7 +333,10 @@ export class ControlPartialEntryService {
         }
 
         const deferredStudentIds = [...heldSet]
-          .filter((id) => !gradeByStudent.has(id))
+          .filter((id) => {
+            const existing = gradeByStudent.get(id);
+            return !existing || canReenterStatus(existing.status, allowExcused);
+          })
           .sort();
         if (uniqueStudentIds.length === 0 && deferredStudentIds.length === 0) {
           throw new BadRequestException(
@@ -376,6 +362,7 @@ export class ControlPartialEntryService {
           revision: 0,
           allowedStudentIds: uniqueStudentIds,
           deferredStudentIds,
+          includeExcused: allowExcused,
           ...(Object.keys(sanitizedStudentReasons).length > 0
             ? { studentReasons: sanitizedStudentReasons }
             : {}),
@@ -522,19 +509,26 @@ export class ControlPartialEntryService {
         studentId: { $in: ids },
         cleared: { $ne: true },
       })
-      .select('studentId')
+      .select('studentId status')
       .session(session)
       .lean();
-    const marked = new Set(
-      existingMarks.map(({ studentId }) => String(studentId)),
+    const ineligible = new Set(
+      existingMarks
+        .filter(
+          ({ status }) =>
+            !canReenterStatus(status, cycle.includeExcused === true),
+        )
+        .map(({ studentId }) => String(studentId)),
     );
     const added = deferred.filter(
-      (id) => !held.has(id) && roster.has(id) && !marked.has(id),
+      (id) => !held.has(id) && roster.has(id) && !ineligible.has(id),
     );
     const waiting = deferred.filter((id) => held.has(id));
 
     const now = new Date();
-    const returned = added.length > 0 && cycle.phase === 'PENDING_APPROVAL';
+    const returned =
+      added.length > 0 &&
+      ['IN_REVIEW', 'PENDING_APPROVAL'].includes(cycle.phase);
     const nextPhase = returned ? 'RETURNED' : cycle.phase;
     const reason = returned
       ? 'أعيدت دورة الرصد بعد رفع الحجب عن طلاب جدد'
@@ -567,6 +561,8 @@ export class ControlPartialEntryService {
                 'partialCycle.submittedBy': '',
                 'partialCycle.submittedAt': '',
                 'partialCycle.submissionDigest': '',
+                'partialCycle.reviewSubmittedBy': '',
+                'partialCycle.reviewSubmittedAt': '',
                 'partialCycle.returnedBy': '',
               },
             }
@@ -603,32 +599,126 @@ export class ControlPartialEntryService {
     return true;
   }
 
-  private async assertNoFinancialHolds(
-    ids: Types.ObjectId[],
+  private async readPartialMarks(
+    sheet: Pick<
+      ControlSheet,
+      'courseId' | 'academicYear' | 'semester' | 'component'
+    >,
+    cycle: ControlSheetPartialCycle,
+    courseCode: string,
+    allowMissing: boolean | undefined,
     session: ClientSession,
   ) {
+    const scheme = await this.schemes.getScheme(
+      String(sheet.courseId),
+      sheet.academicYear,
+      sheet.semester,
+      session,
+    );
+    const rules = scheme.components.find(
+      (component) => component.key === sheet.component,
+    )!;
+    const allowedIds = cycle.allowedStudentIds.map(
+      (id) => new Types.ObjectId(id),
+    );
+    const roster = await this.sheets.getRosterStudentIds(
+      courseCode,
+      sheet.academicYear,
+      sheet.semester,
+      allowedIds,
+      session,
+    );
+    const allDocs = await this.gradeModel
+      .find({
+        courseId: sheet.courseId,
+        academicYear: sheet.academicYear,
+        semester: sheet.semester,
+        examType: sheet.component,
+        studentId: { $in: allowedIds },
+        cleared: { $ne: true },
+      })
+      .session(session)
+      .sort({ studentId: 1 })
+      .lean();
+    // Opening another attempt keeps an already approved absence or excuse
+    // until a new mark is actually entered.
+    const docs = allDocs.filter(
+      (doc) => doc.controlApprovedRev !== (doc.rev ?? 0),
+    );
     if (
-      await this.profileModel
-        .exists({ userId: { $in: ids }, isBlocked: true })
-        .session(session)
+      docs.length > 0 &&
+      (await this.profileModel
+        .exists({
+          userId: { $in: docs.map((doc) => doc.studentId) },
+          isBlocked: true,
+        })
+        .session(session))
     ) {
+      throw new ConflictException('PARTIAL_TUITION_BLOCKED');
+    }
+
+    const total = new Set([
+      ...cycle.allowedStudentIds,
+      ...(cycle.deferredStudentIds ?? []),
+    ]).size;
+    const missingCount = total - docs.length;
+    const invalidCount = docs.filter(
+      (doc) =>
+        !roster.has(String(doc.studentId)) ||
+        doc.maxGrade !== rules.max ||
+        (!SCORELESS.includes(doc.status) &&
+          Boolean(validateMark(doc.grade, rules))),
+    ).length;
+    if (invalidCount > 0 || (missingCount > 0 && allowMissing !== true)) {
       throw new ConflictException({
-        code: 'PARTIAL_TUITION_BLOCKED',
-        message: 'يوجد طالب محجوب ماليًا ضمن دورة الرصد الحالية',
+        code: 'PARTIAL_RESULT_INCOMPLETE',
+        message: 'PARTIAL_RESULT_INCOMPLETE',
+        details: {
+          allowedCount: total,
+          enteredCount: docs.length,
+          missingCount,
+          invalidCount,
+        },
       });
     }
+    if (
+      sheet.component === 'coursework' &&
+      docs.some(
+        (doc) =>
+          !doc.carriedFrom &&
+          !SCORELESS.includes(doc.status) &&
+          (computeCoursework(
+            doc.attendanceMark as number,
+            doc.quizzesMark as number,
+          ) !== doc.grade ||
+            (doc.attendanceMark ?? 0) > scheme.courseworkAttendanceMax ||
+            (doc.quizzesMark ?? 0) > scheme.courseworkQuizzesMax),
+      )
+    ) {
+      throw new ConflictException('COURSEWORK_BREAKDOWN_REQUIRED');
+    }
+
+    return { docs, allDocs, schemeVersion: scheme.version };
   }
 
   async submitPartial(
     user: AuthenticatedUser,
     sheetId: string,
     dto: SubmitPartialEntryDto,
+    forApproval = false,
   ) {
-    this.assertCanSubmitPartial(user);
+    this.access.assertPermission(user, PERMISSIONS.CONTROL_ACCESS);
+    this.access.assertPermission(
+      user,
+      forApproval
+        ? PERMISSIONS.CONTROL_SHEETS_SUBMIT_APPROVAL
+        : PERMISSIONS.CONTROL_SHEETS_SUBMIT,
+    );
     const { sheet: targetSheet, course } =
       await this.sheets.requireSheetInScope(user, sheetId);
     await this.access.assertCourseGradeWrite(user, targetSheet.courseId);
     const resolvedId = String(targetSheet._id);
+    const nextPhase = forApproval ? 'PENDING_APPROVAL' : 'IN_REVIEW';
 
     const session = await this.sheetModel.db.startSession();
     let eligibilityChanged = false;
@@ -639,12 +729,7 @@ export class ControlPartialEntryService {
           .session(session)
           .lean();
         if (!sheet) throw new NotFoundException('Sheet not found');
-        if (sheet.locked) {
-          throw new ConflictException({
-            code: 'SHEET_LOCKED',
-            message: 'SHEET_LOCKED',
-          });
-        }
+        if (sheet.locked) throw new ConflictException('SHEET_LOCKED');
         eligibilityChanged = await this.reconcileDeferredStudents(
           sheet,
           course.code,
@@ -654,16 +739,17 @@ export class ControlPartialEntryService {
         if (eligibilityChanged) return;
 
         const cycle = sheet.partialCycle;
+        const validPhases = forApproval
+          ? ['IN_REVIEW']
+          : ['EDITING', 'RETURNED'];
         if (
           sheet.workflowState !== 'PARTIAL_OPEN' ||
           !cycle ||
-          !['EDITING', 'RETURNED'].includes(cycle.phase)
-        ) {
+          !validPhases.includes(cycle.phase)
+        )
           throw new ConflictException('INVALID_WORKFLOW_TRANSITION');
-        }
-        if (cycle.revision !== dto.expectedPartialRevision) {
+        if (cycle.revision !== dto.expectedPartialRevision)
           throw new ConflictException('STALE_REVISION');
-        }
 
         await this.schemes.freeze(
           String(sheet.courseId),
@@ -671,89 +757,17 @@ export class ControlPartialEntryService {
           sheet.semester,
           session,
         );
-        const scheme = await this.schemes.getScheme(
-          String(sheet.courseId),
-          sheet.academicYear,
-          sheet.semester,
-          session,
-        );
-        const rules = scheme.components.find((c) => c.key === sheet.component)!;
-        const allowedIds = cycle.allowedStudentIds;
-        if (allowedIds.length === 0)
-          throw new ConflictException('PARTIAL_RESULT_INCOMPLETE');
-        const allowedObjectIds = allowedIds.map((id) => new Types.ObjectId(id));
-        await this.assertNoFinancialHolds(allowedObjectIds, session);
-        const rosterSet = await this.sheets.getRosterStudentIds(
+        const { docs, schemeVersion } = await this.readPartialMarks(
+          sheet,
+          cycle,
           course.code,
-          sheet.academicYear,
-          sheet.semester,
-          allowedObjectIds,
+          dto.allowMissing,
           session,
         );
-
-        const docs = await this.gradeModel
-          .find({
-            courseId: sheet.courseId,
-            academicYear: sheet.academicYear,
-            semester: sheet.semester,
-            examType: sheet.component,
-            studentId: { $in: allowedObjectIds },
-            cleared: { $ne: true },
-          })
-          .session(session)
-          .sort({ studentId: 1 })
-          .lean();
-
-        const docByStudent = new Map(docs.map((d) => [String(d.studentId), d]));
-        const missingCount = allowedIds.filter(
-          (id) => !docByStudent.has(id),
-        ).length;
-        const invalidDocs = docs.filter(
-          (d) =>
-            !rosterSet.has(String(d.studentId)) ||
-            d.maxGrade !== rules.max ||
-            ((d.status === 'present' || d.status === 'withheld') &&
-              Boolean(validateMark(d.grade, rules))),
-        );
-
-        if (missingCount > 0 || invalidDocs.length > 0) {
-          throw new ConflictException({
-            code: 'PARTIAL_RESULT_INCOMPLETE',
-            message:
-              'يجب رصد درجات جميع الطلاب المحددين في الدورة الجزئية قبل الإرسال للاعتماد',
-            details: {
-              allowedCount: allowedIds.length,
-              enteredCount: docs.length,
-              missingCount,
-              invalidCount: invalidDocs.length,
-            },
-          });
-        }
-
-        if (
-          sheet.component === 'coursework' &&
-          docs.some(
-            (d) =>
-              !d.carriedFrom &&
-              !SCORELESS.includes(d.status) &&
-              (computeCoursework(
-                d.attendanceMark as number,
-                d.quizzesMark as number,
-              ) !== d.grade ||
-                (d.attendanceMark ?? 0) > scheme.courseworkAttendanceMax ||
-                (d.quizzesMark ?? 0) > scheme.courseworkQuizzesMax),
-          )
-        ) {
-          throw new ConflictException('COURSEWORK_BREAKDOWN_REQUIRED');
-        }
-
         const now = new Date();
-        const digest = this.computePartialDigest(
-          cycle.cycleId,
-          scheme.version,
-          docs,
-        );
-
+        const digest = forApproval
+          ? this.computePartialDigest(cycle.cycleId, schemeVersion, docs)
+          : undefined;
         const updated = await this.sheetModel.updateOne(
           {
             _id: sheet._id,
@@ -764,22 +778,25 @@ export class ControlPartialEntryService {
           },
           {
             $set: {
-              'partialCycle.phase': 'PENDING_APPROVAL',
-              'partialCycle.submittedBy': user._id,
-              'partialCycle.submittedAt': now,
-              'partialCycle.submissionDigest': digest,
+              'partialCycle.phase': nextPhase,
+              ...(forApproval
+                ? {
+                    'partialCycle.reviewSubmittedBy': user._id,
+                    'partialCycle.reviewSubmittedAt': now,
+                    'partialCycle.submissionDigest': digest,
+                  }
+                : {
+                    'partialCycle.submittedBy': user._id,
+                    'partialCycle.submittedAt': now,
+                  }),
             },
             $unset: { 'partialCycle.returnReason': '' },
-            $inc: {
-              'partialCycle.revision': 1,
-              revision: 1,
-            },
+            $inc: { 'partialCycle.revision': 1, revision: 1 },
           },
           { session },
         );
-        if (updated.matchedCount !== 1) {
+        if (updated.matchedCount !== 1)
           throw new ConflictException('STALE_REVISION');
-        }
 
         await this.auditModel.create(
           [
@@ -789,16 +806,17 @@ export class ControlPartialEntryService {
               academicYear: sheet.academicYear,
               semester: sheet.semester,
               component: sheet.component,
-              action: 'PARTIAL_SUBMIT',
+              action: forApproval ? 'PARTIAL_SUBMIT' : 'PARTIAL_SUBMIT_REVIEW',
               source: 'GRID',
               actorId: new Types.ObjectId(user._id),
               oldValue: { workflowState: 'PARTIAL_OPEN', phase: cycle.phase },
               newValue: {
                 workflowState: 'PARTIAL_OPEN',
-                phase: 'PENDING_APPROVAL',
+                phase: nextPhase,
                 cycleId: cycle.cycleId,
                 digest,
-                allowedStudentIds: allowedIds,
+                allowedStudentIds: cycle.allowedStudentIds,
+                allowMissing: dto.allowMissing === true,
               },
               reason: dto.reason?.trim() || undefined,
               at: now,
@@ -839,7 +857,8 @@ export class ControlPartialEntryService {
         const cycle = sheet.partialCycle;
         if (
           sheet.workflowState !== 'PARTIAL_OPEN' ||
-          cycle?.phase !== 'PENDING_APPROVAL'
+          !cycle ||
+          !['IN_REVIEW', 'PENDING_APPROVAL'].includes(cycle.phase)
         ) {
           throw new ConflictException('INVALID_WORKFLOW_TRANSITION');
         }
@@ -864,7 +883,11 @@ export class ControlPartialEntryService {
               'partialCycle.returnedBy': user._id,
               'partialCycle.returnedAt': now,
             },
-            $unset: { 'partialCycle.submissionDigest': '' },
+            $unset: {
+              'partialCycle.submissionDigest': '',
+              'partialCycle.reviewSubmittedBy': '',
+              'partialCycle.reviewSubmittedAt': '',
+            },
             $inc: {
               'partialCycle.revision': 1,
               revision: 1,
@@ -889,7 +912,7 @@ export class ControlPartialEntryService {
               actorId: new Types.ObjectId(user._id),
               oldValue: {
                 workflowState: 'PARTIAL_OPEN',
-                phase: 'PENDING_APPROVAL',
+                phase: cycle.phase,
               },
               newValue: {
                 workflowState: 'PARTIAL_OPEN',
@@ -918,18 +941,18 @@ export class ControlPartialEntryService {
   ) {
     const { sheet: targetSheet, course } =
       await this.sheets.requireSheetInScope(user, sheetId);
-    this.assertCanApprovePartial(user, targetSheet.component);
+    this.access.assertPermission(
+      user,
+      targetSheet.component === 'final'
+        ? PERMISSIONS.CONTROL_FINAL_APPROVE
+        : PERMISSIONS.CONTROL_SHEETS_APPROVE,
+    );
     const resolvedId = String(targetSheet._id);
-
-    const releaseStore = new ControlReleaseStore(this.sheetModel.db);
-    await releaseStore.prepare();
 
     const session = await this.sheetModel.db.startSession();
     let eligibilityChanged = false;
-    let activated = false;
     try {
       await session.withTransaction(async () => {
-        activated = false;
         const sheet = await this.sheetModel
           .findById(resolvedId)
           .session(session)
@@ -956,56 +979,32 @@ export class ControlPartialEntryService {
           throw new ConflictException('STALE_REVISION');
         }
 
-        if (
-          user.role !== 'admin' &&
-          !this.access.getCapabilities(user).canApproveOwn &&
-          cycle.submittedBy &&
-          String(cycle.submittedBy) === String(user._id)
-        ) {
-          throw new ForbiddenException(
-            'مقدّم درجات الرصد الجزئي لا يمكنه اعتمادها بنفسه (فصل المهام)',
-          );
-        }
-
-        const scheme = await this.schemes.getScheme(
-          String(sheet.courseId),
-          sheet.academicYear,
-          sheet.semester,
+        const {
+          docs: allowedDocs,
+          allDocs,
+          schemeVersion,
+        } = await this.readPartialMarks(
+          sheet,
+          cycle,
+          course.code,
+          dto.allowMissing,
           session,
         );
-        const allowedIds = cycle.allowedStudentIds;
-        if (allowedIds.length === 0)
-          throw new ConflictException('PARTIAL_RESULT_INCOMPLETE');
-        const allowedObjectIds = allowedIds.map((id) => new Types.ObjectId(id));
-        await this.assertNoFinancialHolds(allowedObjectIds, session);
-
-        const allowedDocs = await this.gradeModel
-          .find({
-            courseId: sheet.courseId,
-            academicYear: sheet.academicYear,
-            semester: sheet.semester,
-            examType: sheet.component,
-            studentId: { $in: allowedObjectIds },
-            cleared: { $ne: true },
-          })
-          .session(session)
-          .sort({ studentId: 1 })
-          .lean();
-
-        if (allowedDocs.length !== allowedIds.length) {
-          throw new ConflictException('PARTIAL_RESULT_INCOMPLETE');
-        }
-
         const digest = this.computePartialDigest(
           cycle.cycleId,
-          scheme.version,
+          schemeVersion,
           allowedDocs,
         );
-        if (cycle.submissionDigest !== digest) {
+        const legacyDigest = !cycle.reviewSubmittedAt
+          ? this.computePartialDigest(cycle.cycleId, schemeVersion, allDocs)
+          : undefined;
+        if (
+          cycle.submissionDigest !== digest &&
+          (!legacyDigest || cycle.submissionDigest !== legacyDigest)
+        )
           throw new ConflictException('ROSTER_OR_SCHEME_CHANGED');
-        }
 
-        if (sheet.component === 'final') {
+        if (sheet.component === 'final' && allowedDocs.length > 0) {
           await this.attempts.approve(
             sheet,
             sheet._id,
@@ -1016,31 +1015,40 @@ export class ControlPartialEntryService {
           );
         }
 
-        const activePointer = await this.sheetModel.db
-          .collection('control_release_pointers')
-          .findOne({ _id: sheet._id, active: true }, { session });
-
-        await this.gradeModel.updateMany(
-          { _id: { $in: allowedDocs.map((d) => d._id) } },
-          [
-            {
-              $set: {
-                controlManaged: true,
-                controlApprovedRev: { $ifNull: ['$rev', 0] },
-                ...(activePointer ? { isPublished: true } : {}),
+        if (allowedDocs.length > 0) {
+          await this.gradeModel.updateMany(
+            { _id: { $in: allowedDocs.map((doc) => doc._id) } },
+            [
+              {
+                $set: {
+                  controlManaged: true,
+                  controlApprovedRev: { $ifNull: ['$rev', 0] },
+                },
               },
-            },
-          ],
-          { session },
-        );
+            ],
+            { session },
+          );
+        }
 
-        const approvedSet = new Set(allowedIds);
-        const remainingUnentered = (sheet.unenteredStudentIds ?? []).filter(
-          (id) => !approvedSet.has(id),
+        const approvedSet = new Set(
+          allowedDocs.map((doc) => String(doc.studentId)),
         );
+        const savedSet = new Set(allDocs.map((doc) => String(doc.studentId)));
         const remainingDeferred = (
           sheet.tuitionDeferredStudentIds ?? []
         ).filter((id) => !approvedSet.has(id));
+        const deferredSet = new Set([
+          ...remainingDeferred,
+          ...(cycle.deferredStudentIds ?? []),
+        ]);
+        const remainingUnentered = [
+          ...new Set([
+            ...(sheet.unenteredStudentIds ?? []),
+            ...cycle.allowedStudentIds.filter(
+              (id) => !savedSet.has(id) && !deferredSet.has(id),
+            ),
+          ]),
+        ].filter((id) => !approvedSet.has(id));
 
         const now = new Date();
         const updatedSheetResult = await this.sheetModel.updateOne(
@@ -1058,7 +1066,14 @@ export class ControlPartialEntryService {
               approvedBy: new Types.ObjectId(user._id),
               approvedAt: now,
               unenteredStudentIds: remainingUnentered,
-              tuitionDeferredStudentIds: remainingDeferred,
+              tuitionDeferredStudentIds: [
+                ...new Set([
+                  ...remainingDeferred,
+                  ...(cycle.deferredStudentIds ?? []).filter(
+                    (id) => !savedSet.has(id),
+                  ),
+                ]),
+              ],
             },
             $inc: { revision: 1 },
           },
@@ -1066,23 +1081,6 @@ export class ControlPartialEntryService {
         );
         if (updatedSheetResult.matchedCount !== 1) {
           throw new ConflictException('STALE_REVISION');
-        }
-
-        if (activePointer) {
-          const closedSheet = await this.sheetModel
-            .findById(sheet._id)
-            .session(session)
-            .lean();
-          if (closedSheet) {
-            await releaseStore.activate(
-              closedSheet,
-              user._id,
-              session,
-              undefined,
-              allowedIds,
-            );
-            activated = true;
-          }
         }
 
         await this.auditModel.create(
@@ -1103,8 +1101,8 @@ export class ControlPartialEntryService {
               newValue: {
                 workflowState: 'APPROVED',
                 cycleId: cycle.cycleId,
-                allowedStudentIds: allowedIds,
-                publishedImmediately: Boolean(activePointer),
+                allowedStudentIds: cycle.allowedStudentIds,
+                allowMissing: dto.allowMissing === true,
                 approvedMarks: allowedDocs.map((d) => ({
                   studentId: String(d.studentId),
                   score: d.grade,
@@ -1124,7 +1122,6 @@ export class ControlPartialEntryService {
     }
 
     if (eligibilityChanged) throw new ConflictException('STALE_REVISION');
-    if (activated) this.grades.scheduleControlReleases();
     return this.sheets.getSheet(user, resolvedId);
   }
 }

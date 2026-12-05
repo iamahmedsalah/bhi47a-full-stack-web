@@ -136,6 +136,7 @@ export function ControlWorkflowHistoryDialog({
       case "SUBMIT":
       case "SUBMIT_APPROVAL":
       case "PARTIAL_SUBMIT":
+      case "PARTIAL_SUBMIT_REVIEW":
         return "warning" as const;
       case "RETURN":
       case "PARTIAL_RETURN":

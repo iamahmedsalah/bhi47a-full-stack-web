@@ -51,6 +51,7 @@ import { toast } from "sonner";
 import {
   CONTROL_COMPONENT_KEYS,
   CONTROL_MIDTERM_STATES,
+  CONTROL_PARTIAL_REENTRY_STATUSES,
   CONTROL_RESTRICTED_STATES,
   CONTROL_SCORELESS_STATES,
   GRADE_STATUS_VALUES,
@@ -105,6 +106,7 @@ import {
   downloadControlTemplate,
   exportControlImportErrors,
   controlWorkbookOptions,
+  controlSheetStatusOptions,
   getControlSheet,
   syncControlPartialEligibility,
   listControlPetitions,
@@ -127,6 +129,7 @@ import { ControlPartialOpenDialog } from "./control-partial-open-dialog";
 import { ControlPetitionCreateDialog } from "./control-petition-create-dialog";
 import { ControlPetitionReviewDialog } from "./control-petition-review-dialog";
 import type {
+  ControlEntry,
   ControlImportPreview,
   ControlPetition,
   ControlRosterRow,
@@ -280,14 +283,15 @@ export function ControlWorkbookGrid({
   const rtl = locale === "ar";
   const router = useRouter();
   const query = useQueryClient();
-  const { sheet, capabilities: caps } = detail;
+  const { sheet, capabilities } = detail;
   const key = sheet.component;
   const [graceOpen, setGraceOpen] = useState(false);
   const [partialOpenDialog, setPartialOpenDialog] = useState(false);
   const [partialAction, setPartialAction] = useState<
-    "PARTIAL_SUBMIT" | "PARTIAL_RETURN" | "PARTIAL_APPROVE" | null
+    "PARTIAL_SUBMIT" | "PARTIAL_SUBMIT_APPROVAL" | "PARTIAL_RETURN" | "PARTIAL_APPROVE" | null
   >(null);
   const [partialReason, setPartialReason] = useState("");
+  const [partialAllowMissing, setPartialAllowMissing] = useState(false);
   const [petitionCreateOpen, setPetitionCreateOpen] = useState(false);
   const [activePetitionReview, setActivePetitionReview] =
     useState<ControlPetition | null>(null);
@@ -299,6 +303,27 @@ export function ControlWorkbookGrid({
   >({});
   const workbookId = requestSheetId ?? sheet.id;
   const workbook = useQuery(controlWorkbookOptions(workbookId, principalId));
+  const live = useQuery(controlSheetStatusOptions(workbookId, principalId));
+  const currentStatus = live.data?.components?.find(
+    (entry) => entry.sheetId === sheet.id && entry.revision >= sheet.revision,
+  );
+  const liveErrorStatus = live.error ? getApiErrorDetails(live.error).statusCode : undefined;
+  const accessLost = liveErrorStatus === 401 || liveErrorStatus === 403 || liveErrorStatus === 404;
+  const workflowChanged = Boolean(currentStatus && (
+    currentStatus.workflowState !== sheet.workflowState ||
+    currentStatus.locked !== sheet.locked ||
+    currentStatus.partialPhase !== (sheet.partialCycle?.phase ?? undefined)
+  ));
+  const canEdit = capabilities.canEdit && !workflowChanged && !accessLost;
+  const caps = { ...capabilities, canEdit };
+  useEffect(() => {
+    if (accessLost || workflowChanged || (currentStatus && currentStatus.revision > sheet.revision)) {
+      void query.invalidateQueries({
+        queryKey: controlKeys.sheet(workbookId),
+        exact: true,
+      }, { cancelRefetch: false });
+    }
+  }, [accessLost, currentStatus, live.dataUpdatedAt, query, sheet.revision, workbookId, workflowChanged]);
   const sheetPetitionsQuery = useQuery({
     queryKey: controlKeys.petitions({ sheetId: sheet.id, limit: 10 }),
     queryFn: () => listControlPetitions({ sheetId: sheet.id, limit: 10 }),
@@ -315,18 +340,42 @@ export function ControlWorkbookGrid({
     restoredDraft ?? {},
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [conflictRevs, setConflictRevs] = useState<Record<string, number>>({});
+  const [serverConflicts, setServerConflicts] = useState<Record<string, ControlEntry | null>>({});
   const [selected, setSelected] = useState<string[]>([]);
   const [bulkMarkAction, setBulkMarkAction] = useState<BulkMarkAction | null>(
     null,
   );
   const [saving, setSaving] = useState(false);
+  const lastWorkbookSync = useRef(0);
+  const { data: workbookData, refetch: refetchWorkbook } = workbook;
+  useEffect(() => {
+    if (
+      saving || sheet.locked || workflowChanged || accessLost ||
+      !live.data?.components || !workbookData ||
+      lastWorkbookSync.current === live.dataUpdatedAt
+    ) return;
+    const needsRefresh = live.data.components.some((entry) => {
+      const loaded = workbookData.componentVersions?.find(({ key }) => key === entry.key);
+      return !loaded || loaded.sheetId !== entry.sheetId || loaded.revision < entry.revision;
+    });
+    if (needsRefresh) {
+      lastWorkbookSync.current = live.dataUpdatedAt;
+      void refetchWorkbook({ cancelRefetch: false });
+    }
+  }, [accessLost, live.data, live.dataUpdatedAt, refetchWorkbook, saving, sheet.locked, workbookData, workflowChanged]);
   const [busy, setBusy] = useState(false);
   const [attemptDialog, setAttemptDialog] = useState<{
     approval: boolean;
     partial?: boolean;
   } | null>(null);
   const [failed, setFailed] = useState(Boolean(restoredDraft));
+  const [resumeRequired, setResumeRequired] = useState(false);
+  const [wasEditable, setWasEditable] = useState(canEdit);
+  if (wasEditable !== canEdit) {
+    setWasEditable(canEdit);
+    if (!canEdit && Object.keys(drafts).length > 0) setResumeRequired(true);
+  }
+  if (resumeRequired && Object.keys(drafts).length === 0) setResumeRequired(false);
   const [needsSchemeRefresh, setNeedsSchemeRefresh] = useState(false);
   const view = useTableState({
     shallow: true,
@@ -404,6 +453,25 @@ export function ControlWorkbookGrid({
     }
   }, [drafts, archiveKey]);
   const rows = workbook.data?.rows ?? EMPTY_ROWS;
+  const byId = useMemo(
+    () => new Map(rows.map((r) => [r.studentId, r])),
+    [rows],
+  );
+  const conflicts = useMemo(() => {
+    const current = new Map<string, ControlEntry | null>();
+    for (const draft of Object.values(drafts)) {
+      const saved = byId.get(draft.studentId)?.components[key] ?? null;
+      const reported = serverConflicts[draft.studentId];
+      const latest = reported !== undefined && (reported?.rev ?? 0) >= (saved?.rev ?? 0)
+        ? reported
+        : saved;
+      if ((latest?.rev ?? 0) !== draft.expectedRev) current.set(draft.studentId, latest);
+    }
+    return current;
+  }, [byId, drafts, key, serverConflicts]);
+  const hasSavableDraft = Object.values(drafts).some(
+    (draft) => !draft.error && !conflicts.has(draft.studentId),
+  );
   const activePassThreshold = useMemo(() => {
     const localOverride = customThresholds[key];
     if (typeof localOverride === "number" && Number.isFinite(localOverride)) {
@@ -572,10 +640,6 @@ export function ControlWorkbookGrid({
     setSelected([]);
     setBulkMarkAction(null);
   }
-  const byId = useMemo(
-    () => new Map(rows.map((r) => [r.studentId, r])),
-    [rows],
-  );
   const readiness = useMemo(() => {
     const registeredRows = rows.filter((r) => !r.notRegistered);
     const total = registeredRows.length;
@@ -634,6 +698,25 @@ export function ControlWorkbookGrid({
     () => new Set(partialCycle?.allowedStudentIds ?? []),
     [partialCycle],
   );
+  const partialReadiness = useMemo(() => {
+    if (!partialCycle) return { total: 0, entered: 0, held: 0 };
+    const ids = new Set([...partialAllowedSet, ...(partialCycle.deferredStudentIds ?? [])]);
+    let entered = 0;
+    let held = 0;
+    for (const id of ids) {
+      const row = byId.get(id);
+      const mark = row?.components[key];
+      if (mark?.status && !mark.isApproved && partialAllowedSet.has(id)) entered++;
+      else if (row?.tuition?.isBlocked) held++;
+    }
+    return { total: ids.size, entered, held };
+  }, [byId, key, partialAllowedSet, partialCycle]);
+  const partialMissing = partialReadiness.total - partialReadiness.entered;
+  function openPartialAction(action: NonNullable<typeof partialAction>) {
+    setPartialAllowMissing(false);
+    setPartialReason("");
+    setPartialAction(action);
+  }
   const canEditRow = useCallback(
     (row: WorkbookRow) => {
       if (!caps.canEdit || row.tuition?.isBlocked || row.notRegistered) {
@@ -644,7 +727,7 @@ export function ControlWorkbookGrid({
         const current = row.components[key];
         if (
           current?.isApproved &&
-          !["excused", "incomplete"].includes(current.status ?? "")
+          !CONTROL_PARTIAL_REENTRY_STATUSES.includes(current.status ?? "")
         ) {
           return false;
         }
@@ -689,7 +772,7 @@ export function ControlWorkbookGrid({
           ? Boolean(drafts[row.studentId]?.error)
           : filter === "dirty"
             ? Boolean(drafts[row.studentId])
-            : Boolean(errors[row.studentId]),
+            : Boolean(errors[row.studentId]) || conflicts.has(row.studentId),
       );
     }
     return searchableRows.filter((row) => {
@@ -715,6 +798,7 @@ export function ControlWorkbookGrid({
     filter,
     drafts,
     errors,
+    conflicts,
     deferredDrafts,
     getEffectiveComponentMark,
     scoreMetrics.midMin,
@@ -1005,7 +1089,11 @@ export function ControlWorkbookGrid({
   const save = useCallback(async () => {
     if (sheet.locked || inFlight.current) return false;
     const allDrafts = Object.values(draftRef.current);
-    const validDrafts = allDrafts.filter((draft) => !draft.error);
+    if (!allDrafts.length) return true;
+    if (!canEdit) return false;
+    const validDrafts = allDrafts.filter(
+      (draft) => !draft.error && !conflicts.has(draft.studentId),
+    );
     const snapshot = validDrafts.slice(0, 500);
     if (!snapshot.length) return allDrafts.length === 0;
     inFlight.current = true;
@@ -1039,6 +1127,17 @@ export function ControlWorkbookGrid({
       const success = new Set(
         result.results.filter((r) => r.result === "ok").map((r) => r.opId),
       );
+      const accepted = new Map(
+        result.results
+          .filter((item) => item.result === "ok" && item.entry)
+          .map((item) => [item.studentId, item.entry!]),
+      );
+      const workbookKey = controlWorkbookOptions(workbookId, principalId).queryKey;
+      if (success.size) {
+        await query.cancelQueries({ queryKey: workbookKey, exact: true });
+        // A cancelled status-driven refresh can be attempted again after save.
+        lastWorkbookSync.current = 0;
+      }
       setDrafts((current) => {
         const next = { ...current };
         for (const item of result.results) {
@@ -1056,28 +1155,30 @@ export function ControlWorkbookGrid({
       const issues: Record<string, string> = {};
       for (const r of result.results)
         if (r.result !== "ok") issues[r.studentId] = formatControlIssue(r);
-      setConflictRevs((current) => {
+      setServerConflicts((current) => {
         const next = { ...current };
         for (const item of result.results) {
           if (item.result === "conflict")
-            next[item.studentId] = item.current?.rev ?? 0;
+            next[item.studentId] = item.current ?? null;
           else if (item.result === "ok") delete next[item.studentId];
         }
         return next;
       });
       setErrors(issues);
-      setFailed(Object.keys(issues).length > 0);
+      setFailed(
+        result.results.some((item) => item.result !== "ok" && item.result !== "conflict"),
+      );
       if (success.size) {
         setUndo(
           snapshot
-            .filter((d) => success.has(d.opId))
+            .filter((d) => accepted.has(d.studentId))
             .map((d) => {
               const prior = byId.get(d.studentId)?.components[key];
               return {
                 studentId: d.studentId,
                 score: prior?.score ?? null,
                 status: prior?.status as GradeStatus | undefined,
-                expectedRev: 0,
+                expectedRev: accepted.get(d.studentId)!.rev,
                 opId: crypto.randomUUID(),
                 attendanceMark: prior?.attendanceMark ?? undefined,
                 quizzesMark: prior?.quizzesMark ?? undefined,
@@ -1085,22 +1186,30 @@ export function ControlWorkbookGrid({
             }),
         );
         query.setQueryData<import("../types").ControlWorkbook>(
-          controlWorkbookOptions(workbookId, principalId).queryKey,
+          workbookKey,
           (current) => {
             if (!current) return current;
-            const accepted = new Map(
-              result.results
-                .filter((item) => item.result === "ok" && item.entry)
-                .map((item) => [item.studentId, item.entry!]),
-            );
+            // Only advance the cache if this save accounts for the entire
+            // revision change. A remote edit before the batch triggers a reload.
+            const { previousRevision, revision } = result;
+            const advanceRevision = revision !== undefined &&
+              current.componentVersions?.some(
+                (entry) => entry.sheetId === sheet.id && entry.revision === previousRevision,
+              );
             const sent = new Map(
               snapshot.map((item) => [item.studentId, item]),
             );
             return {
               ...current,
+              ...(advanceRevision && {
+                revision,
+                componentVersions: current.componentVersions?.map((entry) =>
+                  entry.sheetId === sheet.id ? { ...entry, revision } : entry,
+                ),
+              }),
               rows: current.rows.map((row) => {
                 const entry = accepted.get(row.studentId);
-                if (!entry) return row;
+                if (!entry || (row.components[key]?.rev ?? 0) > entry.rev) return row;
                 const draft = sent.get(row.studentId);
                 const scoreless =
                   entry.status === null ||
@@ -1112,7 +1221,7 @@ export function ControlWorkbookGrid({
                   [key]: {
                     ...row.components[key],
                     ...entry,
-                    ...(entry.status === null ? { isApproved: false } : {}),
+                    isApproved: entry.isApproved ?? false,
                     attendanceMark:
                       key === "coursework"
                         ? scoreless
@@ -1180,6 +1289,8 @@ export function ControlWorkbookGrid({
   }, [
     sheet.id,
     sheet.locked,
+    canEdit,
+    conflicts,
     workbookId,
     principalId,
     workbook.data?.scheme.version,
@@ -1191,12 +1302,12 @@ export function ControlWorkbookGrid({
   ]);
 
   useEffect(() => {
-    if (!pending || failed || saving || !caps.canEdit) return;
+    if (!hasSavableDraft || failed || saving || !canEdit || resumeRequired) return;
     const timer = setTimeout(() => {
       void save();
     }, 800);
     return () => clearTimeout(timer);
-  }, [drafts, pending, failed, saving, caps.canEdit, save]);
+  }, [drafts, hasSavableDraft, failed, saving, canEdit, resumeRequired, save]);
   useEffect(() => {
     if (!pending) return;
     const before = (event: BeforeUnloadEvent) => {
@@ -1357,7 +1468,7 @@ export function ControlWorkbookGrid({
     override?: "APPROVE",
   ) {
     const transitionAction = override ?? action;
-    if (!transitionAction || !(await save())) return false;
+    if (!transitionAction || workflowChanged || (resumeRequired && pending) || !(await save())) return false;
     setBusy(true);
     try {
       if (transitionAction === "CLEAR") {
@@ -1418,7 +1529,9 @@ export function ControlWorkbookGrid({
     override?: "PARTIAL_APPROVE",
   ) {
     const activeOp = override ?? partialAction;
-    if (!activeOp || !partialCycle || !(await save())) return false;
+    if (!activeOp || !partialCycle || workflowChanged || accessLost || !(await save())) return false;
+    if (activeOp !== "PARTIAL_RETURN" && partialMissing > 0 && !partialAllowMissing)
+      return false;
     if (activeOp === "PARTIAL_RETURN" && partialReason.trim().length < 3) {
       toast.error(
         rtl
@@ -1432,6 +1545,7 @@ export function ControlWorkbookGrid({
       if (
         activeOp === "PARTIAL_APPROVE" &&
         key === "final" &&
+        partialReadiness.entered > 0 &&
         !attemptReview
       ) {
         const comparison = await getControlAttempts(sheet.id);
@@ -1442,16 +1556,13 @@ export function ControlWorkbookGrid({
         }
       }
 
-      if (activeOp === "PARTIAL_SUBMIT") {
+      if (activeOp === "PARTIAL_SUBMIT" || activeOp === "PARTIAL_SUBMIT_APPROVAL") {
         await submitControlPartialEntry(sheet.id, {
           expectedPartialRevision: partialCycle.revision,
           reason: partialReason.trim() || undefined,
-        });
-        toast.success(
-          rtl
-            ? "تم إرسال درجات طلاب الأعذار لاعتماد رئيس الكنترول"
-            : "Excused-student marks sent to the Control Head for approval",
-        );
+          allowMissing: partialAllowMissing,
+        }, activeOp === "PARTIAL_SUBMIT_APPROVAL");
+        toast.success(t(`partial.${activeOp}.success`));
       } else if (activeOp === "PARTIAL_RETURN") {
         await returnControlPartialEntry(sheet.id, {
           expectedPartialRevision: partialCycle.revision,
@@ -1466,13 +1577,12 @@ export function ControlWorkbookGrid({
         await approveControlPartialEntry(sheet.id, {
           expectedPartialRevision: partialCycle.revision,
           reason: partialReason.trim() || undefined,
+          allowMissing: partialAllowMissing,
           ...(attemptReview ?? {}),
         });
-        toast.success(
-          rtl
-            ? "تم اعتماد الدرجات الجديدة وإغلاق دورة الرصد الجزئي بنجاح"
-            : "New marks approved and partial entry cycle closed",
-        );
+        toast.success(t(partialReadiness.entered > 0
+          ? "partial.PARTIAL_APPROVE.success"
+          : "partial.PARTIAL_APPROVE.noNewMarks"));
       }
       setPartialAction(null);
       setPartialReason("");
@@ -1480,8 +1590,10 @@ export function ControlWorkbookGrid({
       return true;
     } catch (error) {
       toast.error(getApiErrorMessage(error));
-      if (getApiErrorDetails(error).statusCode === 409) {
-        setPartialAction(null);
+      const issue = getApiErrorDetails(error);
+      if (issue.statusCode === 409) {
+        if (issue.code !== "PARTIAL_RESULT_INCOMPLETE") setPartialAction(null);
+        else setPartialAllowMissing(false);
         await refresh();
       }
       return false;
@@ -1553,10 +1665,10 @@ export function ControlWorkbookGrid({
           });
         }}
         aria-invalid={
-          component === key && Boolean(draft?.error || errors[row.studentId])
+          component === key && Boolean(draft?.error || errors[row.studentId] || conflicts.has(row.studentId))
         }
         aria-describedby={
-          component === key && (draft?.error || errors[row.studentId])
+          component === key && (draft?.error || errors[row.studentId] || conflicts.has(row.studentId))
             ? `control-error-${row.studentId}`
             : undefined
         }
@@ -1670,6 +1782,9 @@ export function ControlWorkbookGrid({
     </div>
   );
 
+  if (accessLost) {
+    return <p role="alert" className="text-sm text-danger">{getApiErrorMessage(live.error)}</p>;
+  }
   if (workbook.isLoading || (workbook.isError && !workbook.data)) {
     const content = workbook.isLoading ? (
       <ControlWorkbookLoading />
@@ -2079,9 +2194,9 @@ export function ControlWorkbookGrid({
         className="grid min-w-0 items-center gap-2 rounded-xl border bg-card p-2 sm:p-3 md:flex md:flex-wrap"
       >
         <div
+          data-admin-tab-strip=""
           role="group"
           aria-label={rtl ? "مكوّنات الدرجات" : "Grade components"}
-          className="grid min-w-0 grid-cols-3 gap-1.5 md:flex md:flex-wrap md:gap-2"
         >
           {CONTROL_COMPONENT_KEYS.map((component) => (
             <Button
@@ -2089,8 +2204,6 @@ export function ControlWorkbookGrid({
               aria-label={t(component)}
               aria-pressed={key === component}
               aria-describedby={`${sheet.id}-${component}-state`}
-              variant={key === component ? "default" : "outline"}
-              className="min-h-11 gap-1 px-1.5 text-[13px] sm:px-3 sm:text-sm"
               disabled={
                 busy ||
                 saving ||
@@ -2156,9 +2269,10 @@ export function ControlWorkbookGrid({
         {(failed || pending) && (
           <Button
             variant="outline"
-            disabled={saving || needsSchemeRefresh}
+            disabled={saving || !canEdit || !hasSavableDraft || needsSchemeRefresh}
             onClick={() => {
               setFailed(false);
+              setResumeRequired(false);
               void save();
             }}
           >
@@ -2166,6 +2280,21 @@ export function ControlWorkbookGrid({
           </Button>
         )}
       </div>
+      {(live.isError || live.fetchStatus === "paused" || workbook.isRefetchError) && !accessLost && (
+        <p className="text-sm text-warning" role="status">{t("statusDelayed")}</p>
+      )}
+      {pending && resumeRequired && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-warning" role="status">
+          <span>{t("statusDraftPaused")}</span>
+          <Button variant="ghost" size="sm" disabled={saving} onClick={() => {
+            setDrafts({});
+            setErrors({});
+            setServerConflicts({});
+            setFailed(false);
+            setResumeRequired(false);
+          }}>{t("discard")}</Button>
+        </div>
+      )}
       {["IN_REVIEW", "PENDING_APPROVAL"].includes(sheet.workflowState) && (
         <HelpNote
           title={t("reviewStageTitle")}
@@ -2263,17 +2392,7 @@ export function ControlWorkbookGrid({
                 {isPartialOpen && partialCycle && (
                   <>
                     {" · "}
-                    {partialCycle.phase === "PENDING_APPROVAL"
-                      ? rtl
-                        ? "بانتظار اعتماد العميد"
-                        : "Awaiting Approval"
-                      : partialCycle.phase === "RETURNED"
-                        ? rtl
-                          ? "معاد للمراجعة"
-                          : "Returned"
-                        : rtl
-                          ? "قيد الرصد"
-                          : "Editing"}
+                    {t(`partial.phase.${partialCycle.phase}`)}
                   </>
                 )}
               </span>
@@ -2397,15 +2516,23 @@ export function ControlWorkbookGrid({
                   type="button"
                   size="sm"
                   className="rounded-squircle text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm gap-1.5 h-8 px-3.5"
-                  disabled={pending || busy || sheet.locked || partialAllowedSet.size === 0}
-                  onClick={() => setPartialAction("PARTIAL_SUBMIT")}
+                  disabled={pending || busy || workflowChanged}
+                  onClick={() => openPartialAction("PARTIAL_SUBMIT")}
                 >
                   <Send className="size-3.5" />
-                  <span>
-                    {rtl
-                      ? "إرسال الدرجات الجديدة للاعتماد"
-                      : "Submit Partial Marks"}
-                  </span>
+                  <span>{t("partial.PARTIAL_SUBMIT.title")}</span>
+                </Button>
+              )}
+              {caps.canSubmitPartialApproval && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="rounded-squircle gap-1.5"
+                  disabled={pending || busy || workflowChanged}
+                  onClick={() => openPartialAction("PARTIAL_SUBMIT_APPROVAL")}
+                >
+                  <ClipboardList className="size-3.5" />
+                  <span>{t("partial.PARTIAL_SUBMIT_APPROVAL.title")}</span>
                 </Button>
               )}
               {caps.canApprovePartial && (
@@ -2413,15 +2540,11 @@ export function ControlWorkbookGrid({
                   type="button"
                   size="sm"
                   className="rounded-squircle text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm gap-1.5 h-8 px-3.5"
-                  disabled={pending || busy || sheet.locked}
-                  onClick={() => setPartialAction("PARTIAL_APPROVE")}
+                  disabled={pending || busy || workflowChanged}
+                  onClick={() => openPartialAction("PARTIAL_APPROVE")}
                 >
                   <CheckCircle2 className="size-3.5" />
-                  <span>
-                    {rtl
-                      ? "اعتماد ونشر الدرجات الجديدة"
-                      : "Approve New Marks"}
-                  </span>
+                  <span>{t("partial.PARTIAL_APPROVE.title")}</span>
                 </Button>
               )}
               {caps.canReturnPartial && (
@@ -2430,13 +2553,11 @@ export function ControlWorkbookGrid({
                   variant="outline"
                   size="sm"
                   className="rounded-squircle text-xs font-semibold border-rose-500/30 text-rose-400 hover:bg-rose-500/10 gap-1.5 h-8 px-3"
-                  disabled={pending || busy || sheet.locked}
-                  onClick={() => setPartialAction("PARTIAL_RETURN")}
+                  disabled={pending || busy || workflowChanged}
+                  onClick={() => openPartialAction("PARTIAL_RETURN")}
                 >
                   <RotateCcw className="size-3.5" />
-                  <span>
-                    {rtl ? "إعادة للمراجعة" : "Return Partial"}
-                  </span>
+                  <span>{t("partial.PARTIAL_RETURN.title")}</span>
                 </Button>
               )}
             </>
@@ -2491,7 +2612,7 @@ export function ControlWorkbookGrid({
       {key === "final" && (
         <HelpNote
           title={rtl ? "ملاحظات النتيجة الرسمية" : "Official result guidance"}
-          className="text-amber-500"
+          triggerClassName="text-amber-500"
         >
           {t("finalDraftNote")}
         </HelpNote>
@@ -3058,10 +3179,8 @@ export function ControlWorkbookGrid({
             setDrafts(
               Object.fromEntries(
                 undo.map((change) => {
-                  const current = byId.get(change.studentId)?.components[key];
                   const d: Draft = {
                     ...change,
-                    expectedRev: current?.rev ?? 0,
                     opId: crypto.randomUUID(),
                     raw: change.score == null ? "" : String(change.score),
                     attendance: String(change.attendanceMark ?? ""),
@@ -3291,25 +3410,40 @@ export function ControlWorkbookGrid({
                       {t("unregistered")}
                     </span>
                   )}{" "}
-                  {(drafts[row.studentId]?.error || errors[row.studentId]) && (
-                    <span
+                  {(drafts[row.studentId]?.error || errors[row.studentId] || conflicts.has(row.studentId)) && (
+                    <div
                       id={`control-error-${row.studentId}`}
                       role="alert"
                       className="block text-rose-500 text-xs max-w-64"
                     >
-                      {drafts[row.studentId]?.error || errors[row.studentId]}{" "}
-                      {conflictRevs[row.studentId] !== undefined && (
+                      {conflicts.has(row.studentId) ? (
+                        <dl className="my-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1">
+                          <dt>{t("conflictSaved")}</dt>
+                          <dd><bdi>{conflicts.get(row.studentId)?.score ?? "—"}</bdi>
+                            {" · "}{conflicts.get(row.studentId)?.status
+                              ? t(`states.${conflicts.get(row.studentId)!.status}`)
+                              : t("notEntered")}</dd>
+                          <dt>{t("conflictDraft")}</dt>
+                          <dd><bdi>{drafts[row.studentId]?.score ?? (drafts[row.studentId]?.raw || "—")}</bdi>
+                            {" · "}{drafts[row.studentId]?.status
+                              ? t(`states.${drafts[row.studentId].status}`)
+                              : t("notEntered")}</dd>
+                        </dl>
+                      ) : drafts[row.studentId]?.error || errors[row.studentId]}
+                      {conflicts.has(row.studentId) && (
                         <Button
                           size="sm"
                           variant="outline"
+                          disabled={!canEditRow(row) || saving}
                           onClick={() => {
+                            const expectedRev = conflicts.get(row.studentId)?.rev ?? 0;
                             setDrafts((current) =>
                               current[row.studentId]
                                 ? {
                                     ...current,
                                     [row.studentId]: {
                                       ...current[row.studentId],
-                                      expectedRev: conflictRevs[row.studentId],
+                                      expectedRev,
                                       opId: crypto.randomUUID(),
                                     },
                                   }
@@ -3328,6 +3462,7 @@ export function ControlWorkbookGrid({
                       <Button
                         size="sm"
                         variant="ghost"
+                        disabled={saving}
                         onClick={() => {
                           setDrafts((current) => {
                             const next = { ...current };
@@ -3338,12 +3473,17 @@ export function ControlWorkbookGrid({
                             ...current,
                             [row.studentId]: "",
                           }));
+                          setServerConflicts((current) => {
+                            const next = { ...current };
+                            delete next[row.studentId];
+                            return next;
+                          });
                           void refresh();
                         }}
                       >
                         {t("discard")}
                       </Button>
-                    </span>
+                    </div>
                   )}
                 </td>
                 <td className="p-1 border-s">
@@ -3525,35 +3665,42 @@ export function ControlWorkbookGrid({
               </div>
               <div className="min-w-0 flex-1 space-y-1">
                 <DialogTitle className="text-base font-bold text-start">
-                  {partialAction === "PARTIAL_SUBMIT"
-                    ? rtl
-                      ? "إرسال درجات الرصد الجزئي للاعتماد"
-                      : "Submit Partial Marks for Approval"
-                    : partialAction === "PARTIAL_RETURN"
-                      ? rtl
-                        ? "إعادة درجات الرصد الجزئي للمراجعة"
-                        : "Return Partial Marks for Review"
-                      : rtl
-                        ? "اعتماد ونشر الدرجات الجديدة"
-                        : "Approve & Publish New Marks"}
+                  {partialAction && t(`partial.${partialAction}.title`)}
                 </DialogTitle>
                 <DialogDescription className="text-start text-xs">
-                  {partialAction === "PARTIAL_SUBMIT"
-                    ? rtl
-                      ? "يُغلق تعديل درجات طلاب الأعذار أثناء انتظار اعتماد رئيس الكنترول."
-                      : "Excused-student marks will lock while awaiting Control Head approval."
-                    : partialAction === "PARTIAL_RETURN"
-                      ? rtl
-                        ? "سيُعاد فتح الرصد للطلاب المعنيين في الدورة الجزئية فقط دون المساس بالدرجات الأصلية."
-                        : "Editing will reopen for the selected partial-entry students only."
-                      : rtl
-                        ? "سيتم اعتماد ونشر درجات الطلاب الجدد فقط وإغلاق دورة الرصد الجزئي نهائيًا داخل Transaction."
-                        : "Only the newly entered marks will be approved and published, and the partial cycle will close."}
+                  {partialAction && t(`partial.${partialAction}.description`)}
                 </DialogDescription>
               </div>
             </div>
           </DialogHeader>
           <DialogBody>
+            {partialAction !== "PARTIAL_RETURN" && (
+              <div className={cn(
+                "space-y-2 rounded-xl border p-3 text-sm",
+                partialMissing > 0
+                  ? "border-amber-500/35 bg-amber-500/10 text-amber-200"
+                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-200",
+              )}>
+                <p className="font-semibold">{t("partial.readiness", {
+                  entered: partialReadiness.entered,
+                  total: partialReadiness.total,
+                  missing: partialMissing,
+                })}</p>
+                {partialReadiness.held > 0 && (
+                  <p>{t("partial.held", { count: partialReadiness.held })}</p>
+                )}
+                {partialMissing > 0 && (
+                  <label className="flex items-start gap-2">
+                    <Checkbox
+                      checked={partialAllowMissing}
+                      disabled={busy}
+                      onCheckedChange={(checked) => setPartialAllowMissing(checked === true)}
+                    />
+                    <span>{t("partial.allowMissing")}</span>
+                  </label>
+                )}
+              </div>
+            )}
             <div className="rounded-xl border border-border/60 bg-secondary/20 p-3.5 space-y-2">
               <label className="block space-y-1.5 text-xs font-semibold text-foreground">
                 <span>
@@ -3581,6 +3728,8 @@ export function ControlWorkbookGrid({
               disabled={
                 busy ||
                 saving ||
+                workflowChanged ||
+                (partialAction !== "PARTIAL_RETURN" && partialMissing > 0 && !partialAllowMissing) ||
                 (partialAction === "PARTIAL_RETURN" &&
                   partialReason.trim().length < 3)
               }

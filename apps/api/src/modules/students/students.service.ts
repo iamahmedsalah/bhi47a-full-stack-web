@@ -1,4 +1,4 @@
-import { curriculumDepartmentLabel } from '@student-portal/shared';
+import { curriculumDepartmentLabel, PERMISSIONS } from '@student-portal/shared';
 import { StudentCodesService } from '../student-codes/student-codes.service';
 import { assertEnrollmentCanBeActivated } from '../admissions/enrollment-policy';
 import {
@@ -643,14 +643,29 @@ export class StudentsService {
     };
   }
 
-  async getStats() {
+  async getStats(caller?: AuthenticatedUser) {
+    const scoped =
+      caller?.role === 'staff' &&
+      !caller.permissions.includes(PERMISSIONS.STUDENTS_READ_ALL);
     const now = Date.now();
-    if (this.cachedStats && this.cachedStats.expiresAt > now) {
+    if (!scoped && this.cachedStats && this.cachedStats.expiresAt > now) {
       const [liveOnline, liveOnlineStaff] = await this.getOnlineCounts();
       this.cachedStats.data.liveOnline = Math.max(liveOnline ?? 0, 0);
       this.cachedStats.data.liveOnlineStaff = Math.max(liveOnlineStaff ?? 0, 0);
       return this.cachedStats.data;
     }
+
+    const profileFilter = scoped
+      ? await this.studentQueryService.buildVisibilityFilter(caller)
+      : undefined;
+    const studentIds = profileFilter
+      ? await this.studentProfileModel.distinct('userId', profileFilter)
+      : undefined;
+    const academicFilter = studentIds ? { studentId: { $in: studentIds } } : {};
+    const countOnlineStudents = () =>
+      studentIds
+        ? this.usersService.countActiveOnlineStudents(60, studentIds)
+        : this.usersService.countActiveOnlineStudents(60);
 
     if (typeof this.academicProfileModel?.aggregate !== 'function') {
       const [
@@ -664,27 +679,36 @@ export class StudentsService {
         liveOnline,
         liveOnlineStaff,
       ] = await Promise.all([
-        this.studentProfileModel.countDocuments(),
-        this.studentProfileModel.countDocuments({ enrollmentStatus: 'active' }),
+        this.studentProfileModel.countDocuments(profileFilter),
         this.studentProfileModel.countDocuments({
+          ...profileFilter,
+          enrollmentStatus: 'active',
+        }),
+        this.studentProfileModel.countDocuments({
+          ...profileFilter,
           enrollmentStatus: 'suspended',
         }),
         this.studentProfileModel.countDocuments({
+          ...profileFilter,
           enrollmentStatus: 'graduated',
         }),
         this.studentProfileModel.aggregate
           ? this.studentProfileModel.aggregate([
+              ...(profileFilter ? [{ $match: profileFilter }] : []),
               { $group: { _id: '$level', count: { $sum: 1 } } },
               { $sort: { _id: 1 } },
             ])
           : [],
         this.studentProfileModel
-          .find({}, 'userId level department enrollmentStatus academicWarnings')
+          .find(
+            profileFilter ?? {},
+            'userId level department enrollmentStatus academicWarnings',
+          )
           .lean(),
         this.academicProfileModel
-          .find({}, 'studentId gpa academicWarnings')
+          .find(academicFilter, 'studentId gpa academicWarnings')
           .lean(),
-        this.usersService.countActiveOnlineStudents(60),
+        countOnlineStudents(),
         this.usersService.countActiveOnlineStaff(60),
       ]);
 
@@ -838,10 +862,12 @@ export class StudentsService {
         gpaDistribution,
       };
 
-      this.cachedStats = {
-        data: result,
-        expiresAt: Date.now() + StudentsService.STATS_CACHE_TTL_MS,
-      };
+      if (!scoped) {
+        this.cachedStats = {
+          data: result,
+          expiresAt: Date.now() + StudentsService.STATS_CACHE_TTL_MS,
+        };
+      }
 
       return result;
     }
@@ -849,6 +875,7 @@ export class StudentsService {
     const [profileGroups, gpaBuckets, liveOnline, liveOnlineStaff] =
       await Promise.all([
         this.studentProfileModel.aggregate<any>([
+          ...(profileFilter ? [{ $match: profileFilter }] : []),
           {
             $group: {
               _id: {
@@ -864,7 +891,7 @@ export class StudentsService {
           },
         ]),
         this.academicProfileModel.aggregate<any>([
-          { $match: { gpa: { $gt: 0 } } },
+          { $match: { ...academicFilter, gpa: { $gt: 0 } } },
           {
             $bucket: {
               groupBy: '$gpa',
@@ -874,7 +901,7 @@ export class StudentsService {
             },
           },
         ]),
-        this.usersService.countActiveOnlineStudents(60),
+        countOnlineStudents(),
         this.usersService.countActiveOnlineStaff(60),
       ]);
 
@@ -1041,10 +1068,12 @@ export class StudentsService {
       gpaDistribution,
     };
 
-    this.cachedStats = {
-      data: result,
-      expiresAt: Date.now() + StudentsService.STATS_CACHE_TTL_MS,
-    };
+    if (!scoped) {
+      this.cachedStats = {
+        data: result,
+        expiresAt: Date.now() + StudentsService.STATS_CACHE_TTL_MS,
+      };
+    }
 
     return result;
   }

@@ -1395,7 +1395,7 @@ export function AdvisingWorkspace() {
               </div>
             ) : null}
             <Tabs defaultValue="canvas" dir={isArabic ? "rtl" : "ltr"} className="min-w-0">
-              <TabsList data-admin-tab-strip="" aria-label={isArabic ? "مساحة الإرشاد" : "Advising workspace"} className="h-auto max-w-full gap-1 md:flex-wrap">
+              <TabsList data-admin-tab-strip="" aria-label={isArabic ? "مساحة الإرشاد" : "Advising workspace"}>
                 <TabsTrigger value="overview">
                   <LayoutGrid aria-hidden="true" className="size-4" />
                   {isArabic ? "نظرة عامة" : "Overview"}

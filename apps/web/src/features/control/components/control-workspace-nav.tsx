@@ -41,8 +41,8 @@ export function ControlWorkspaceNav({
   return (
     <div className="space-y-3">
       <nav
+        data-admin-tab-strip=""
         aria-label={isAr ? "أقسام الكنترول" : "Control sections"}
-        className="flex flex-wrap items-center gap-2 border-b pb-3"
       >
         {sheetsHref && (
           <Button

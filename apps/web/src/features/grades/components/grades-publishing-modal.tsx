@@ -380,21 +380,16 @@ function GradesPublishingWorkspace({
           </p>
         )}
         <TabsList
+          data-admin-tab-strip=""
           aria-label={tr(
             "إعدادات إتاحة النتائج",
             "Results visibility settings",
           )}
-          className={`grid h-auto w-full grid-cols-2 gap-1 rounded-xl border border-border/70 bg-card/80 ${
-            canPublish ? "sm:grid-cols-5" : "sm:grid-cols-4"
-          }`}
         >
           {tabs.map(({ id, label, Icon }) => (
             <TabsTrigger
               key={id}
               value={id}
-              className={`min-h-10 min-w-0 gap-1.5 whitespace-normal rounded-lg border border-transparent px-2 text-xs leading-snug data-[state=active]:border-primary/30 data-[state=active]:bg-primary/15 data-[state=active]:text-primary motion-reduce:transition-none ${
-                id === "releases" ? "col-span-2 sm:col-span-1" : ""
-              }`}
             >
               <Icon aria-hidden="true" className="size-4 shrink-0" />
               {label}

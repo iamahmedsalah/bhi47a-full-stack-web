@@ -311,7 +311,7 @@ export function ControlFileImportDialog({
             title={
               locale === "ar" ? "كيفية تعديل الملف" : "How to edit the workbook"
             }
-            className="border-sky-500/30 bg-sky-500/10"
+            triggerClassName="border-sky-500/30 bg-sky-500/10"
           >
             {t("fileInputHelp")}
           </HelpNote>
@@ -346,7 +346,7 @@ export function ControlFileImportDialog({
               locale === "ar" ? "الدفعات وإعادة المحاولة" : "Batches and retry"
             }
             icon={<AlertTriangle className="size-4 shrink-0" />}
-            className="border-amber-500/30 bg-amber-500/10"
+            triggerClassName="border-amber-500/30 bg-amber-500/10"
           >
             {t("batchWarning")}
           </HelpNote>

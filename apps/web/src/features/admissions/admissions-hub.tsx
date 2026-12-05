@@ -2,7 +2,7 @@
 import { useLocale, useTranslations } from "next-intl";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/providers/auth-provider";
-import { ADMISSION_QUEUES, PERMISSIONS, type AdmissionQueue } from "@student-portal/shared";
+import { ADMISSION_QUEUES, PERMISSIONS, STUDENT_READ_PERMISSIONS, type AdmissionQueue } from "@student-portal/shared";
 import { Button } from "@/components/ui/button";
 import { useQuery } from '@tanstack/react-query';
 import { ProvisionalPolicyPanel } from './provisional-policy-panel';
@@ -64,7 +64,7 @@ export function AdmissionsHub({ initialTab }: { initialTab?: string }) {
       allowed: can(PERMISSIONS.ADMISSIONS_REQUESTS_READ),
       content: <div className="space-y-5">
         <EnrollmentSummary />
-        <nav data-admin-tab-strip="" aria-label={t('lifecycle.workQueues')} className="flex flex-wrap gap-2">
+        <nav data-admin-tab-strip="" aria-label={t('lifecycle.workQueues')}>
           {[...queues, 'all' as const].map((value) => {
             const Icon = queueIcons[value];
             return (
@@ -113,7 +113,7 @@ export function AdmissionsHub({ initialTab }: { initialTab?: string }) {
       content: <AdmissionImportPanel />,
     },
     { id: 'policy', icon: <GraduationCap className="size-4" />, allowed: can(PERMISSIONS.ADMISSIONS_POLICY_MANAGE), content: <ProvisionalPolicyPanel /> },
-    { id: 'legacy', icon: <BadgeCheck className="size-4" />, allowed: can(PERMISSIONS.ADMISSIONS_ENROLLMENT_CONFIRM) && can(PERMISSIONS.STUDENTS_READ), content: <LegacyEnrollmentPanel /> },
+    { id: 'legacy', icon: <BadgeCheck className="size-4" />, allowed: can(PERMISSIONS.ADMISSIONS_ENROLLMENT_CONFIRM) && STUDENT_READ_PERMISSIONS.some(can), content: <LegacyEnrollmentPanel /> },
     { id: 'contact', icon: <Inbox className="size-4" />, allowed: can(PERMISSIONS.ADMISSIONS_MINISTRY_MANAGE), content: <AdmissionFollowupsPanel kind="contact" /> },
     {
       id: "settlement",
@@ -148,7 +148,7 @@ export function AdmissionsHub({ initialTab }: { initialTab?: string }) {
         }
         icon={<GraduationCap className="h-6 w-6 text-primary" />}
       />
-      <nav aria-label={t("lifecycle.workspace")} className="flex flex-wrap items-center gap-2 border-b pb-3">
+      <nav data-admin-tab-strip="" aria-label={t("lifecycle.workspace")}>
         {requestTab && (
           <Button
             variant={active.id === "requests" ? "default" : "outline"}
@@ -161,7 +161,7 @@ export function AdmissionsHub({ initialTab }: { initialTab?: string }) {
         {tabs.some((tab) => tab.id !== "requests") && (
           <Menu.Root dir={locale === "ar" ? "rtl" : "ltr"}>
             <Menu.Trigger asChild>
-              <Button variant={active.id === "requests" ? "outline" : "secondary"} className="max-w-full">
+              <Button variant="outline" data-active={active.id !== "requests" ? "" : undefined}>
                 <Settings2 aria-hidden="true" className="size-4" />
                 <span>{t("lifecycle.tools")}</span>
                 {active.id !== "requests" && (

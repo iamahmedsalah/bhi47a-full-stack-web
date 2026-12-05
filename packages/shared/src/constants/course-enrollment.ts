@@ -1,3 +1,12 @@
+export const COURSE_ENROLLMENT_BLOCK_VALUES = {
+  محجوب: 'unpaid',
+  مفعل: 'paid',
+  blocked: 'unpaid',
+  active: 'paid',
+  unpaid: 'unpaid',
+  paid: 'paid',
+} as const;
+
 export interface CourseEnrollmentLimitDetails {
   currentCourseCount: number;
   proposedCourseCount: number;
@@ -21,6 +30,7 @@ export interface CourseEnrollmentResult {
   totalRows: number;
   enrolledCount: number;
   alreadyEnrolledCount: number;
+  statusUpdatedCount?: number;
   skippedBlockedCount: number;
   overriddenCount?: number;
   errorCount: number;

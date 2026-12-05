@@ -4,7 +4,6 @@ import { curriculumDepartmentLabel, PERMISSIONS } from "@student-portal/shared";
 
 import Link from 'next/link';
 import React, { useState } from 'react';
-import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -20,7 +19,6 @@ import {
   FileSpreadsheet,
   RefreshCw,
   Clock,
-  MoreVertical,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { getApiErrorMessage } from '@/lib/api';
@@ -28,7 +26,6 @@ import { downloadFileBlob, EXCEL_MIME_TYPE } from '@/lib/export-utils';
 import { Button } from '@/components/ui/button';
 import { DataTableShell, type ColumnDef } from '@/components/ui/data-table-shell';
 import { TableCell } from '@/components/ui/table';
-import { TableActionButton } from '@/components/ui/table-action-button';
 import { cn } from '@/lib/cn';
 import {
   Select,
@@ -437,31 +434,26 @@ export function StudentTuitionManagement({
     header: isAr ? 'الإجراءات' : 'Actions',
     render: (student) => (
       <TableCell>
-        <Menu.Root dir={isAr ? 'rtl' : 'ltr'}>
-          <Menu.Trigger asChild>
-            <TableActionButton aria-label={isAr ? `إجراءات الطالب ${student.studentCode}` : `Actions for student ${student.studentCode}`}>
-              <MoreVertical aria-hidden="true" className="size-4" />
-            </TableActionButton>
-          </Menu.Trigger>
-          <Menu.Portal>
-            <Menu.Content asChild align="end" sideOffset={6}>
-              <div dir={isAr ? 'rtl' : 'ltr'} className="z-50 min-w-36 rounded-xl border bg-popover p-1.5 shadow-lg">
-                <Menu.Item
-                  disabled={toggleStatusMutation.isPending}
-                  onSelect={() => toggleStatusMutation.mutate({
-                    studentId: student._id,
-                    isBlocked: !student.isBlocked,
-                    tuitionFeesStatus: student.isBlocked ? 'paid' : 'unpaid',
-                  })}
-                  className={cn('flex min-h-11 cursor-pointer items-center gap-2 rounded-squircle px-2 py-1 text-sm outline-none data-disabled:opacity-50 data-highlighted:bg-primary/10', !student.isBlocked && 'text-destructive')}
-                >
-                  {student.isBlocked ? <ShieldCheck aria-hidden="true" className="size-4" /> : <ShieldAlert aria-hidden="true" className="size-4" />}
-                  {student.isBlocked ? (isAr ? 'إلغاء الحجب' : 'Unblock') : (isAr ? 'حجب' : 'Block')}
-                </Menu.Item>
-              </div>
-            </Menu.Content>
-          </Menu.Portal>
-        </Menu.Root>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={toggleStatusMutation.isPending}
+          onClick={() => toggleStatusMutation.mutate({
+            studentId: student._id,
+            isBlocked: !student.isBlocked,
+            tuitionFeesStatus: student.isBlocked ? 'paid' : 'unpaid',
+          })}
+          className={cn(
+            'h-11 gap-1.5 text-xs font-bold md:h-7 [&_svg]:size-3.5',
+            student.isBlocked
+              ? 'border-emerald-500/40 text-emerald-700 hover:bg-emerald-500/10 hover:text-emerald-700 dark:text-emerald-400'
+              : 'border-rose-500/40 text-rose-700 hover:bg-rose-500/10 hover:text-rose-700 dark:text-rose-400',
+          )}
+        >
+          {student.isBlocked ? <ShieldCheck aria-hidden="true" /> : <ShieldAlert aria-hidden="true" />}
+          {student.isBlocked ? (isAr ? 'إلغاء الحجب' : 'Unblock') : (isAr ? 'حجب' : 'Block')}
+        </Button>
       </TableCell>
     ),
   });

@@ -18,12 +18,15 @@ export interface ControlSheetPartialCycle {
   revision: number;
   allowedStudentIds: string[];
   deferredStudentIds?: string[];
+  includeExcused?: boolean;
   studentReasons?: Record<string, string>;
   openReason?: string;
   openedBy: string;
   openedAt: Date;
   submittedBy?: string;
   submittedAt?: Date;
+  reviewSubmittedBy?: string;
+  reviewSubmittedAt?: Date;
   submissionDigest?: string;
   returnReason?: string;
   returnedBy?: string;

@@ -83,8 +83,10 @@ export class ControlSheetsService {
     private readonly schemes: GradingSchemeService,
   ) {}
 
-  /** Courses the user may open for a term, with sheet/progress summaries. */
-  async listCourses(user: AuthenticatedUser, query: ControlTermQueryDto) {
+  private async findScopedCourses(
+    user: AuthenticatedUser,
+    query: ControlTermQueryDto,
+  ) {
     this.access.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_VIEW);
     const scoped = await this.access.listScopedCourseIds(
       user,
@@ -105,6 +107,69 @@ export class ControlSheetsService {
       .lean();
     if (courses.length > 500)
       throw new ConflictException('COURSE_LIMIT_EXCEEDED');
+    return courses;
+  }
+
+  async listCourseStatuses(
+    user: AuthenticatedUser,
+    query: ControlTermQueryDto,
+  ) {
+    const courses = await this.findScopedCourses(user, query);
+    const items = await this.sheetModel
+      .find({
+        courseId: { $in: courses.map((course) => course._id) },
+        academicYear: query.academicYear,
+        semester: query.semester,
+        component: { $in: CONTROL_ENABLED_COMPONENT_KEYS },
+      })
+      .select('_id courseId component slug locked workflowState')
+      .lean();
+    return {
+      courseIds: courses.map((course) => String(course._id)),
+      items: items.map((sheet) => ({
+        courseId: String(sheet.courseId),
+        key: sheet.component,
+        sheetId: String(sheet._id),
+        slug: sheet.slug || null,
+        locked: sheet.locked ?? false,
+        workflowState: sheet.workflowState ?? 'DRAFT',
+      })),
+    };
+  }
+
+  readComponentVersions(
+    sheet: Pick<ControlSheet, 'courseId' | 'academicYear' | 'semester'>,
+  ) {
+    return this.sheetModel
+      .find({
+        courseId: sheet.courseId,
+        academicYear: sheet.academicYear,
+        semester: sheet.semester,
+        component: { $in: CONTROL_ENABLED_COMPONENT_KEYS },
+      })
+      .select('_id component revision workflowState locked partialCycle.phase')
+      .lean();
+  }
+
+  async getSheetStatus(user: AuthenticatedUser, id: string) {
+    this.access.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_VIEW);
+    const { sheet } = await this.requireSheetInScope(user, id);
+    const components = await this.readComponentVersions(sheet);
+    return {
+      components: components.map((entry) => ({
+        key: entry.component,
+        sheetId: String(entry._id),
+        revision: entry.revision ?? 0,
+        workflowState: entry.workflowState ?? 'DRAFT',
+        locked: entry.locked ?? false,
+        partialPhase: entry.partialCycle?.phase,
+      })),
+    };
+  }
+
+  /** Courses the user may open for a term, with sheet/progress summaries. */
+  async listCourses(user: AuthenticatedUser, query: ControlTermQueryDto) {
+    const courses = await this.findScopedCourses(user, query);
     if (courses.length === 0) return { items: [] };
 
     const courseIds = courses.map((c) => c._id);
@@ -505,6 +570,9 @@ export class ControlSheetsService {
     const isPartialPendingApproval =
       workflowState === 'PARTIAL_OPEN' &&
       sheet.partialCycle?.phase === 'PENDING_APPROVAL';
+    const isPartialInReview =
+      workflowState === 'PARTIAL_OPEN' &&
+      sheet.partialCycle?.phase === 'IN_REVIEW';
     const canApproveComponent =
       sheet.component === 'final' ? caps.canApproveFinal : caps.canApprove;
 
@@ -548,8 +616,8 @@ export class ControlSheetsService {
           canWriteGrades &&
           !sheet.locked &&
           (isPartialEditing
-            ? caps.canEnter || caps.canEditReview
-            : workflowState === 'IN_REVIEW'
+            ? caps.canEnter
+            : workflowState === 'IN_REVIEW' || isPartialInReview
               ? caps.canEditReview
               : caps.canEnter && ['DRAFT', 'RETURNED'].includes(workflowState)),
         canEditReview: caps.canEditReview && canWriteGrades,
@@ -561,11 +629,16 @@ export class ControlSheetsService {
         canOpenPartial:
           caps.canOpenPartial && workflowState === 'APPROVED' && !sheet.locked,
         canSubmitPartial:
-          (caps.canSubmit || caps.canReview) &&
-          isPartialEditing &&
+          caps.canSubmit && canWriteGrades && isPartialEditing && !sheet.locked,
+        canSubmitPartialApproval:
+          caps.canSubmitApproval &&
+          canWriteGrades &&
+          isPartialInReview &&
           !sheet.locked,
         canReturnPartial:
-          caps.canReturn && isPartialPendingApproval && !sheet.locked,
+          caps.canReturn &&
+          (isPartialInReview || isPartialPendingApproval) &&
+          !sheet.locked,
         canApprovePartial:
           canApproveComponent && isPartialPendingApproval && !sheet.locked,
         canCreatePetitions: caps.canCreatePetitions,
@@ -1049,6 +1122,7 @@ export class ControlSheetsService {
       'PARTIAL_OPEN',
       'PARTIAL_ELIGIBILITY_SYNC',
       'PARTIAL_SUBMIT',
+      'PARTIAL_SUBMIT_REVIEW',
       'PARTIAL_RETURN',
       'PARTIAL_APPROVE',
       'PARTIAL_CLOSE',

@@ -1,5 +1,6 @@
  export const PERMISSIONS = {
   STUDENTS_READ: 'students.read',
+  STUDENTS_READ_ALL: 'students.read_all',
   STUDENTS_WRITE: 'students.write',
   STUDENTS_RESET_PASSWORD: 'students.reset_password',
   STUDENTS_VIEW_NATIONAL_ID: 'students.view_national_id',
@@ -123,13 +124,18 @@ export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
 
 export const PERMISSION_VALUES: Permission[] = Object.values(PERMISSIONS);
 
+export const STUDENT_READ_PERMISSIONS = [
+  PERMISSIONS.STUDENTS_READ,
+  PERMISSIONS.STUDENTS_READ_ALL,
+] as const;
+
 /**
  * Capabilities an administrator may delegate to a staff account.
  * Administrative account lifecycle and danger-zone operations are deliberately
  * excluded and remain protected by the admin role itself.
  */
 export const STAFF_ASSIGNABLE_PERMISSIONS = [
-  PERMISSIONS.STUDENTS_READ,
+  ...STUDENT_READ_PERMISSIONS,
   PERMISSIONS.STUDENTS_WRITE,
   PERMISSIONS.STUDENTS_RESET_PASSWORD,
   PERMISSIONS.STUDENTS_VIEW_NATIONAL_ID,

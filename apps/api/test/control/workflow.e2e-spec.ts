@@ -411,8 +411,10 @@ describe('Control real replica-set persistence, approval and Grades visibility',
 
   it('allows only one of two concurrent edits based on the same revision', async () => {
     const detail = await open();
+    const keys = { academicYear: year, semester: 'first' as const };
+    const initial = await sheets.getSheetStatus(actor, detail.sheet.id);
     const results = await Promise.all([
-      marks.applyChanges(actor, detail.sheet.id, {
+      marks.applyChanges(reviewer, detail.sheet.id, {
         changes: [change({ score: 16, expectedRev: 1 })],
       }),
       marks.applyChanges(actor, detail.sheet.id, {
@@ -425,6 +427,29 @@ describe('Control real replica-set persistence, approval and Grades visibility',
         .map((r) => r.result)
         .sort(),
     ).toEqual(['conflict', 'ok']);
+    const current = await sheets.getSheetStatus(reviewer, detail.sheet.id);
+    const oldMidterm = initial.components.find(({ key }) => key === 'midterm')!;
+    const newMidterm = current.components.find(({ key }) => key === 'midterm')!;
+    expect(newMidterm.revision).toBe(oldMidterm.revision + 1);
+    expect(
+      (await workbook.workbook(actor, detail.sheet.id)).componentVersions,
+    ).toContainEqual(newMidterm);
+    expect(
+      (await sheets.listCourseStatuses(reviewer, keys)).items,
+    ).toContainEqual(
+      expect.objectContaining({
+        courseId: String(courseId),
+        sheetId: detail.sheet.id,
+        workflowState: 'DRAFT',
+        locked: false,
+      }),
+    );
+    await expect(
+      sheets.getSheetStatus(
+        { ...reviewer, role: 'staff', permissions: [] },
+        detail.sheet.id,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('versions result policies and rejects stale policy updates', async () => {

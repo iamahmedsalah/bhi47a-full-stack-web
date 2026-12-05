@@ -9,7 +9,7 @@ import { GlassCard } from './glass-card';
 
 interface PermissionGuardProps {
   permission?: string;
-  permissions?: string[];
+  permissions?: readonly string[];
   anyOf?: boolean;
   children: React.ReactNode;
 }
@@ -98,7 +98,7 @@ export function PermissionGuard({
               <span className="text-foreground text-end capitalize">{user?.role || 'staff'}</span>
 
               <span className="font-semibold text-muted">{permissionLabel}:</span>
-              <span className="text-red-400 font-bold text-end">{permission}</span>
+              <span className="text-red-400 font-bold text-end">{permission ?? permissions?.join(anyOf ? ' | ' : ', ')}</span>
             </div>
           </div>
 

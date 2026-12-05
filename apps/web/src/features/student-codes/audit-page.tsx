@@ -38,6 +38,7 @@ import { toast } from "sonner";
 import {
   PERMISSIONS,
   STUDENT_CODE_STATUSES,
+  STUDENT_READ_PERMISSIONS,
   isAdmissionAcademicYear,
   admissionYearPrefix,
   type StudentCodeFinding,
@@ -97,7 +98,7 @@ export default function StudentCodesPage({
     Boolean(user?.permissions?.includes(PERMISSIONS.STUDENT_CODES_READ));
   const canViewStudent =
     isAdmin ||
-    Boolean(user?.permissions?.includes(PERMISSIONS.STUDENTS_READ));
+    STUDENT_READ_PERMISSIONS.some((permission) => user?.permissions?.includes(permission));
   const nextHoldRow = (snapshot: StudentCodeAuditResult): StudentCodeFinding | undefined => {
     const code = snapshot.nextReservationCode;
     if (!code) return undefined;

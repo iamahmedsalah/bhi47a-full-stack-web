@@ -234,7 +234,14 @@ export type ControlWorkflowState = (typeof CONTROL_WORKFLOW_STATES)[number];
 
 export const CONTROL_PARTIAL_PHASES = [
   'EDITING',
+  'IN_REVIEW',
   'PENDING_APPROVAL',
   'RETURNED',
 ] as const;
 export type ControlPartialPhase = (typeof CONTROL_PARTIAL_PHASES)[number];
+
+export const CONTROL_PARTIAL_REENTRY_STATUSES: readonly string[] = [
+  'absent',
+  'excused',
+  'incomplete',
+];

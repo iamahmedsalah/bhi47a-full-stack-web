@@ -31,7 +31,7 @@ import {
   getControlPartialCandidates,
   openControlPartialEntry,
 } from "../api";
-import type { ControlSheetDetails } from "../types";
+import type { ControlPartialCandidate, ControlSheetDetails } from "../types";
 
 interface Props {
   open: boolean;
@@ -83,7 +83,7 @@ export function ControlPartialOpenDialog({
     );
   }, [candidates, search]);
 
-  const deferredCount = candidates.filter((candidate) => candidate.tuitionBlocked && candidate.reasonKind === "unentered").length;
+  const deferredCount = candidates.filter((candidate) => candidate.tuitionBlocked).length;
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectableFilteredIds = useMemo(
     () => filteredCandidates.filter((c) => !c.tuitionBlocked).map((c) => c.studentId),
@@ -142,7 +142,13 @@ export function ControlPartialOpenDialog({
     },
   });
 
-  const reasonBadge = (kind: "unentered" | "excused" | "incomplete") => {
+  const reasonBadge = (kind: ControlPartialCandidate["reasonKind"]) => {
+    if (kind === "absent") {
+      return {
+        label: isAr ? "غائب" : "Absent",
+        cls: "border-slate-500/35 bg-slate-500/12 text-slate-200",
+      };
+    }
     if (kind === "excused") {
       return {
         label: isAr ? "بعذر" : "Excused",
@@ -181,13 +187,13 @@ export function ControlPartialOpenDialog({
             <div className="min-w-0 flex-1 space-y-1">
               <DialogTitle className="text-base font-bold text-start">
                 {isAr
-                  ? "فتح الرصد للطلاب غير المرصود لهم درجات"
-                  : "Open Selective Entry for Unentered Students"}
+                  ? "فتح الرصد الجزئي"
+                  : "Open Partial Entry"}
               </DialogTitle>
               <DialogDescription className="text-start text-xs leading-relaxed">
                 {isAr
-                  ? "حدد الطلاب المستحقين للرصد (الأعذار المقبولة أو من رُفع عنهم الحجب) فقط. تبقى جميع الدرجات المعتمدة مقفلة ومحمية داخل نفس الكشف."
-                  : "Select only eligible unentered students (approved excuses or cleared holds). All previously approved grades stay locked."}
+                  ? "حدّد الطلاب المستحقين، ومنهم الغائبون الذين أدّوا امتحانًا بديلًا. يظل الرصد مقفولًا للطلاب المحجوبين حتى رفع الحجب."
+                  : "Select eligible students, including absent students who sat a make-up exam. Entry stays locked for students with a tuition hold."}
               </DialogDescription>
             </div>
           </div>
@@ -256,8 +262,8 @@ export function ControlPartialOpenDialog({
               <Loader2 className="size-4 animate-spin text-primary" />
               <span>
                 {isAr
-                  ? "جاري تحميل قائمة الطلاب غير المرصودين..."
-                  : "Loading unentered students..."}
+                  ? "جاري تحميل قائمة الطلاب..."
+                  : "Loading eligible students..."}
               </span>
             </div>
           ) : candidatesQuery.isError ? (
@@ -272,8 +278,8 @@ export function ControlPartialOpenDialog({
             <div className="rounded-xl border border-border/60 bg-secondary/20 p-6 text-center text-xs text-muted-foreground">
               {candidates.length === 0
                 ? isAr
-                  ? "لا يوجد طلاب غير مرصود لهم درجات في هذا الكشف حاليًا."
-                  : "There are no unentered students in this sheet."
+                  ? "لا يوجد طلاب مستحقون للرصد الجزئي في هذا الكشف."
+                  : "No students are eligible for partial entry in this sheet."
                 : isAr
                   ? "لا توجد نتائج مطابقة للبحث."
                   : "No students match your search."}

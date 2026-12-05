@@ -29,8 +29,29 @@ import {
 } from '../../../common/utils/pagination.util';
 import { normalizeSearchTerm } from '../../../common/utils/search.util';
 
-import { PERMISSIONS } from '@student-portal/shared';
+import { isControlStaff, PERMISSIONS } from '@student-portal/shared';
 import type { AuthenticatedUser } from '../../auth/types/authenticated-request';
+import { User, type UserDocument } from '../../users/schemas/user.schema';
+import {
+  Course,
+  type CourseDocument,
+} from '../../courses/schemas/course.schema';
+import { courseStaffFilter } from '../../courses/utils/course-staff.util';
+import {
+  CourseStaffAssignment,
+  type CourseStaffAssignmentDocument,
+} from '../../attendance/schemas/course-staff-assignment.schema';
+
+function courseReferences(course: Pick<CourseDocument, '_id' | 'code'>) {
+  return [
+    String(course._id),
+    ...new Set([
+      course.code,
+      course.code.toUpperCase(),
+      course.code.toLowerCase(),
+    ]),
+  ];
+}
 
 @Injectable()
 export class StudentQueryService {
@@ -45,7 +66,105 @@ export class StudentQueryService {
     private readonly advisingCaseModel: Model<AdvisingCaseDocument>,
     @InjectModel(StudentAcademicProfile.name)
     private readonly academicProfileModel: Model<StudentAcademicProfileDocument>,
+    @InjectModel(Course.name)
+    private readonly courseModel: Model<CourseDocument>,
+    @InjectModel(CourseStaffAssignment.name)
+    private readonly assignmentModel: Model<CourseStaffAssignmentDocument>,
+    @InjectModel(User.name)
+    private readonly userModel: Model<UserDocument>,
   ) {}
+
+  private async getScopedStudentUserIds(caller?: AuthenticatedUser) {
+    if (
+      caller?.role !== 'staff' ||
+      caller.permissions.includes(PERMISSIONS.STUDENTS_READ_ALL)
+    ) {
+      return undefined;
+    }
+    if (!Types.ObjectId.isValid(caller._id)) return [];
+
+    const [courses, assignments, controlAccount] = await Promise.all([
+      this.courseModel
+        .find({ ...courseStaffFilter(caller._id), isActive: true })
+        .select('_id code')
+        .lean(),
+      this.assignmentModel
+        .find({ staffId: caller._id, isActive: true })
+        .select('courseCode academicYear semester')
+        .lean(),
+      isControlStaff(caller.staffType)
+        ? this.userModel
+            .findById(caller._id)
+            .select('controlCourseScopes')
+            .lean()
+        : null,
+    ]);
+    const controlScopes = controlAccount?.controlCourseScopes ?? [];
+    const scopedCourses =
+      assignments.length || controlScopes.length
+        ? await this.courseModel
+            .find({
+              $or: [
+                { _id: { $in: controlScopes.map(({ courseId }) => courseId) } },
+                {
+                  code: {
+                    $in: assignments.map(({ courseCode }) => courseCode),
+                  },
+                },
+              ],
+            })
+            .select('_id code')
+            .lean()
+        : [];
+    const coursesById = new Map(
+      scopedCourses.map((course) => [String(course._id), course]),
+    );
+    const coursesByCode = new Map(
+      scopedCourses.map((course) => [course.code, course]),
+    );
+    const registrationScopes: FilterQuery<CourseRegistrationDocument>[] = [];
+    if (courses.length) {
+      registrationScopes.push({
+        courses: { $in: courses.flatMap(courseReferences) },
+      });
+    }
+    for (const { courseCode, academicYear, semester } of assignments) {
+      const course = coursesByCode.get(courseCode);
+      registrationScopes.push({
+        academicYear,
+        semester,
+        courses: {
+          $in: course
+            ? courseReferences(course)
+            : [courseCode, courseCode.toLowerCase()],
+        },
+      });
+    }
+    for (const { courseId, academicYear, semester } of controlScopes) {
+      const course = coursesById.get(courseId);
+      if (course) {
+        registrationScopes.push({
+          academicYear,
+          semester,
+          courses: { $in: courseReferences(course) },
+        });
+      }
+    }
+    if (!registrationScopes.length) return [];
+
+    return this.registrationModel.distinct('studentId', {
+      status: { $in: ['approved', 'pending'] },
+      $or: registrationScopes,
+    });
+  }
+
+  async buildVisibilityFilter(caller?: AuthenticatedUser) {
+    const filter: FilterQuery<StudentProfileDocument> = {};
+    const studentIds = await this.getScopedStudentUserIds(caller);
+    if (studentIds) filter.userId = { $in: studentIds };
+    this.restrictArchived(filter, caller);
+    return filter;
+  }
 
   buildFilter(query: SearchStudentQuery): FilterQuery<StudentProfileDocument> {
     const filter: FilterQuery<StudentProfileDocument> = {};
@@ -161,9 +280,11 @@ export class StudentQueryService {
     return filter;
   }
 
-  getExportCursor(query: SearchStudentQuery, caller?: AuthenticatedUser) {
-    const filter = this.buildFilter(query);
-    this.restrictArchived(filter, caller);
+  async getExportCursor(query: SearchStudentQuery, caller?: AuthenticatedUser) {
+    const filter = {
+      ...this.buildFilter(query),
+      ...(await this.buildVisibilityFilter(caller)),
+    };
     let sortField = 'studentCode';
     if (query.sortBy === 'createdAt') sortField = 'createdAt';
     else if (query.sortBy === 'fullName' || query.sortBy === 'name')
@@ -191,8 +312,10 @@ export class StudentQueryService {
       caller?.permissions?.includes(PERMISSIONS.STUDENTS_VIEW_NATIONAL_ID),
     );
 
-    const filter = this.buildFilter(query);
-    this.restrictArchived(filter, caller);
+    const filter = {
+      ...this.buildFilter(query),
+      ...(await this.buildVisibilityFilter(caller)),
+    };
 
     let sortField = 'createdAt';
     if (query.sortBy === 'studentCode') sortField = 'studentCode';
@@ -256,6 +379,7 @@ export class StudentQueryService {
   }
 
   async findById(id: string, caller?: AuthenticatedUser) {
+    const filter = await this.buildVisibilityFilter(caller);
     const canViewNationalId = Boolean(
       caller?.role === 'admin' ||
       caller?.permissions?.includes(PERMISSIONS.STUDENTS_VIEW_NATIONAL_ID),
@@ -274,7 +398,7 @@ export class StudentQueryService {
 
     let profile = Types.ObjectId.isValid(id)
       ? await this.studentProfileModel
-          .findById(id)
+          .findOne({ ...filter, _id: id })
           .select(projection)
           .populate('userId', userPopulateSelect)
           .lean()
@@ -286,16 +410,13 @@ export class StudentQueryService {
         orConditions.push({ userId: new Types.ObjectId(id) }, { userId: id });
       }
       profile = await this.studentProfileModel
-        .findOne({ $or: orConditions })
+        .findOne({ ...filter, $or: orConditions })
         .select(projection)
         .populate('userId', userPopulateSelect)
         .lean();
     }
 
-    if (
-      !profile ||
-      (profile.ministryStatus === 'REJECTED' && !this.canViewArchived(caller))
-    ) {
+    if (!profile) {
       throw new NotFoundException('الطالب غير موجود');
     }
 

@@ -1819,7 +1819,7 @@ function CoursesPageContent() {
         {isAdmin && (
           <Button
             onClick={() => setIsAddOpen(true)}
-            className="flex items-center gap-2 rounded-xl bg-primary font-semibold text-white shadow-lg hover:bg-primary-hover active:scale-[0.98]"
+            className="font-semibold shadow-lg active:scale-[0.98]"
           >
             <Plus className="h-5 w-5" />
             <span>{t('addCourse')}</span>
@@ -1828,15 +1828,11 @@ function CoursesPageContent() {
       </PageTitleBanner>
 
       {/* Main Tabs: Courses vs Lectures & Sections */}
-      <div className="flex items-center gap-2 border-b border-border/60 pb-3">
+      <div data-admin-tab-strip="" role="group" aria-label={t('title')}>
         <button
           type="button"
+          aria-pressed={activeMainTab === 'courses'}
           onClick={() => setActiveMainTab('courses')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-squircle text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-            activeMainTab === 'courses'
-              ? 'bg-primary text-white shadow-sm'
-              : 'bg-secondary/40 text-muted-foreground hover:bg-secondary hover:text-foreground'
-          }`}
         >
           <BookOpen className="h-4 w-4" />
           <span>{locale === 'ar' ? 'المقررات الدراسية' : 'Courses'}</span>
@@ -1844,12 +1840,8 @@ function CoursesPageContent() {
 
         <button
           type="button"
+          aria-pressed={activeMainTab === 'materials'}
           onClick={() => setActiveMainTab('materials')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-squircle text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-            activeMainTab === 'materials'
-              ? 'bg-primary text-white shadow-sm'
-              : 'bg-secondary/40 text-muted-foreground hover:bg-secondary hover:text-foreground'
-          }`}
         >
           <Layers className="h-4 w-4" />
           <span>{locale === 'ar' ? 'المحاضرات والسكاشن التعليمية' : 'Lectures & Sections'}</span>

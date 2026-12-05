@@ -204,25 +204,22 @@ function StudentFormDialogState({
             onValueChange={(val) => setActiveTab(val as 'identity' | 'academic' | 'exams')}
             className="flex-1 flex flex-col"
           >
-            <div className="px-6 pt-3 shrink-0 border-b border-white/10 bg-secondary/20">
-              <TabsList className="grid grid-cols-3 h-10 w-full max-w-lg bg-surface/50 p-1 rounded-squircle">
+            <div className="shrink-0 px-6 pt-3">
+              <TabsList data-admin-tab-strip="" aria-label={isAr ? 'أقسام بيانات الطالب' : 'Student form sections'}>
                 <TabsTrigger
                   value="identity"
-                  className="rounded-squircle text-xs font-semibold gap-1.5 data-[state=active]:bg-primary/20 data-[state=active]:text-primary-light"
                 >
                   <User className="h-3.5 w-3.5" />
                   <span>{isAr ? 'الهوية والاسم' : 'Identity'}</span>
                 </TabsTrigger>
                 <TabsTrigger
                   value="academic"
-                  className="rounded-squircle text-xs font-semibold gap-1.5 data-[state=active]:bg-primary/20 data-[state=active]:text-primary-light"
                 >
                   <GraduationCap className="h-3.5 w-3.5" />
                   <span>{isAr ? 'القيد الأكاديمي' : 'Academic'}</span>
                 </TabsTrigger>
                 <TabsTrigger
                   value="exams"
-                  className="rounded-squircle text-xs font-semibold gap-1.5 data-[state=active]:bg-primary/20 data-[state=active]:text-primary-light"
                 >
                   <Building2 className="h-3.5 w-3.5" />
                   <span>{isAr ? 'الامتحانات والجلوس' : 'Exams'}</span>

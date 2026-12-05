@@ -1192,7 +1192,8 @@
         "control": "Control (Grade Entry & Sheets)"
       },
       "labels": {
-        "students_read": "View students",
+        "students_read": "View students in assigned courses",
+        "students_read_all": "View all students",
         "students_write": "Manage student records and enable or disable accounts",
         "students_reset_password": "Reset student passwords",
         "students_view_national_id": "View student national ID",
@@ -2103,6 +2104,10 @@
     "saving": "Saving…",
     "saved": "All changes saved",
     "unsaved": "Unsaved changes",
+    "statusDelayed": "Live status is temporarily delayed. Showing the last known status.",
+    "statusDraftPaused": "Your draft is still here. Review it before retrying when entry is available.",
+    "conflictSaved": "Saved mark",
+    "conflictDraft": "Your draft",
     "saveFailed": "Save failed; your edits are retained",
     "conflict": "Saved value changed to {score}. Discard your draft to reload, then re-enter if needed.",
     "retrySave": "Retry save",
@@ -2238,6 +2243,37 @@
     "calculationNote": "Calculation guide: attendance ratio x attendance allocation; quiz earned/maximum ratio x quiz allocation. Round the awarded contributions to the configured entry step and review before saving. Later source changes never overwrite these marks.",
     "maximum": "Maximum mark",
     "step": "Entry step",
+    "partial": {
+      "phase": {
+        "EDITING": "Entering marks",
+        "IN_REVIEW": "In Control review",
+        "PENDING_APPROVAL": "Awaiting Approval",
+        "RETURNED": "Returned for correction"
+      },
+      "readiness": "New marks entered for {entered} of {total} students. Without a new mark: {missing}.",
+      "held": "{count} of these students have a tuition hold. Entry stays locked until the hold is lifted.",
+      "allowMissing": "Continue and leave unentered marks as they are",
+      "PARTIAL_SUBMIT": {
+        "title": "Send Partial Marks for Review",
+        "description": "Entry closes for the sender. Control can then review and correct these marks.",
+        "success": "Partial marks sent for review"
+      },
+      "PARTIAL_SUBMIT_APPROVAL": {
+        "title": "Send Partial Marks for Approval",
+        "description": "Editing closes and the sheet awaits approval.",
+        "success": "Partial marks sent for approval"
+      },
+      "PARTIAL_APPROVE": {
+        "title": "Approve Partial Marks",
+        "description": "After approval, publish the updated release from Grades to make the new marks visible to students.",
+        "success": "Partial marks approved. The updated release is ready to preview and publish from Grades.",
+        "noNewMarks": "The partial cycle was closed without new marks."
+      },
+      "PARTIAL_RETURN": {
+        "title": "Return Partial Marks for Correction",
+        "description": "Grade entry reopens for the students selected in this cycle."
+      }
+    },
     "auditActions": {
       "CREATE": "New mark",
       "UPDATE": "Mark changed",
@@ -2257,7 +2293,8 @@
       "PETITION_REJECT": "Petition mark rejected",
       "PARTIAL_OPEN": "Partial entry opened",
       "PARTIAL_ELIGIBILITY_SYNC": "Partial entry eligibility synchronized",
-      "PARTIAL_SUBMIT": "Partial marks submitted",
+      "PARTIAL_SUBMIT": "Partial marks sent for approval",
+      "PARTIAL_SUBMIT_REVIEW": "Partial marks sent for review",
       "PARTIAL_RETURN": "Partial marks returned",
       "PARTIAL_APPROVE": "Partial marks approved & closed",
       "PARTIAL_CLOSE": "Partial entry cycle closed"

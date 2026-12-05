@@ -36,6 +36,10 @@ import { StudentsTuitionController } from './controllers/students-tuition.contro
 
 import { Course, CourseSchema } from '../courses/schemas/course.schema';
 import {
+  CourseStaffAssignment,
+  CourseStaffAssignmentSchema,
+} from '../attendance/schemas/course-staff-assignment.schema';
+import {
   SystemSettings,
   SystemSettingsSchema,
 } from '../complaints/schemas/system-settings.schema';
@@ -59,6 +63,7 @@ import {
         schema: StudentAcademicProfileSchema,
       },
       { name: Course.name, schema: CourseSchema },
+      { name: CourseStaffAssignment.name, schema: CourseStaffAssignmentSchema },
       { name: SystemSettings.name, schema: SystemSettingsSchema },
     ]),
     UsersModule,

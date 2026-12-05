@@ -5,7 +5,6 @@ import {
 } from '../../students/schemas/student-profile.schema';
 import {
   ConflictException,
-  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -16,6 +15,7 @@ import { createHash } from 'node:crypto';
 import {
   CONTROL_RESTRICTED_STATES,
   CONTROL_MIDTERM_STATES,
+  CONTROL_PARTIAL_REENTRY_STATUSES,
   CONTROL_SCORELESS_STATES,
   PERMISSIONS,
   calculateGradeScale,
@@ -166,19 +166,14 @@ export class ControlGradesService {
       .lean();
     if (!sheet) throw new NotFoundException('Sheet not found');
     const isPartialOpen = sheet.workflowState === 'PARTIAL_OPEN';
-    if (isPartialOpen) {
-      this.access.assertPermission(user, PERMISSIONS.CONTROL_ACCESS);
-      if (!caps.canEnter && !caps.canEditReview) {
-        throw new ForbiddenException('Insufficient permissions');
-      }
-    } else {
-      this.access.assertPermission(
-        user,
-        sheet.workflowState === 'IN_REVIEW'
-          ? PERMISSIONS.CONTROL_GRADES_REVIEW_EDIT
-          : PERMISSIONS.CONTROL_GRADES_ENTER,
-      );
-    }
+    const partialPhase = sheet.partialCycle?.phase;
+    this.access.assertPermission(
+      user,
+      sheet.workflowState === 'IN_REVIEW' ||
+        (isPartialOpen && partialPhase === 'IN_REVIEW')
+        ? PERMISSIONS.CONTROL_GRADES_REVIEW_EDIT
+        : PERMISSIONS.CONTROL_GRADES_ENTER,
+    );
     const course = await this.courseModel.findById(sheet.courseId).lean();
     if (!course) throw new NotFoundException('Course not found');
     await this.access.assertCourseScope(
@@ -192,7 +187,7 @@ export class ControlGradesService {
       if (
         sheet.locked ||
         !sheet.partialCycle ||
-        !['EDITING', 'RETURNED'].includes(sheet.partialCycle.phase)
+        !['EDITING', 'RETURNED', 'IN_REVIEW'].includes(sheet.partialCycle.phase)
       ) {
         throw new ConflictException({
           code: 'PARTIAL_PENDING_APPROVAL',
@@ -375,7 +370,7 @@ export class ControlGradesService {
           !existing.cleared &&
           typeof existing.controlApprovedRev === 'number' &&
           existing.controlApprovedRev === (existing.rev ?? 0) &&
-          !['excused', 'incomplete'].includes(existing.status),
+          !CONTROL_PARTIAL_REENTRY_STATUSES.includes(existing.status),
         );
         if (isLockedApprovedMark) {
           results.push({
@@ -442,19 +437,19 @@ export class ControlGradesService {
           continue;
         }
       }
-      const allowPartialOverwriteExcused = Boolean(
+      const allowPartialReentry = Boolean(
         partialAllowedSet &&
         partialAllowedSet.has(change.studentId) &&
         existing &&
         !existing.cleared &&
-        ['excused', 'incomplete'].includes(existing.status),
+        CONTROL_PARTIAL_REENTRY_STATUSES.includes(existing.status),
       );
       const plan = this.planChange(change, dto.reason, {
         rules,
         caps,
         existing,
         inRoster: rosterIds.has(change.studentId),
-        allowPartialOverwriteExcused,
+        allowPartialReentry,
       });
       if (plan.kind === 'reject') {
         results.push({ ...base, ...plan.result });
@@ -530,7 +525,7 @@ export class ControlGradesService {
             locked: false,
             workflowState: 'PARTIAL_OPEN',
             'partialCycle.cycleId': sheet.partialCycle!.cycleId,
-            'partialCycle.phase': { $in: ['EDITING', 'RETURNED'] },
+            'partialCycle.phase': partialPhase,
           }
         : {
             _id: sheet._id,
@@ -560,7 +555,13 @@ export class ControlGradesService {
     }
     const summary = { ok: 0, invalid: 0, conflict: 0, forbidden: 0 };
     for (const r of results) summary[r.result] += 1;
-    return { results, summary };
+    const previousRevision = sheet.revision ?? 0;
+    return {
+      results,
+      summary,
+      previousRevision,
+      revision: previousRevision + Number(auditRows.length > 0),
+    };
   }
 
   private snapshot(
@@ -586,7 +587,7 @@ export class ControlGradesService {
       caps: ReturnType<ControlAccessService['getCapabilities']>;
       existing: GradeLean | undefined;
       inRoster: boolean;
-      allowPartialOverwriteExcused?: boolean;
+      allowPartialReentry?: boolean;
     },
   ):
     | { kind: 'reject'; result: Omit<ChangeResult, 'opId' | 'studentId'> }
@@ -664,7 +665,7 @@ export class ControlGradesService {
       }
     }
 
-    if (existing?.isPublished && !ctx.allowPartialOverwriteExcused) {
+    if (existing?.isPublished && !ctx.allowPartialReentry) {
       return reject(
         'forbidden',
         'unpublish_required',

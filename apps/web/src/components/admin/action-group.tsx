@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { Ellipsis } from 'lucide-react';
+import { ChevronDown, Settings2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
 
@@ -20,7 +20,7 @@ export function AdminActionGroup({ actions, rtl }: { actions: (AdminAction | nul
   const visibleActions = actions.filter((action) => action !== null);
   if (visibleActions.length === 0) return null;
 
-  const label = rtl ? 'المزيد من الأدوات' : 'More tools';
+  const label = rtl ? 'أدوات الصفحة' : 'Page tools';
 
   return (
     <>
@@ -43,8 +43,10 @@ export function AdminActionGroup({ actions, rtl }: { actions: (AdminAction | nul
       </div>
       <Menu.Root dir={rtl ? 'rtl' : 'ltr'}>
         <Menu.Trigger asChild>
-          <Button type="button" variant="outline" size="icon" aria-label={label} className="md:hidden">
-            <Ellipsis aria-hidden="true" className="size-5" />
+          <Button type="button" variant="outline" size="sm" className="h-11 md:hidden">
+            <Settings2 aria-hidden="true" />
+            {label}
+            <ChevronDown aria-hidden="true" />
           </Button>
         </Menu.Trigger>
         <Menu.Portal>

@@ -52,12 +52,15 @@ function query<T>(value: T) {
 function harness(department = 'ACCOUNTING', semester = 'first') {
   const studentId = new Types.ObjectId();
   const profile = {
+    _id: new Types.ObjectId(),
     userId: studentId,
     studentCode: '3001',
     level: '3',
     department,
     semester,
     academicYear: '2026-2027',
+    isBlocked: false,
+    tuitionFeesStatus: 'paid',
   };
   const courses = {
     find: jest.fn((_filter: unknown) => query([course])),
@@ -541,6 +544,172 @@ describe('administrative enrollment', () => {
     expect(result.alreadyEnrolledCount).toBe(1);
     expect(result.enrolledCount).toBe(0);
     expect(h.registrations.bulkWrite).not.toHaveBeenCalled();
+  });
+});
+
+describe('course enrollment sheet block status', () => {
+  function setupStatusImport() {
+    const h = harness();
+    jest.spyOn(h.service, 'findOne').mockResolvedValue(course as never);
+    h.registrations.find.mockReturnValue(
+      query([
+        { _id: new Types.ObjectId(), studentId: h.studentId, courses: ['326'] },
+      ]),
+    );
+    return h;
+  }
+
+  it.each(['غير مفعل', 'غير محجوب', 'inactive'])(
+    'rejects %s without any writes',
+    async (status) => {
+      const h = setupStatusImport();
+      h.registrations.find.mockReturnValue(query([]));
+      const result = await h.service.enrollStudentsBatch(String(course._id), [
+        { studentCode: '3001', level: '2', status },
+      ]);
+      expect(result).toMatchObject({
+        errorCount: 1,
+        statusUpdatedCount: 0,
+        enrolledCount: 0,
+      });
+      expect(result.issues?.[0]).toMatchObject({ row: 2 });
+      expect(result.errors[0]).toContain('3001');
+      expect(h.profiles.bulkWrite).not.toHaveBeenCalled();
+      expect(h.registrations.bulkWrite).not.toHaveBeenCalled();
+    },
+  );
+
+  it('reports each saved status transition for an already enrolled student and skips a repeat', async () => {
+    const h = setupStatusImport();
+    h.profiles.bulkWrite.mockImplementation((ops) => {
+      for (const operation of ops as Array<{
+        updateOne: { update: { $set: object } };
+      }>) {
+        Object.assign(h.profile, operation.updateOne.update.$set);
+      }
+      return Promise.resolve({ matchedCount: ops.length, insertedCount: 0 });
+    });
+    const upload = (status: string) =>
+      h.service.enrollStudentsBatch(String(course._id), [
+        { studentCode: '3001', status },
+      ]);
+
+    const blocked = await upload('  BLOCKED  ');
+    expect(blocked).toMatchObject({
+      enrolledCount: 0,
+      alreadyEnrolledCount: 1,
+      statusUpdatedCount: 1,
+    });
+    expect(h.profile).toMatchObject({
+      isBlocked: true,
+      tuitionFeesStatus: 'unpaid',
+      blockedAt: expect.any(Date),
+    });
+    expect(await upload('محجوب')).toMatchObject({
+      statusUpdatedCount: 0,
+      errorCount: 0,
+    });
+    expect(await upload(' ')).toMatchObject({
+      statusUpdatedCount: 0,
+      errorCount: 0,
+    });
+    expect(h.profiles.bulkWrite).toHaveBeenCalledTimes(1);
+
+    const activated = await upload('  مفعّل  ');
+    expect(activated).toMatchObject({
+      enrolledCount: 0,
+      alreadyEnrolledCount: 1,
+      statusUpdatedCount: 1,
+    });
+    expect(h.profile).toMatchObject({
+      isBlocked: false,
+      tuitionFeesStatus: 'paid',
+      unblockedAt: expect.any(Date),
+    });
+    expect(await upload('active')).toMatchObject({
+      statusUpdatedCount: 0,
+      errorCount: 0,
+    });
+    expect(h.profiles.bulkWrite).toHaveBeenCalledTimes(2);
+    expect(h.registrations.bulkWrite).not.toHaveBeenCalled();
+  });
+
+  it.each(['csv', 'xlsx'])(
+    'processes valid %s rows and reports the actual invalid row',
+    async (format) => {
+      const h = setupStatusImport();
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('Students');
+      sheet.addRow(['studentCode', 'status']);
+      sheet.getRow(3).values = ['3001', 'غير مفعل'];
+      sheet.getRow(5).values = ['3001', 'unpaid'];
+      const file =
+        format === 'csv'
+          ? Buffer.from(
+              'studentCode,status\n\n3001,"مفعل, غير صالح"\n\n3001,unpaid',
+            )
+          : Buffer.from(await workbook.xlsx.writeBuffer());
+      const result = await h.service.enrollStudentsFromExcel(
+        String(course._id),
+        file,
+        `students.${format}`,
+      );
+      expect(result).toMatchObject({
+        totalRows: 2,
+        errorCount: 1,
+        statusUpdatedCount: 1,
+        enrolledCount: 0,
+      });
+      expect(result.issues?.[0].row).toBe(3);
+      expect(h.profiles.bulkWrite).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('does not report a saved status when the profile changed while importing', async () => {
+    const h = setupStatusImport();
+    h.profiles.bulkWrite.mockResolvedValueOnce({
+      matchedCount: 0,
+      insertedCount: 0,
+    });
+    await expect(
+      h.service.enrollStudentsBatch(String(course._id), [
+        { studentCode: '3001', status: 'محجوب' },
+      ]),
+    ).rejects.toMatchObject({
+      response: { code: 'ENROLLMENT_CONCURRENT_UPDATE' },
+    });
+    expect(h.profiles.bulkWrite).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          updateOne: expect.objectContaining({
+            filter: {
+              _id: h.profile._id,
+              isBlocked: false,
+              tuitionFeesStatus: 'paid',
+            },
+          }),
+        }),
+      ],
+      expect.anything(),
+    );
+    expect(h.registrations.bulkWrite).not.toHaveBeenCalled();
+  });
+
+  it('includes the block choices for sample and empty rows in the Excel template', async () => {
+    const h = setupStatusImport();
+    const template = await h.service.generateEnrollmentTemplate();
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(new Uint8Array(template.buffer).buffer);
+    for (const cell of ['C2', 'C8', 'C10001']) {
+      expect(workbook.worksheets[0].getCell(cell).dataValidation).toMatchObject(
+        {
+          type: 'list',
+          allowBlank: true,
+          showErrorMessage: true,
+          formulae: ['"محجوب,مفعل,blocked,active,unpaid,paid"'],
+        },
+      );
+    }
   });
 });
 

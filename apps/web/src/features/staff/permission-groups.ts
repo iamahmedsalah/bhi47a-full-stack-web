@@ -1,4 +1,4 @@
-import { PERMISSIONS, type Permission } from "@student-portal/shared";
+import { PERMISSIONS, STUDENT_READ_PERMISSIONS, type Permission } from "@student-portal/shared";
 
 export interface ControlPermissionSubgroup {
   key: string;
@@ -175,7 +175,7 @@ export const STAFF_PERMISSION_GROUPS: ReadonlyArray<{
   {
     key: "students",
     permissions: [
-      PERMISSIONS.STUDENTS_READ,
+      ...STUDENT_READ_PERMISSIONS,
       PERMISSIONS.STUDENTS_WRITE,
       PERMISSIONS.STUDENTS_RESET_PASSWORD,
       PERMISSIONS.STUDENTS_VIEW_NATIONAL_ID,

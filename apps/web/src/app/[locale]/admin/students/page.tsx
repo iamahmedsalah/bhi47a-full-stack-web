@@ -8,7 +8,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useParams, useSearchParams } from 'next/navigation';
 import { Download, Plus, UploadCloud, Users, Loader2, BookOpenCheck, KeyRound, ArrowLeftRight } from 'lucide-react';
-import { COURSE_LEVEL_VALUES, ENROLLMENT_STATUS_VALUES, PERMISSIONS } from '@student-portal/shared';
+import { COURSE_LEVEL_VALUES, ENROLLMENT_STATUS_VALUES, PERMISSIONS, STUDENT_READ_PERMISSIONS } from '@student-portal/shared';
 import { toast } from 'sonner';
 
 import { getApiErrorMessage } from '@/lib/api';
@@ -174,7 +174,10 @@ function StudentsPageContent() {
     user?.role === 'staff' && user.permissions?.includes(PERMISSIONS.REGISTRATION_LEVEL_ONE_REGISTER)
   );
   const canWriteStudents = isAdmin || Boolean(user?.permissions?.includes('students.write'));
-  const canResetPassword = isAdmin || Boolean(user?.permissions?.includes('students.reset_password'));
+  const canManageGlobalPasswordRequirement = isAdmin || (
+    Boolean(user?.permissions?.includes(PERMISSIONS.STUDENTS_RESET_PASSWORD)) &&
+    Boolean(user?.permissions?.includes(PERMISSIONS.STUDENTS_READ_ALL))
+  );
   const canUploadStudents = isAdmin || Boolean(user?.permissions?.includes('uploads.import'));
   const canViewSensitiveStudentData = Boolean(
     isAdmin || user?.permissions?.includes('students.view_national_id'),
@@ -370,6 +373,7 @@ function StudentsPageContent() {
   const mustChangeSummaryQuery = useQuery({
     queryKey: ['admin', 'students', 'must-change-summary'],
     queryFn: getMustChangePasswordSummary,
+    enabled: canManageGlobalPasswordRequirement,
   });
 
   const handleToggleAllMustChange = async (targetState: boolean) => {
@@ -490,7 +494,7 @@ function StudentsPageContent() {
       setIsTransferOpen(true);
     },
   });
-  if (canResetPassword) registryActions.push({
+  if (canManageGlobalPasswordRequirement) registryActions.push({
     id: 'password',
     label: isAr
       ? mustChangeSummaryQuery.data?.allEnabled ? 'إلغاء إلزام كلمة المرور' : 'إلزام تغيير كلمة المرور'
@@ -517,12 +521,12 @@ function StudentsPageContent() {
         onValueChange={(value) => setActiveTab(value === 'tuition' ? 'tuition' : 'students')}
       >
         {canManageTuition && (
-          <TabsList aria-label={isAr ? 'إدارة الطلبة' : 'Student management'} className="grid h-auto w-full grid-cols-2 gap-1 sm:w-fit">
-            <TabsTrigger value="students" className="min-h-11 gap-2 rounded-squircle text-sm">
+          <TabsList data-admin-tab-strip="" aria-label={isAr ? 'إدارة الطلبة' : 'Student management'}>
+            <TabsTrigger value="students">
               <Users aria-hidden="true" className="size-4" />
               {isAr ? 'الطلبة' : 'Students'}
             </TabsTrigger>
-            <TabsTrigger value="tuition" className="min-h-11 gap-2 rounded-squircle text-sm">
+            <TabsTrigger value="tuition">
               <CreditCard aria-hidden="true" className="size-4" />
               {isAr ? 'المصروفات' : 'Tuition'}
             </TabsTrigger>
@@ -951,7 +955,7 @@ function StudentsPageContent() {
 export default function StudentsPage() {
   return (
     <Suspense fallback={<PageSkeletonLoader />}>
-      <PermissionGuard permission="students.read">
+      <PermissionGuard permissions={STUDENT_READ_PERMISSIONS} anyOf>
         <StudentsPageContent />
       </PermissionGuard>
     </Suspense>

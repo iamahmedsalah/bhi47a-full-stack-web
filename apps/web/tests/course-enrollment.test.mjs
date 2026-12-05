@@ -14,6 +14,24 @@ test('aggregates all failed rows rather than counting the error sample', () => {
   assert.equal(enrollmentResultStatus({ ...result, enrolledCount: 1 }), 'partial');
   assert.equal(enrollmentResultStatus({ ...result, errorCount: 0 }), 'unchanged');
 });
+test('aggregates status-only updates and preserves sheet row numbers', () => {
+  const first = { ...batch, errorCount: 0, errors: [], issues: [], statusUpdatedCount: 2 };
+  const second = {
+    ...batch,
+    totalRows: 2,
+    errorCount: 1,
+    statusUpdatedCount: 1,
+    errors: ['السطر 3: حالة غير صالحة / Row 3: Invalid block status'],
+    issues: [{ row: 3, code: 'VALIDATION_ERROR', message: 'Invalid block status' }],
+  };
+  const rows = [...Array.from({ length: 150 }, (_, index) => index + 2), 154, 159];
+  const combined = mergeEnrollmentResults(first, second, 150, rows);
+  assert.equal(enrollmentResultStatus(first), 'success');
+  assert.equal(enrollmentResultStatus(combined), 'partial');
+  assert.equal(combined.statusUpdatedCount, 3);
+  assert.equal(combined.issues[0].row, 159);
+  assert.match(combined.errors[0], /^السطر 159:.*Row 159:/);
+});
 test('matches level, department and term within the same placement', () => {
   const course = { code: '326', level: '3' };
   for (const [department, semester, expected] of [['ACCOUNTING', 'first', true], ['ACCOUNTING', 'second', false], ['BIS', 'first', false], ['BIS', 'second', true]]) {

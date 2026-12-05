@@ -3,6 +3,7 @@
 import * as Collapsible from "@radix-ui/react-collapsible";
 import { ChevronDown, Info } from "lucide-react";
 import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 
 export function HelpNote({
@@ -10,28 +11,35 @@ export function HelpNote({
   children,
   icon,
   className,
+  triggerClassName,
 }: {
   title: ReactNode;
   children: ReactNode;
   icon?: ReactNode;
   className?: string;
+  triggerClassName?: string;
 }) {
   return (
-    <Collapsible.Root
-      className={cn(
-        "rounded-xl border border-primary/25 bg-primary/5 text-start",
-        className,
-      )}
-    >
-      <Collapsible.Trigger className="group flex min-h-10 w-full items-center gap-2 rounded-squircle px-3 py-2 text-start text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-        {icon ?? <Info className="size-4 shrink-0" aria-hidden="true" />}
-        <span className="flex-1">{title}</span>
-        <ChevronDown
-          className="size-4 shrink-0 motion-safe:transition-transform group-data-[state=open]:rotate-180"
-          aria-hidden="true"
-        />
+    <Collapsible.Root className={cn("min-w-0 text-start", className)}>
+      <Collapsible.Trigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={cn(
+            "group h-auto min-h-11 max-w-full justify-start whitespace-normal py-2 text-start font-semibold md:min-h-9",
+            triggerClassName,
+          )}
+        >
+          {icon ?? <Info aria-hidden="true" />}
+          <span>{title}</span>
+          <ChevronDown
+            className="motion-safe:transition-transform group-data-[state=open]:rotate-180"
+            aria-hidden="true"
+          />
+        </Button>
       </Collapsible.Trigger>
-      <Collapsible.Content className="px-3 pb-3 text-xs leading-6" role="note">
+      <Collapsible.Content className="mt-2 rounded-xl border border-border/70 bg-card p-3 text-xs leading-6" role="note">
         {children}
       </Collapsible.Content>
     </Collapsible.Root>

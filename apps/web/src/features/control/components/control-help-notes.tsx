@@ -47,7 +47,7 @@ export function ControlHelpNotes({ scheme = false }: { scheme?: boolean }) {
           title={t(title)}
           icon={<Icon aria-hidden="true" className="size-4 shrink-0" />}
           key={title}
-          className={color}
+          triggerClassName={color}
         >
           <p className="whitespace-pre-line">{t(body)}</p>
         </HelpNote>

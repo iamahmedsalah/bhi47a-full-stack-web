@@ -37,6 +37,7 @@ import LangToggle from "@/components/ui/LangToggle";
 import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import {
   PERMISSIONS,
+  STUDENT_READ_PERMISSIONS,
   formatStaffDisplayName,
   getStaffRoleLabel,
   type Permission,
@@ -47,7 +48,7 @@ interface NavItem {
   href: string;
   icon: React.ReactNode;
   permission?: Permission;
-  permissions?: Permission[];
+  permissions?: readonly Permission[];
   adminOnly?: boolean;
 }
 
@@ -91,7 +92,7 @@ export default function AdminSidebar() {
       key: "students",
       href: `/${locale}/admin/students`,
       icon: <Users className="h-5 w-5" />,
-      permission: PERMISSIONS.STUDENTS_READ,
+      permissions: STUDENT_READ_PERMISSIONS,
     },
     {
       key: "courses",

@@ -992,15 +992,11 @@ function SchedulesManagementContent() {
       {/* Category Tabs & View Mode Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Category Tabs: الكل / محاضرات الأساتذة / سكاشن المعيدين */}
-        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-border/70 bg-card/60 p-1.5 backdrop-blur-md">
+        <div data-admin-tab-strip="" role="group" aria-label={isAr ? 'أنواع الجداول' : 'Schedule categories'}>
           <button
             type="button"
+            aria-pressed={activeCategoryTab === 'all'}
             onClick={() => setActiveCategoryTab('all')}
-            className={`flex items-center gap-2 rounded-squircle px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-              activeCategoryTab === 'all'
-                ? 'bg-primary text-white shadow-sm'
-                : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
-            }`}
           >
             <Layers className="h-3.5 w-3.5" />
             <span>{isAr ? 'الكل (جميع المواعيد)' : 'All Schedules'}</span>
@@ -1017,14 +1013,10 @@ function SchedulesManagementContent() {
 
           <button
             type="button"
+            aria-pressed={activeCategoryTab === 'lecture'}
             onClick={() => setActiveCategoryTab('lecture')}
-            className={`flex items-center gap-2 rounded-squircle px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-              activeCategoryTab === 'lecture'
-                ? 'bg-teal-600 text-white shadow-sm'
-                : 'text-muted-foreground hover:bg-teal-500/10 hover:text-teal-300'
-            }`}
           >
-            <BookOpen className="h-3.5 w-3.5 text-teal-400" />
+            <BookOpen className="h-3.5 w-3.5" />
             <span>{isAr ? 'محاضرات الأساتذة (دكتور)' : 'Doctor Lectures'}</span>
             <span
               className={`rounded-squircle px-1.5 py-0.5 text-[10px] font-bold ${
@@ -1039,14 +1031,10 @@ function SchedulesManagementContent() {
 
           <button
             type="button"
+            aria-pressed={activeCategoryTab === 'section'}
             onClick={() => setActiveCategoryTab('section')}
-            className={`flex items-center gap-2 rounded-squircle px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-              activeCategoryTab === 'section'
-                ? 'bg-purple-600 text-white shadow-sm'
-                : 'text-muted-foreground hover:bg-purple-500/10 hover:text-purple-300'
-            }`}
           >
-            <GraduationCap className="h-3.5 w-3.5 text-purple-400" />
+            <GraduationCap className="h-3.5 w-3.5" />
             <span>{isAr ? 'سكاشن وتطبيقات المعيدين' : 'TA Sections'}</span>
             <span
               className={`rounded-squircle px-1.5 py-0.5 text-[10px] font-bold ${

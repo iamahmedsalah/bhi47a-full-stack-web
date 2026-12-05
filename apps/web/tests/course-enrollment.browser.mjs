@@ -33,6 +33,11 @@ async function main() {
             withdrawnCount:1, notEnrolledCount:1, duplicateCount:1, errorCount:1,
             errors:['السطر 5: الطالب غير موجود / Student not found'] } };
         }
+        if (body instanceof FormData && body.get('file')?.name === 'block-status.csv') {
+          return { data: { courseId:'326', courseCode:'326', courseName:'Governmental Accounting',
+            totalRows:1, enrolledCount:0, alreadyEnrolledCount:1, statusUpdatedCount:1,
+            skippedBlockedCount:0, errorCount:0, errors:[] } };
+        }
         const allowed = opts.overrideRegistrationLimits === true;
         const total = opts.rows?.length ?? 200;
         return { data: { courseId:'326', courseCode:'326', courseName:'Governmental Accounting', totalRows:total, enrolledCount:allowed ? total : 0, alreadyEnrolledCount:0, skippedBlockedCount:0, overriddenCount:allowed ? total : 0, errorCount:allowed ? 0 : total,
@@ -121,6 +126,15 @@ async function main() {
       await page.keyboard.press('Escape');
       const modal = await page.getByRole('dialog').boundingBox();
       assert.ok(modal.height <= 812*0.91,'Mobile dialog scrolls inside viewport');
+
+      await picker.click();
+      await page.getByRole('option', { name: /^326/ }).click();
+      await page.locator('input[type=file]').setInputFiles({ name:'block-status.csv', mimeType:'text/csv', buffer:Buffer.from('studentCode,status\nTEST326,blocked') });
+      await page.getByRole('button', { name: locale === 'ar' ? 'تسجيل الطلاب' : 'Enroll students', exact: true }).click();
+      await page.getByText(locale === 'ar' ? 'تم تحديث حالة الحجب' : 'Block status updated', { exact: true }).waitFor();
+      await page.getByText(locale === 'ar' ? 'تم حفظ تحديث واحد لحالة الحجب.' : 'Saved 1 block status update.', { exact: true }).waitFor();
+      const result = page.locator('section[aria-live=polite]');
+      assert.match(await result.getByText(locale === 'ar' ? 'تحديثات الحجب' : 'Block status updates', { exact: true }).locator('..').innerText(), /1/);
     }
     await page.goto(`${base}/?locale=en&role=staff`);
     await page.getByRole('dialog').waitFor();

@@ -1805,16 +1805,11 @@ function SubmissionsModal({
           </div>
 
           {/* Tab buttons */}
-          <div data-admin-tab-strip="" role="group" aria-label={isAr ? 'عرض نتائج الاختبار' : 'Quiz results view'} className="mt-4 flex items-center gap-2">
+          <div data-admin-tab-strip="" role="group" aria-label={isAr ? 'عرض نتائج الاختبار' : 'Quiz results view'} className="mt-4">
             <button
               type="button"
               aria-pressed={activeTab === 'analytics'}
               onClick={() => setActiveTab('analytics')}
-              className={`flex items-center gap-1.5 rounded-squircle px-3.5 py-1.5 text-xs font-semibold transition-all ${
-                activeTab === 'analytics'
-                  ? 'bg-primary text-white shadow-sm'
-                  : 'bg-secondary/60 text-muted-foreground hover:bg-secondary hover:text-foreground'
-              }`}
             >
               <BarChart3 aria-hidden="true" className="size-4" />
               <span className="md:hidden">{isAr ? 'الإحصائيات' : 'Analytics'}</span>
@@ -1828,11 +1823,6 @@ function SubmissionsModal({
               type="button"
               aria-pressed={activeTab === 'roster'}
               onClick={() => setActiveTab('roster')}
-              className={`flex items-center gap-1.5 rounded-squircle px-3.5 py-1.5 text-xs font-semibold transition-all ${
-                activeTab === 'roster'
-                  ? 'bg-primary text-white shadow-sm'
-                  : 'bg-secondary/60 text-muted-foreground hover:bg-secondary hover:text-foreground'
-              }`}
             >
               <Users aria-hidden="true" className="size-4" />
               <span>

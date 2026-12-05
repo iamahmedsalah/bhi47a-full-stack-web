@@ -454,9 +454,9 @@
     background: transparent;
   }
 
-  .dark button:hover,
-  .dark a:hover,
-  .dark [role="button"]:hover,
+  .dark button:not([data-admin-tab-strip] > *):hover,
+  .dark a:not([data-admin-tab-strip] > *):hover,
+  .dark [role="button"]:not([data-admin-tab-strip] > *):hover,
   .dark .hover\:bg-secondary\/10:hover,
   .dark .hover\:bg-primary\/10:hover {
     background-color: rgb(49 166 199 / 12%) !important;
@@ -470,6 +470,74 @@
 
 .admin-record-mobile-only {
   display: none;
+}
+
+[data-admin-tab-strip] {
+  display: flex;
+  block-size: auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: .5rem;
+  border: 0;
+  border-block-end: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  padding: 0 0 .75rem;
+}
+
+[data-admin-tab-strip] > :is(button, a) {
+  position: relative;
+  display: inline-flex;
+  min-block-size: 2.25rem;
+  block-size: auto;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-squircle);
+  corner-shape: squircle;
+  background: color-mix(in srgb, var(--secondary) 40%, transparent);
+  padding: .375rem .9375rem;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  font-size: .875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 150ms, color 150ms;
+}
+
+[data-admin-tab-strip] > :is(button, a):hover {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+[data-admin-tab-strip] > :is(button, a):is([aria-pressed="true"], [data-state="active"], [aria-current="page"], [aria-current="location"], [data-active]) {
+  border-color: transparent;
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+[data-admin-tab-strip] > :is(button, a):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+[data-admin-tab-strip] > button:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-admin-tab-strip] > :is(button, a) {
+    transition: none;
+  }
+}
+
+[data-admin-tab-strip] svg {
+  flex-shrink: 0;
 }
 
 @media screen and (width < 48rem) {
@@ -508,7 +576,7 @@
     display: none;
   }
 
-  :where([data-admin-shell], [data-admin-overlay]) [data-ui-tab-list] {
+  :where([data-admin-shell], [data-admin-overlay]) [data-ui-tab-list]:not([data-admin-tab-strip]) {
     justify-content: start;
     min-inline-size: 0;
     max-inline-size: 100%;
@@ -519,13 +587,9 @@
   }
 
   [data-admin-tab-strip] {
-    display: flex;
-    min-inline-size: 0;
-    max-inline-size: 100%;
     flex-wrap: nowrap;
     overflow-x: auto;
     overscroll-behavior-inline: contain;
-    padding-block-end: .25rem;
   }
 
   [data-admin-tab-strip] > :is(button, a) {
@@ -536,11 +600,11 @@
     font-size: .875rem;
   }
 
-  :is([data-admin-tab-strip], [data-ui-tab-list]) svg {
+  [data-ui-tab-list]:not([data-admin-tab-strip]) svg {
     flex-shrink: 0;
   }
 
-  :where([data-admin-shell], [data-admin-overlay]) [data-ui-tab] {
+  :where([data-admin-shell], [data-admin-overlay]) [data-ui-tab-list]:not([data-admin-tab-strip]) [data-ui-tab] {
     flex: 0 0 auto;
     min-block-size: 2.75rem;
     gap: .375rem;

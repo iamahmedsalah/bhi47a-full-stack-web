@@ -310,16 +310,13 @@ export default function AdminHeader() {
                 </div>
               </SheetHeader>
 
-              <nav data-admin-tab-strip="" aria-label={isAr ? 'أقسام الإشعارات' : 'Notification categories'} className="mb-3 flex flex-wrap gap-1.5">
+              <nav data-admin-tab-strip="" aria-label={isAr ? 'أقسام الإشعارات' : 'Notification categories'} className="mb-3">
                 {categories.filter((item) => item.allowed).map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     aria-pressed={activeCategory === item.id}
                     onClick={() => setCategory(item.id)}
-                    className={cn('inline-flex items-center gap-1.5 rounded-squircle border px-2.5 py-1.5 text-xs font-semibold', activeCategory === item.id
-                      ? 'border-primary/40 bg-primary/15 text-primary'
-                      : 'border-border text-muted-foreground hover:text-foreground')}
                   >
                     <item.icon aria-hidden="true" className="size-4" />
                     {item.label}
@@ -327,17 +324,11 @@ export default function AdminHeader() {
                 ))}
               </nav>
               {/* Tabs: Unread vs All */}
-              {activeCategory !== 'uploads' && <div className="flex border-b border-border/70 mb-3 text-start">
+              {activeCategory !== 'uploads' && <div data-admin-tab-strip="" role="group" aria-label={isAr ? 'حالة الإشعارات' : 'Notification status'} className="mb-3">
                 <button
                   type="button"
                   aria-pressed={activeTab === 'unread'}
                   onClick={() => setActiveTab('unread')}
-                  className={cn(
-                    "flex min-h-11 flex-1 items-center justify-center gap-1.5 border-b-2 text-sm font-bold transition-all cursor-pointer",
-                    activeTab === 'unread'
-                      ? "border-primary text-primary"
-                      : "border-transparent text-muted-foreground hover:text-foreground"
-                  )}
                 >
                   <Bell aria-hidden="true" className="size-4 shrink-0" />
                   {isAr ? `غير مقروءة (${categoryUnread})` : `Unread (${categoryUnread})`}
@@ -346,12 +337,6 @@ export default function AdminHeader() {
                   type="button"
                   aria-pressed={activeTab === 'all'}
                   onClick={() => setActiveTab('all')}
-                  className={cn(
-                    "flex min-h-11 flex-1 items-center justify-center gap-1.5 border-b-2 text-sm font-bold transition-all cursor-pointer",
-                    activeTab === 'all'
-                      ? "border-primary text-primary"
-                      : "border-transparent text-muted-foreground hover:text-foreground"
-                  )}
                 >
                   <List aria-hidden="true" className="size-4 shrink-0" />
                   {isAr ? `الكل (${categoryTotal})` : `All (${categoryTotal})`}

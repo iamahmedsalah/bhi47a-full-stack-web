@@ -66,9 +66,27 @@ export interface ControlCourseSummary {
   components: ControlCourseSummaryComponent[];
 }
 
+export interface ControlCourseStatus {
+  courseId: string;
+  key: ControlComponentKey;
+  sheetId: string;
+  slug: string | null;
+  locked: boolean;
+  workflowState: ControlSheetDetails["sheet"]["workflowState"];
+}
+
+export interface ControlComponentVersion {
+  key: ControlComponentKey;
+  sheetId: string;
+  revision: number;
+  workflowState: ControlSheetDetails["sheet"]["workflowState"];
+  locked: boolean;
+  partialPhase?: ControlSheetPartialCycle["phase"];
+}
+
 export interface ControlSheetPartialCycle {
   cycleId: string;
-  phase: "EDITING" | "PENDING_APPROVAL" | "RETURNED";
+  phase: "EDITING" | "IN_REVIEW" | "PENDING_APPROVAL" | "RETURNED";
   revision: number;
   allowedStudentIds: string[];
   deferredStudentIds?: string[];
@@ -90,7 +108,7 @@ export interface ControlPartialCandidate {
   name: string;
   nameAr: string | null;
   currentStatus: string | null;
-  reasonKind: "unentered" | "excused" | "incomplete";
+  reasonKind: "unentered" | "absent" | "excused" | "incomplete";
   tuitionBlocked: boolean;
   tuitionStatus: string | null;
 }
@@ -168,6 +186,7 @@ export interface ControlSheetDetails {
     canReopen?: boolean;
     canOpenPartial?: boolean;
     canSubmitPartial?: boolean;
+    canSubmitPartialApproval?: boolean;
     canReturnPartial?: boolean;
     canApprovePartial?: boolean;
     canCreatePetitions?: boolean;
@@ -232,6 +251,8 @@ export interface ChangeResult {
 
 export interface ApplyChangesResponse {
   results: ChangeResult[];
+  previousRevision?: number;
+  revision?: number;
   summary: {
     ok: number;
     invalid: number;
@@ -320,6 +341,7 @@ export interface ControlAuditRow {
     | "PARTIAL_OPEN"
     | "PARTIAL_ELIGIBILITY_SYNC"
     | "PARTIAL_SUBMIT"
+    | "PARTIAL_SUBMIT_REVIEW"
     | "PARTIAL_RETURN"
     | "PARTIAL_APPROVE"
     | "PARTIAL_CLOSE";
@@ -375,6 +397,7 @@ export interface WorkbookRow extends ControlRosterRow {
 }
 export interface ControlWorkbook {
   revision: number;
+  componentVersions?: ControlComponentVersion[];
   componentStates?: Partial<
     Record<ControlComponentKey, ControlSheetDetails["sheet"]["workflowState"]>
   >;

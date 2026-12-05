@@ -44,6 +44,7 @@ import {
   formatStaffDisplayName,
   getStaffRoleLabel,
   PERMISSIONS,
+  STUDENT_READ_PERMISSIONS,
 } from "@student-portal/shared";
 import {
   Area,
@@ -390,6 +391,7 @@ export default function AdminDashboard() {
 
   const hasPerm = (p: string) =>
     isAdmin || Boolean(user?.permissions?.includes(p));
+  const canViewStudents = STUDENT_READ_PERMISSIONS.some(hasPerm);
   const canViewControlAnalytics =
     hasPerm(PERMISSIONS.CONTROL_ACCESS) &&
     hasPerm(PERMISSIONS.CONTROL_SHEETS_VIEW);
@@ -425,7 +427,7 @@ export default function AdminDashboard() {
   // Fetch counts
   const studentsStatsQuery = useQuery({
     queryKey: ["admin-stats-students-overview"],
-    enabled: hasPerm("students.read"),
+    enabled: canViewStudents,
     staleTime: 60_000,
     queryFn: async () => {
       const res = await api.get<{
@@ -1847,7 +1849,7 @@ export default function AdminDashboard() {
                   color="#f59e0b"
                 />
               )}
-              {hasPerm("students.read") && (
+              {canViewStudents && (
                 <StatCard
                   title={t("totalStudents")}
                   value={totalStudents}
@@ -1892,9 +1894,9 @@ export default function AdminDashboard() {
               </section>
             )}
 
-            {(hasPerm("students.read") || hasPerm("courses.read")) && (
+            {(canViewStudents || hasPerm("courses.read")) && (
               <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                {hasPerm("students.read") && (
+                {canViewStudents && (
                   <EnrollmentStatusChart
                     data={enrollmentStatusData}
                     isAr={isAr}

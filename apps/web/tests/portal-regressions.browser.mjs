@@ -151,6 +151,13 @@ const server = http.createServer(async (req, res) => {
     else if (endpoint === '/admin/control/me') {
       const approval = url.searchParams.get('fixtureApproval');
       data = { canView: true, canApprove: approval === 'midterm', canApproveFinal: approval === 'final' };
+    } else if (endpoint === '/admin/control/courses/status') {
+      data = {
+        courseIds: controlCourses.map(({ courseId }) => courseId),
+        items: controlCourses.flatMap(({ courseId, components }) =>
+          components.map((sheet) => ({ ...sheet, courseId, slug: null })),
+        ),
+      };
     } else if (endpoint === '/admin/control/courses') {
       data = { items: controlCourses };
     } else if (endpoint.startsWith('/admin/control/sheets/bulk-approve')) {
@@ -360,21 +367,35 @@ try {
     }
     await page.screenshot({ path: path.join(output, `students-${locale}-mobile.png`), fullPage: true });
     const tuitionTab = page.getByRole('tab', { name: isAr ? 'المصروفات' : 'Tuition', exact: true });
+    const inactiveBackground = await tuitionTab.evaluate((node) => getComputedStyle(node).backgroundColor);
     await tuitionTab.click();
+    assert.equal(await tuitionTab.getAttribute('aria-selected'), 'true');
+    await tuitionTab.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+    assert.notEqual(await tuitionTab.evaluate((node) => getComputedStyle(node).backgroundColor), inactiveBackground);
     await row.getByText(isAr ? 'محجوب' : 'Blocked', { exact: true }).waitFor();
     await row.getByRole('button', { name: isAr ? /تفاصيل المصروفات/ : /Tuition details/ }).click();
     await row.getByText('Fixture arrears', { exact: true }).waitFor();
     assert.ok(await fits(), `The ${locale} tuition cards fit at 390px`);
-    await row.getByRole('button', { name: isAr ? /إجراءات الطالب/ : /Actions for student/ }).click();
-    await page.getByRole('menuitem', { name: isAr ? 'إلغاء الحجب' : 'Unblock' }).click();
+    const unblock = row.getByRole('button', { name: isAr ? 'إلغاء الحجب' : 'Unblock', exact: true });
+    assert.ok((await unblock.boundingBox())?.height >= 44, 'Unblock has a 44px touch target');
+    await unblock.click();
     await row.getByText(isAr ? 'مفعّل' : 'Active', { exact: true }).waitFor();
     assert.deepEqual(tuitionChanges.at(-1), { isBlocked: false, tuitionFeesStatus: 'paid' });
-    Object.assign(tuitionStudent, { tuitionFeesStatus: 'unpaid', isBlocked: true });
+    const block = row.getByRole('button', { name: isAr ? 'حجب' : 'Block', exact: true });
+    await block.click();
+    await row.getByText(isAr ? 'محجوب' : 'Blocked', { exact: true }).waitFor();
+    assert.deepEqual(tuitionChanges.at(-1), {
+      isBlocked: true,
+      tuitionFeesStatus: 'unpaid',
+      blockReason: 'عدم سداد المصروفات الدراسية',
+    });
 
     await page.goto(`${url}?role=staff&tuition=1&tab=tuition`);
     await row.getByText(isAr ? 'محجوب' : 'Blocked', { exact: true }).waitFor();
-    assert.equal(await row.getByRole('button', { name: isAr ? /إجراءات الطالب/ : /Actions for student/ }).count(), 0);
+    assert.equal(await unblock.count(), 0);
+    assert.equal(await block.count(), 0);
     assert.equal(await row.getByRole('checkbox').count(), 0);
+    tuitionStudent.blockReason = 'Fixture arrears';
     await page.close();
   }
   for (const locale of ['en','ar']) {
@@ -530,6 +551,12 @@ try {
   assert.equal(await firstCourse.getByRole('checkbox').isChecked(), false);
   assert.equal(await controlPage.getByRole('checkbox', { name: 'Select course 114', exact: true }).isChecked(), true);
   assert.equal(await firstCourse.locator('[data-column="visibility"]').textContent(), 'Hidden');
+  const remoteApproval = controlCourses[3].components.find(({ key }) => key === 'midterm');
+  assert.equal(remoteApproval.workflowState, 'PENDING_APPROVAL');
+  remoteApproval.workflowState = 'APPROVED';
+  await controlPage.getByRole('button', { name: 'Approve selected (1)', exact: true }).waitFor({ state: 'hidden', timeout: 9_000 });
+  assert.equal(await controlPage.getByRole('checkbox', { name: 'Select course 114', exact: true }).isChecked(), true);
+  remoteApproval.workflowState = 'PENDING_APPROVAL';
   await controlPage.close();
 
   for (const [component, permission, expected] of [

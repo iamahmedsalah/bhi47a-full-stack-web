@@ -41,7 +41,27 @@ const downloadRequests=[];
 let denySave = false, writes = 0, schemeVersion = 1, reviewEditor = false, graceAllowed = false, graceReceipt = null;
 const states = Object.fromEntries(Object.keys(ids).map(k=>[k,{revision:0,workflowState:'DRAFT'}]));
 const rows = Array.from({length:3001},(_,i)=>({studentId:(i+1).toString(16).padStart(24,'0'), studentCode:String(260001+i), name:`Synthetic Student ${i+1}`,nameAr:`طالب تجريبي ${i+1}`,notRegistered:false,components:{},result:{total:null,totalMax:100,complete:false}}));
-const detail = key => ({sheet:{id:ids[key],academicYear:'2026-2027',semester:'first',component:key,locked:false,grace:key==='midterm'?graceReceipt:null,...states[key]},course:{id:'300000000000000000000001',code:'CS101',name:'Synthetic course'},rules:components.find(c=>c.key===key),capabilities:{canGrace:graceAllowed,canManagePassThreshold:true,canSubmitApproval:true,canReturn:true,canEdit:!states[key].locked&&(states[key].workflowState==='DRAFT'||(states[key].workflowState==='IN_REVIEW'&&reviewEditor)),canEditReview:reviewEditor,canApprove:true,canSubmit:true,canReview:true,canImport:true,canExport:true,canManageSchemes:true,canViewAudit:true,canManageStates:bulkSpecialStatesAllowed,canLock:true,canUnlock:true}});
+let partialFixture = false;
+const partialRequests = [];
+const detail = key => {
+  const state = states[key];
+  const partialPhase = state.partialCycle?.phase;
+  return {
+    sheet: {id:ids[key],academicYear:'2026-2027',semester:'first',component:key,locked:false,grace:key==='midterm'?graceReceipt:null,...state},
+    course: {id:'300000000000000000000001',code:'CS101',name:'Synthetic course'},
+    rules: components.find(c=>c.key===key),
+    capabilities: {
+      canGrace:graceAllowed,canManagePassThreshold:true,canSubmitApproval:true,canReturn:true,
+      canEdit:!state.locked&&(state.workflowState==='DRAFT'||(state.workflowState==='IN_REVIEW'&&reviewEditor)||partialPhase==='EDITING'),
+      canEditReview:reviewEditor,canApprove:true,canSubmit:true,canReview:true,canImport:true,canExport:true,
+      canManageSchemes:true,canViewAudit:true,canManageStates:bulkSpecialStatesAllowed,canLock:true,canUnlock:true,
+      canOpenPartial:partialFixture&&state.workflowState==='APPROVED',
+      canSubmitPartial:partialPhase==='EDITING',
+      canSubmitPartialApproval:partialPhase==='IN_REVIEW',
+      canApprovePartial:partialPhase==='PENDING_APPROVAL',
+    },
+  };
+};
 rows[0].tuition={isBlocked:true,status:'unpaid'};
 rows[1].tuition={isBlocked:false,status:'paid'};
 for(const [index,midterm,final] of [[200,19,31],[201,18,30]]) {
@@ -81,11 +101,50 @@ const server = http.createServer(async (req,res)=>{
       if(url.pathname.endsWith('/template')||url.pathname.endsWith('/report')){downloadRequests.push({path:url.pathname,...Object.fromEntries(url.searchParams)});res.setHeader('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');return res.end(Buffer.from('synthetic workbook; real XLSX tested at API'));}
       res.setHeader('Content-Type','application/json');
       const key=Object.keys(ids).find(k=>url.pathname.includes(ids[k])) || 'midterm';
-      if(url.pathname.endsWith('/workbook')) {workbookReads++;return res.end(JSON.stringify({revision:states[key].revision,componentStates:Object.fromEntries(Object.entries(states).map(([k,v])=>[k,v.workflowState])),scheme:{version:schemeVersion,components,courseworkAttendanceMax:5,courseworkQuizzesMax:15},rows}));}
+      const versions = () => Object.entries(states).map(([component, value]) => ({
+        key: component, sheetId: ids[component], revision: value.revision,
+        workflowState: value.workflowState, locked: Boolean(value.locked), partialPhase: value.partialCycle?.phase,
+      }));
+      if(url.pathname.endsWith('/workbook')) {workbookReads++;return res.end(JSON.stringify({revision:states[key].revision,componentVersions:versions(),componentStates:Object.fromEntries(Object.entries(states).map(([k,v])=>[k,v.workflowState])),scheme:{version:schemeVersion,components,courseworkAttendanceMax:5,courseworkQuizzesMax:15},rows}));}
       if(url.pathname.endsWith('/checkpoint') && req.method==='GET') return res.end(JSON.stringify(checkpoints.get(key) ?? null));
       if(url.pathname.endsWith('/grace/status') && req.method==='GET') return res.end(JSON.stringify({revision:states[key].revision,locked:false,workflowState:states[key].workflowState,activeGrace:graceReceipt,gracedCount:graceReceipt?3:0,eligibleNewCount:0,manuallyModifiedCount:0,legacyGrace:false}));
+      if(url.pathname.endsWith('/status')) return res.end(JSON.stringify({ components: versions() }));
+      if(partialFixture && url.pathname.endsWith('/partial/candidates')) {
+        const candidates = [rows[0], rows[1]].map((row, index) => ({
+          studentId:row.studentId,studentCode:row.studentCode,name:row.name,nameAr:row.nameAr,
+          currentStatus:index===0?null:'absent',reasonKind:index===0?'unentered':'absent',
+          tuitionBlocked:index===0,
+        }));
+        return res.end(JSON.stringify({sheetId:ids[key],revision:states[key].revision,component:key,candidates}));
+      }
       if(req.method==='GET') return res.end(JSON.stringify(detail(key)));
       const chunks=[];for await(const chunk of req) chunks.push(chunk);const body=JSON.parse(Buffer.concat(chunks).toString());
+      if(partialFixture && url.pathname.endsWith('/partial/sync-eligibility'))
+        return res.end(JSON.stringify({changed:false,sheetRevision:states[key].revision}));
+      if(partialFixture && url.pathname.endsWith('/partial/open')) {
+        assert.deepEqual(body.studentIds,[rows[1].studentId]);
+        states[key] = {workflowState:'PARTIAL_OPEN',revision:states[key].revision+1,partialCycle:{
+          cycleId:'partial-fixture',phase:'EDITING',revision:0,
+          allowedStudentIds:body.studentIds,deferredStudentIds:[rows[0].studentId],
+        }};
+        return res.end(JSON.stringify(detail(key)));
+      }
+      if(partialFixture && /\/partial\/(submit|submit-approval|approve)$/.test(url.pathname)) {
+        const action = url.pathname.split('/').at(-1);
+        const state = states[key];
+        assert.equal(body.expectedPartialRevision,state.partialCycle.revision);
+        assert.equal(body.allowMissing,true);
+        partialRequests.push(action);
+        state.revision++;
+        if (action==='approve') {
+          state.workflowState='APPROVED';
+          state.partialCycle=null;
+        } else {
+          state.partialCycle.phase=action==='submit'?'IN_REVIEW':'PENDING_APPROVAL';
+          state.partialCycle.revision++;
+        }
+        return res.end(JSON.stringify(detail(key)));
+      }
       if(url.pathname.endsWith('/checkpoint') && req.method==='PUT') {
         const {expectedActorId,...checkpoint}=body;
         assert.equal(expectedActorId,'fixture-user');
@@ -109,12 +168,24 @@ const server = http.createServer(async (req,res)=>{
         return res.end(JSON.stringify(detail(key)));
       }
       if(url.pathname.endsWith('/entries')) {
-        if(states[key].locked){res.statusCode=409;return res.end(JSON.stringify({code:'SHEET_LOCKED',message:'Sheet is locked and cannot be edited'}));}
+        if(!detail(key).capabilities.canEdit){res.statusCode=409;return res.end(JSON.stringify({code:'SHEET_LOCKED',message:'Sheet is locked and cannot be edited'}));}
         if(body.expectedSchemeVersion!==schemeVersion){res.statusCode=409;return res.end(JSON.stringify({code:'SCHEME_CHANGED',message:'Synthetic scheme changed'}));}
         if(denySave){res.statusCode=503;return res.end(JSON.stringify({message:'Synthetic save failure'}));}
         writes++;
-        const results=body.changes.map(change=>{const row=rows.find(r=>r.studentId===change.studentId);const entry={studentId:row.studentId,score:change.score,status:change.status??(change.score==null?null:'present'),rev:(row.components[key]?.rev||0)+1,isPublished:false,attendanceMark:change.attendanceMark,quizzesMark:change.quizzesMark};row.components[key]=entry;return {studentId:row.studentId,opId:change.opId,result:'ok',entry};});
-        states[key].revision++;return res.end(JSON.stringify({results,summary:{ok:results.length,invalid:0,conflict:0,forbidden:0}}));
+        const results = body.changes.map((change) => {
+          const row = rows.find((entry) => entry.studentId === change.studentId);
+          const current = row.components[key];
+          const rev = current?.rev ?? 0;
+          const identity = { studentId: row.studentId, opId: change.opId };
+          if (rev !== change.expectedRev) return { ...identity, result: 'conflict', current };
+          const entry = { studentId: row.studentId, score: change.score, status: change.status ?? (change.score == null ? null : 'present'), rev: rev + 1, isPublished: false, attendanceMark: change.attendanceMark, quizzesMark: change.quizzesMark };
+          row.components[key] = entry;
+          return { ...identity, result: 'ok', entry };
+        });
+        const ok = results.filter((result) => result.result === 'ok').length;
+        const previousRevision = states[key].revision;
+        if(ok) states[key].revision++;
+        return res.end(JSON.stringify({results,summary:{ok,invalid:0,conflict:results.length-ok,forbidden:0},previousRevision,revision:states[key].revision}));
       }
       if(url.pathname.endsWith('/review')) {assert.equal(body.reason,undefined,'workflow does not send a reason');assert.equal(body.allowMissing,true,'blank entries require explicit confirmation');assert.equal(body.expectedRevision,states[key].revision,'workflow must use the current sheet revision after autosave');states[key].revision++;states[key].workflowState=body.action==='SUBMIT'?'IN_REVIEW':body.action==='SUBMIT_APPROVAL'?'PENDING_APPROVAL':body.action==='APPROVE'?'APPROVED':'DRAFT';return res.end(JSON.stringify(detail(key)));}
       if(url.pathname.endsWith('/pass-threshold') && req.method==='PATCH') {states[key].passThreshold=body.passThreshold;return res.end(JSON.stringify(detail(key)));}
@@ -189,7 +260,7 @@ async function assertAdministrativeLock(browser) {
     await reviewer.getByRole('status').getByText(title,{exact:true}).waitFor();
     const writesBefore = writes;
     await mark.fill('12');
-    await registrar.getByRole('status').getByText(title,{exact:true}).waitFor();
+    await registrar.getByRole('status').getByText(title,{exact:true}).waitFor({timeout:9_000});
     assert.equal(writes,writesBefore,'Locked grade entry must not persist');
     assert.equal(await registrar.getByRole('button',{name:'Unlock grade sheet',exact:true}).count(),0);
     const blurred = registrar.locator('div[inert]', {has:registrar.locator('tbody')});
@@ -219,6 +290,8 @@ async function assertAdministrativeLock(browser) {
     await mark.waitFor();
     assert.equal(await mark.inputValue(),'12','The rejected draft survives the lock');
     assert.ok(workbookReads>=beforeUnlock+2,'Both sessions refresh workbook data before resuming');
+    assert.equal(rows[2].components.midterm, initialMark, 'Reopening does not auto-save a paused draft');
+    await registrar.getByRole('button', {name: /retry sav/i}).click();
     await registrar.waitForFunction(async () => {
       const res = await fetch(location.pathname.slice(3).replace('/control/','/control/sheets/') + '/workbook');
       const workbook = await res.json();
@@ -232,11 +305,134 @@ async function assertAdministrativeLock(browser) {
     else delete rows[2].components.midterm;
   }
 }
+
+async function assertPartialWorkflow(browser) {
+  const page = await browser.newPage();
+  const originalState = states.midterm;
+  const originalMark = rows[1].components.midterm;
+  partialFixture = true;
+  states.midterm = {revision:2,workflowState:'APPROVED'};
+  rows[1].components.midterm = {studentId:rows[1].studentId,score:0,status:'absent',rev:1,isApproved:true,isPublished:true};
+  try {
+    await page.goto(base + '/en/admin/control/' + ids.midterm);
+    await page.getByRole('button',{name:'Open Selective Entry',exact:true}).click();
+    const selection = page.getByRole('dialog',{name:'Open Partial Entry'});
+    await selection.getByText('Absent',{exact:true}).waitFor();
+    await selection.getByRole('checkbox',{name:/260002/}).check();
+    await selection.getByRole('button',{name:'Open partial entry',exact:true}).click();
+    await selection.waitFor({state:'hidden'});
+    const absentStatus = page.getByRole('button',{name:'260002 Component status',exact:true});
+    await absentStatus.waitFor();
+    assert.equal(await absentStatus.isEnabled(),true);
+    assert.equal(await page.getByRole('textbox',{name:'260001 Midterm',exact:true}).isEnabled(),false);
+    for (const title of ['Send Partial Marks for Review', 'Send Partial Marks for Approval', 'Approve Partial Marks']) {
+      if (title === 'Approve Partial Marks')
+        await page.getByText('Partial entry open · Awaiting Approval',{exact:true}).waitFor();
+      await page.getByRole('button',{name:title,exact:true}).click();
+      const dialog = page.getByRole('dialog',{name:title,exact:true});
+      await dialog.getByText('New marks entered for 0 of 2 students. Without a new mark: 2.',{exact:true}).waitFor();
+      await dialog.getByText('1 of these students have a tuition hold. Entry stays locked until the hold is lifted.',{exact:true}).waitFor();
+      const confirm = dialog.getByRole('button',{name:'Confirm',exact:true});
+      assert.equal(await confirm.isEnabled(),false);
+      await dialog.getByRole('checkbox',{name:'Continue and leave unentered marks as they are'}).check();
+      await confirm.click();
+      await dialog.waitFor({state:'hidden'});
+    }
+    assert.deepEqual(partialRequests,['submit','submit-approval','approve']);
+  } finally {
+    await page.close();
+    states.midterm = originalState;
+    if (originalMark) rows[1].components.midterm = originalMark;
+    else delete rows[1].components.midterm;
+    partialFixture = false;
+  }
+}
+
+async function assertLiveWorkbook(browser) {
+  const editor = await browser.newPage();
+  const other = await browser.newPage();
+  const url = `${base}/en/admin/control/${ids.midterm}`;
+  const savedStates = structuredClone(states);
+  const originals = rows.slice(1, 5).map((row) => structuredClone(row.components));
+  const editorMark = (page, code, component = 'Midterm') =>
+    page.getByRole('textbox', { name: `${code} ${component}`, exact: true });
+  const updateStage = (page, workflowState) => page.evaluate(
+    async ({ sheetId, workflowState }) => {
+      const path = `/admin/control/sheets/${sheetId}`;
+      const detail = await (await fetch(path)).json();
+      const response = await fetch(`${path}/review`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: workflowState, expectedRevision: detail.sheet.revision, allowMissing: true }),
+      });
+      if (!response.ok) throw new Error(await response.text());
+    }, { sheetId: ids.midterm, workflowState },
+  );
+  try {
+    await Promise.all([editor.goto(url), other.goto(url)]);
+    await editorMark(editor, '260002').fill('11');
+    await editorMark(other, '260003').fill('13');
+    await editor.bringToFront();
+    await editor.waitForFunction(() => document.querySelector('[aria-label="260003 Midterm"]')?.value === '13', undefined, { timeout: 10_000 });
+    assert.equal(rows[1].components.midterm.score, 11);
+    assert.equal(rows[2].components.midterm.score, 13);
+
+    const alreadyLoaded = workbookReads;
+    const nextStatus = editor.waitForResponse((response) => response.url().endsWith(`${ids.midterm}/status`));
+    await nextStatus;
+    assert.equal(workbookReads, alreadyLoaded, 'An unchanged status poll does not fetch the workbook');
+
+    await other.goto(`${base}/en/admin/control/${ids.final}`);
+    await editorMark(other, '260003', 'Final').fill('35');
+    await other.getByRole('status').getByText(/All changes saved/).waitFor();
+    await editor.bringToFront();
+    await editor.waitForFunction(() => document.querySelector('[aria-label="260003 Final"]')?.value === '35', undefined, { timeout: 10_000 });
+
+    await other.goto(url);
+    denySave = true;
+    await editorMark(editor, '260004').fill('14');
+    await editor.getByRole('status').getByText(/Save failed/).waitFor();
+    denySave = false;
+    await editorMark(other, '260004').fill('15');
+    await other.getByRole('status').getByText(/All changes saved/).waitFor();
+    await editor.bringToFront();
+    const contested = editor.getByRole('row').filter({ hasText: '260004' });
+    await contested.getByText('Saved mark', { exact: true }).waitFor({ timeout: 9_000 });
+    await contested.getByText('Your draft', { exact: true }).waitFor();
+    assert.equal(await editorMark(editor, '260004').inputValue(), '14');
+    assert.equal(rows[3].components.midterm.score, 15);
+    await contested.getByRole('button', { name: /discard/i }).click();
+
+    denySave = true;
+    await editorMark(editor, '260005').fill('16');
+    await editor.getByRole('status').getByText(/Save failed/).waitFor();
+    await updateStage(other, 'SUBMIT');
+    await updateStage(other, 'SUBMIT_APPROVAL');
+    await updateStage(other, 'APPROVE');
+    denySave = false;
+    await editor.getByRole('status').getByText(/Approved.*Save failed/).waitFor({ timeout: 9_000 });
+    assert.equal(await editorMark(editor, '260005').inputValue(), '16');
+    assert.equal(await editorMark(editor, '260005').isEditable(), false);
+    assert.equal(rows[4].components.midterm, undefined);
+    await editor.getByText(/Your draft is still here/).waitFor();
+  } finally {
+    denySave = false;
+    await Promise.all([editor.close(), other.close()]);
+    Object.assign(states, savedStates);
+    originals.forEach((value, index) => { rows[index + 1].components = value; });
+  }
+}
+
 let browser,page;
 try {
   browser=await chromium.launch({headless:true});
   await assertAdministrativeLock(browser);
   console.log('Control lock passed: separate sessions, inert blurred grades, scoped unlock, rejected draft restored.');
+  if (!process.argv.includes('--lock-only')) {
+    await assertPartialWorkflow(browser);
+    await assertLiveWorkbook(browser);
+    console.log('Live Control status passed: independent edits, shared-cell conflict, sibling revision, and a draft during approval.');
+  }
   if (!process.argv.includes('--lock-only')) {
   page=await browser.newPage({viewport:{width:1500,height:950}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -431,7 +627,7 @@ try {
   await page.screenshot({path:path.join(output,'arabic-templates.png'),fullPage:true});
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:390,height:844});
-  const tools = page.getByRole('button',{name:'المزيد من الأدوات',exact:true});
+  const tools = page.getByRole('button',{name:'أدوات الصفحة',exact:true});
   await tools.press('Enter');
   await page.getByRole('menuitem',{name:'تقرير الكنترول',exact:true}).click();
   await page.getByRole('heading',{name:'تقرير الكنترول',exact:true}).waitFor();
@@ -451,7 +647,8 @@ try {
   await assertPassRateLayout(page, arabicRate);
   for (const width of [320, 360, 390, 430, 768]) {
     await page.setViewportSize({width,height:844});
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `Workbook fits the page at ${width}px`);
+    const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+    assert.ok(pageWidth <= width + 1, `Workbook fits the page at ${width}px (actual width: ${pageWidth}px)`);
   }
   await page.setViewportSize({width:320,height:844});
   const grid = page.locator('[data-control-workbook-viewport]');

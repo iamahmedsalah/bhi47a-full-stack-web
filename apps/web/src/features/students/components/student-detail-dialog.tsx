@@ -591,40 +591,34 @@ export function StudentDetailDialog({
           </div>
         ) : (
           <Tabs value={activeTab} onValueChange={setActiveTab} dir={isAr ? 'rtl' : 'ltr'} className="flex-1 flex flex-col min-h-0">
-            {/* Pinned Tab Bar with Compact Rounded Pill Container */}
-            <div className="border-b border-border/60 bg-surface/30 px-5 py-2 shrink-0">
-              <TabsList data-admin-tab-strip="" aria-label={isAr ? 'أقسام ملف الطالب' : 'Student profile sections'} className="inline-flex h-auto max-w-full items-center gap-1 rounded-xl border border-border/70 bg-surface/40 p-1">
+            <div className="shrink-0 px-5 pt-2">
+              <TabsList data-admin-tab-strip="" aria-label={isAr ? 'أقسام ملف الطالب' : 'Student profile sections'}>
                 <TabsTrigger
                   value="record"
-                  className="rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-all hover:text-foreground cursor-pointer data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:border data-[state=active]:border-primary/40 data-[state=active]:shadow-xs h-7.5"
                 >
                   <FileSpreadsheet aria-hidden="true" className="size-4 shrink-0" />
                   {isAr ? 'السجل' : 'Record'}
                 </TabsTrigger>
                 <TabsTrigger
                   value="registration"
-                  className="rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-all hover:text-foreground cursor-pointer data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:border data-[state=active]:border-primary/40 data-[state=active]:shadow-xs h-7.5"
                 >
                   <Layers aria-hidden="true" className="size-4 shrink-0" />
                   {isAr ? 'التسجيل' : 'Registration'}
                 </TabsTrigger>
                 <TabsTrigger
                   value="personal"
-                  className="rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-all hover:text-foreground cursor-pointer data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:border data-[state=active]:border-primary/40 data-[state=active]:shadow-xs h-7.5"
                 >
                   <Users aria-hidden="true" className="size-4 shrink-0" />
                   {isAr ? 'البيانات' : 'Personal'}
                 </TabsTrigger>
                 <TabsTrigger
                   value="contact"
-                  className="rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-all hover:text-foreground cursor-pointer data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:border data-[state=active]:border-primary/40 data-[state=active]:shadow-xs h-7.5"
                 >
                   <Phone aria-hidden="true" className="size-4 shrink-0" />
                   {isAr ? 'الاتصال' : 'Contact'}
                 </TabsTrigger>
                 <TabsTrigger
                   value="complaints"
-                  className="rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-all hover:text-foreground cursor-pointer data-[state=active]:bg-primary/15 data-[state=active]:text-primary data-[state=active]:border data-[state=active]:border-primary/40 data-[state=active]:shadow-xs h-7.5"
                 >
                   <Mail aria-hidden="true" className="size-4 shrink-0" />
                   {isAr ? 'الشكاوى' : 'Complaints'}

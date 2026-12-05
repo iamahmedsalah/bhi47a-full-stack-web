@@ -26,6 +26,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   Patch,
   Post,
@@ -233,7 +234,7 @@ export class ControlController {
 
   @Get('sheets/:id/partial/candidates')
   @ApiOperation({
-    summary: 'List unentered (NULL) or excused candidates for partial entry',
+    summary: 'List unentered, absent or excused candidates for partial entry',
   })
   getPartialCandidates(
     @CurrentUser() user: AuthenticatedUser,
@@ -265,7 +266,7 @@ export class ControlController {
 
   @Post('sheets/:id/partial/submit')
   @ApiOperation({
-    summary: 'Submit new partial entry marks for approval',
+    summary: 'Submit a partial entry cycle for review',
   })
   submitPartialEntry(
     @CurrentUser() user: AuthenticatedUser,
@@ -273,6 +274,16 @@ export class ControlController {
     @Body() dto: SubmitPartialEntryDto,
   ) {
     return this.partial.submitPartial(user, id, dto);
+  }
+
+  @Post('sheets/:id/partial/submit-approval')
+  @ApiOperation({ summary: 'Send reviewed partial marks for approval' })
+  submitPartialApproval(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: SubmitPartialEntryDto,
+  ) {
+    return this.partial.submitPartial(user, id, dto, true);
   }
 
   @Post('sheets/:id/partial/return')
@@ -290,7 +301,7 @@ export class ControlController {
 
   @Post('sheets/:id/partial/approve')
   @ApiOperation({
-    summary: 'Approve and publish newly entered partial marks and close cycle',
+    summary: 'Approve newly entered partial marks and close the cycle',
   })
   approvePartialEntry(
     @CurrentUser() user: AuthenticatedUser,
@@ -402,6 +413,15 @@ export class ControlController {
     return this.sheets.listCourses(user, query);
   }
 
+  @Get('courses/status')
+  @Header('Cache-Control', 'private, no-store')
+  listCourseStatuses(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ControlTermQueryDto,
+  ) {
+    return this.sheets.listCourseStatuses(user, query);
+  }
+
   @Get('dashboard')
   @ApiOperation({ summary: 'Scoped grade entry and official course outcomes' })
   dashboard(
@@ -420,6 +440,15 @@ export class ControlController {
   @Get('sheets/:id')
   getSheet(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.sheets.getSheet(user, id);
+  }
+
+  @Get('sheets/:id/status')
+  @Header('Cache-Control', 'private, no-store')
+  getSheetStatus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.sheets.getSheetStatus(user, id);
   }
 
   @Get('sheets/:id/checkpoint')

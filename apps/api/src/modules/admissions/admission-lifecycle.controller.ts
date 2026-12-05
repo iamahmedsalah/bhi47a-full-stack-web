@@ -13,7 +13,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { PERMISSIONS } from '@student-portal/shared';
+import { PERMISSIONS, STUDENT_READ_PERMISSIONS } from '@student-portal/shared';
 import type { Response } from 'express';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -73,10 +73,8 @@ export class AdmissionPolicyController {
 
   @Post('legacy-enrollment')
   @RequireSectionAccess(PERMISSIONS.ADMISSIONS_ACCESS)
-  @RequirePermissions(
-    PERMISSIONS.ADMISSIONS_ENROLLMENT_CONFIRM,
-    PERMISSIONS.STUDENTS_READ,
-  )
+  @RequirePermissions(PERMISSIONS.ADMISSIONS_ENROLLMENT_CONFIRM)
+  @RequireAnyPermissions(...STUDENT_READ_PERMISSIONS)
   verifyLegacy(
     @Body() dto: VerifyLegacyEnrollmentDto,
     @CurrentUser('_id') actorId: string,

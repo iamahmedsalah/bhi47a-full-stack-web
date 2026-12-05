@@ -38,6 +38,7 @@ describe('HTTP security boundaries (real controllers, guards and JWT strategy)',
   const jwt = new JwtService({ secret, signOptions: { expiresIn: '7d' } });
   const findByIdForAuth = jest.fn();
   const stats = jest.fn().mockResolvedValue({ total: 10 });
+  const findStudents = jest.fn().mockResolvedValue({ items: [] });
   const summary = jest.fn().mockResolvedValue({ mustChangeCount: 2 });
   const toggle = jest.fn().mockResolvedValue({ updated: 10 });
   let account: {
@@ -121,6 +122,7 @@ describe('HTTP security boundaries (real controllers, guards and JWT strategy)',
           provide: StudentsService,
           useValue: {
             getStats: stats,
+            findAll: findStudents,
             getMustChangePasswordSummary: summary,
             toggleAllMustChangePassword: toggle,
           },
@@ -268,6 +270,19 @@ describe('HTTP security boundaries (real controllers, guards and JWT strategy)',
     account.permissions = [PERMISSIONS.STUDENTS_READ];
     await request(app.getHttpServer())
       .get('/api/admin/students-stats')
+      .set('Cookie', cookie())
+      .expect(200);
+    await request(app.getHttpServer())
+      .get('/api/admin/students-must-change-password-summary')
+      .set('Cookie', cookie())
+      .expect(403);
+    await request(app.getHttpServer())
+      .get('/api/admin/students')
+      .set('Cookie', cookie())
+      .expect(200);
+    account.permissions = [PERMISSIONS.STUDENTS_READ_ALL];
+    await request(app.getHttpServer())
+      .get('/api/admin/students')
       .set('Cookie', cookie())
       .expect(200);
     await request(app.getHttpServer())

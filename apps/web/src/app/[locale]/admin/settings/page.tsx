@@ -17,7 +17,6 @@ import { PageTitleBanner } from "@/components/ui/page-title-banner";
 import { PageSkeletonLoader } from "@/components/ui/page-suspense-fallback";
 import { PermissionGuard } from "@/components/ui/permission-guard";
 import { useAuth } from "@/providers/auth-provider";
-import { cn } from "@/lib/cn";
 
 const GpaRulesPanel = dynamic(() => import("@/features/settings/components/gpa-rules-panel").then(m => m.GpaRulesPanel));
 const RegistrationTermsPanel = dynamic(() => import("@/features/settings/components/registration-terms-panel").then(m => m.RegistrationTermsPanel));
@@ -173,8 +172,8 @@ function AdminSettingsContent() {
 
       {/* Modern Tabs Navigation Bar */}
       <nav
+        data-admin-tab-strip=""
         aria-label={t("pageTitle")}
-        className="grid min-w-0 grid-cols-2 gap-1.5 rounded-2xl border border-border/70 bg-card/60 p-2 xl:grid-cols-5"
       >
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -187,20 +186,8 @@ function AdminSettingsContent() {
               aria-label={tab.label}
               aria-controls="settings-panel"
               onClick={() => setSelectedTab(tab.id)}
-              className={cn(
-                "flex min-h-11 min-w-0 items-center gap-2 rounded-squircle px-2.5 py-2 text-start text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:gap-3 md:px-3 md:py-3",
-                isActive
-                  ? "bg-primary text-primary-foreground shadow-md ring-1 ring-primary/30"
-                  : "text-muted-foreground hover:bg-white/5 hover:text-foreground",
-              )}
             >
-              <Icon
-                aria-hidden="true"
-                className={cn(
-                  "size-4 shrink-0 md:size-5",
-                  isActive ? "text-primary-foreground" : "text-primary",
-                )}
-              />
+              <Icon aria-hidden="true" className="size-4" />
               <span className="min-w-0 md:hidden">{tab.shortLabel}</span>
               <span className="hidden min-w-0 md:inline">{tab.label}</span>
             </button>
@@ -216,17 +203,11 @@ function AdminSettingsContent() {
         {activeTab === "rules" ? (
           <div className="space-y-6">
             {/* Sub-tabs switcher */}
-            <div className="grid grid-cols-2 gap-1 rounded-xl border border-border/70 bg-secondary/15 p-1">
+            <div data-admin-tab-strip="" role="group" aria-label={isAr ? "الضوابط الأكاديمية" : "Academic rules"}>
               <button
                 type="button"
                 aria-pressed={rulesSubTab === "advising"}
                 onClick={() => setRulesSubTab("advising")}
-                className={cn(
-                  "flex min-h-11 min-w-0 items-center gap-2 rounded-squircle px-2 py-2 text-start text-sm font-medium transition-colors cursor-pointer",
-                  rulesSubTab === "advising"
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "text-muted-foreground hover:bg-white/5 hover:text-foreground",
-                )}
               >
                 <GraduationCap className="h-4 w-4 shrink-0" />
                 <span>
@@ -238,12 +219,6 @@ function AdminSettingsContent() {
                 type="button"
                 aria-pressed={rulesSubTab === "gpa"}
                 onClick={() => setRulesSubTab("gpa")}
-                className={cn(
-                  "flex min-h-11 min-w-0 items-center gap-2 rounded-squircle px-2 py-2 text-start text-sm font-medium transition-colors cursor-pointer",
-                  rulesSubTab === "gpa"
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "text-muted-foreground hover:bg-white/5 hover:text-foreground",
-                )}
               >
                 <ShieldCheck className="h-4 w-4 shrink-0" />
                 <span>

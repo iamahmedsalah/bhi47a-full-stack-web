@@ -140,7 +140,17 @@ export class ControlWorkbookService {
       user,
       sheetId,
     );
-    const [roster, scheme, docs, componentSheets] = await Promise.all([
+    // Sample revisions before reading marks. A write during the read must be
+    // detected by the next status check, even if only part of it is visible here.
+    const componentSheets = await this.sheets
+      .find({
+        courseId: sheet.courseId,
+        academicYear: sheet.academicYear,
+        semester: sheet.semester,
+      })
+      .select('_id component workflowState revision locked')
+      .lean();
+    const [roster, scheme, docs] = await Promise.all([
       this.sheetService.listEntries(user, sheetId, {}),
       this.schemes.getScheme(
         String(sheet.courseId),
@@ -158,14 +168,6 @@ export class ControlWorkbookService {
           'studentId examType grade status rev controlApprovedRev cleared isPublished updatedAt attendanceMark quizzesMark carriedFrom grace',
         )
         .batchSize(500)
-        .lean(),
-      this.sheets
-        .find({
-          courseId: sheet.courseId,
-          academicYear: sheet.academicYear,
-          semester: sheet.semester,
-        })
-        .select('component workflowState')
         .lean(),
     ]);
     const byStudent = new Map<string, typeof docs>();
@@ -192,6 +194,13 @@ export class ControlWorkbookService {
     }
     return {
       revision: sheet.revision ?? 0,
+      componentVersions: componentSheets.map((entry) => ({
+        key: entry.component,
+        sheetId: String(entry._id),
+        revision: entry.revision ?? 0,
+        workflowState: entry.workflowState ?? 'DRAFT',
+        locked: entry.locked ?? false,
+      })),
       componentStates: Object.fromEntries(
         componentSheets.map((entry) => [
           entry.component,

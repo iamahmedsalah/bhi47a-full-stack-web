@@ -289,6 +289,25 @@ export function CourseStudentEnrollmentDialog({
       return;
     }
     const status = enrollmentResultStatus(summary);
+    const statusUpdates = summary.statusUpdatedCount ?? 0;
+    if (statusUpdates > 0) {
+      const updates = text(
+        statusUpdates === 1 ? "تم حفظ تحديث واحد لحالة الحجب." : `تم حفظ ${statusUpdates} تحديثات لحالة الحجب.`,
+        statusUpdates === 1 ? "Saved 1 block status update." : `Saved ${statusUpdates} block status updates.`,
+      );
+      const enrollments = summary.enrolledCount > 0
+        ? text(` تم تسجيل ${summary.enrolledCount} طالب.`, ` ${summary.enrolledCount} students enrolled.`)
+        : "";
+      if (status === "partial") {
+        toast.warning(updates + enrollments + text(
+          ` تعذر تنفيذ ${summary.errorCount} صفًا.`,
+          ` ${summary.errorCount} rows failed.`,
+        ));
+      } else {
+        toast.success(updates + enrollments);
+      }
+      return;
+    }
     if (status === "failed")
       toast.error(
         text(
@@ -306,8 +325,8 @@ export function CourseStudentEnrollmentDialog({
     else if (status === "unchanged")
       toast.info(
         text(
-          "لا توجد تسجيلات جديدة؛ راجع نتيجة الملف.",
-          "No new enrollments. Review the results.",
+          "لا توجد تسجيلات جديدة أو تحديثات للحجب.",
+          "No new enrollments or block status updates.",
         ),
       );
     else
@@ -389,7 +408,8 @@ export function CourseStudentEnrollmentDialog({
         };
         setDuplicateCount(data.duplicateCount);
       } else {
-        const rows = await readEnrollmentSheet(file);
+        const sourceRows: number[] = [];
+        const rows = await readEnrollmentSheet(file, sourceRows);
         if (rows.length) {
           const batchSize = 150;
           const totalBatches = Math.ceil(rows.length / batchSize);
@@ -402,6 +422,7 @@ export function CourseStudentEnrollmentDialog({
               aggregate,
               response.data,
               offset,
+              sourceRows,
             );
             const processed = Math.min(offset + batchSize, rows.length);
             setProgress((value) => ({
@@ -476,6 +497,11 @@ export function CourseStudentEnrollmentDialog({
       void queryClient.invalidateQueries({
         queryKey: ["admin-course-enrolled-students"],
       });
+      if (!withdrawing) {
+        void queryClient.invalidateQueries({ queryKey: ["admin-tuition-list"] });
+        void queryClient.invalidateQueries({ queryKey: ["admin-tuition-stats"] });
+        void queryClient.invalidateQueries({ queryKey: ["students"] });
+      }
       onSuccess?.();
       setUploading(false);
       setProgress((value) => ({ ...value, isUploading: false }));
@@ -503,6 +529,7 @@ export function CourseStudentEnrollmentDialog({
     }
   }
   const state = result ? enrollmentResultStatus(result) : null;
+  const statusUpdates = result?.statusUpdatedCount ?? 0;
   const summary = result
     ? ([
         [text("إجمالي الصفوف", "Total rows"), result.totalRows],
@@ -518,6 +545,7 @@ export function CourseStudentEnrollmentDialog({
             : text("مسجل مسبقًا", "Already enrolled"),
           result.alreadyEnrolledCount,
         ],
+        ...(withdrawing ? [] : [[text("تحديثات الحجب", "Block status updates"), statusUpdates]] as const),
         [
           withdrawing
             ? text("تعذر سحبهم", "Failed rows")
@@ -750,12 +778,20 @@ export function CourseStudentEnrollmentDialog({
                   {text(
                     withdrawing
                       ? "كود الطالب فقط مطلوب؛ باقي الأعمدة يتم تجاهلها. الحد الأقصى 10000 صف."
-                      : "كود الطالب · المستوى · الحالة · الاسم (اختياري)",
+                      : "كود الطالب · المستوى · الحجب · الاسم (اختياري)",
                     withdrawing
                       ? "Only student code is required; other columns are ignored. Maximum 10,000 rows."
-                      : "Student code · Level · Status · Name (optional)",
+                      : "Student code · Level · Block status · Name (optional)",
                   )}
                 </p>
+                {!withdrawing && (
+                  <p className="text-xs text-muted-foreground">
+                    {text(
+                      "اكتب محجوب أو مفعل، أو اترك الخانة فارغة للإبقاء على الحالة الحالية.",
+                      "Enter blocked or active, or leave the cell blank to keep the current status.",
+                    )}
+                  </p>
+                )}
               </div>
               <Button
                 size="sm"
@@ -888,14 +924,20 @@ export function CourseStudentEnrollmentDialog({
                     ? text("لم يتم تسجيل طلاب", "No students enrolled")
                     : state === "partial"
                       ? text(
-                          "اكتمل التسجيل مع ملاحظات",
-                          "Enrollment completed with issues",
+                          statusUpdates > 0 && result.enrolledCount === 0
+                            ? "تم تحديث حالة الحجب مع وجود أخطاء"
+                            : "اكتمل التسجيل مع ملاحظات",
+                          statusUpdates > 0 && result.enrolledCount === 0
+                            ? "Block status updated with issues"
+                            : "Enrollment completed with issues",
                         )
                       : state === "unchanged"
-                        ? text("لا توجد تسجيلات جديدة", "No new enrollments")
-                        : text("اكتمل تسجيل الطلاب", "Enrollment completed")}
+                        ? text("لا توجد تسجيلات جديدة أو تحديثات للحجب", "No new enrollments or block status updates")
+                        : result.enrolledCount === 0 && statusUpdates > 0
+                          ? text("تم تحديث حالة الحجب", "Block status updated")
+                          : text("اكتمل تسجيل الطلاب", "Enrollment completed")}
               </p>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className={`grid grid-cols-2 gap-2 ${withdrawing ? "sm:grid-cols-4" : "sm:grid-cols-5"}`}>
                 {summary.map(([label, count]) => (
                   <div
                     key={label}

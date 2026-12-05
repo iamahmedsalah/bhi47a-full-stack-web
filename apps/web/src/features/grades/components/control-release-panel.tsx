@@ -698,8 +698,8 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
       {courses.error && <p role="alert">{getApiErrorMessage(courses.error)}</p>}
       {course && !sheetId && <p className="text-sm">{t("openFirst")}</p>}
       <nav
+        data-admin-tab-strip=""
         aria-label={t("title")}
-        className="flex flex-wrap gap-2 border-b border-border/70 pb-3"
       >
         <Button
           variant={tool === "publication" ? "default" : "outline"}
@@ -717,7 +717,8 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
         <Menu.Root dir={locale === "ar" ? "rtl" : "ltr"}>
           <Menu.Trigger asChild>
             <Button
-              variant={activeTool ? "secondary" : "outline"}
+              variant="outline"
+              data-active={activeTool ? "" : undefined}
               className="min-w-0 max-w-full"
               disabled={busy}
             >

@@ -12,6 +12,8 @@ import type {
   ControlAuditRow,
   ControlBulkLockResult,
   ControlCapabilities,
+  ControlComponentVersion,
+  ControlCourseStatus,
   ControlCheckpoint,
   ControlCourseSummary,
   ControlPartialCandidatesResponse,
@@ -149,12 +151,47 @@ export async function listControlCourses(params: {
   academicYear: string;
   semester: Semester;
   level?: string;
-}): Promise<{ items: ControlCourseSummary[] }> {
+}, signal?: AbortSignal): Promise<{ items: ControlCourseSummary[] }> {
   const res = await api.get<{ items: ControlCourseSummary[] }>(
     "/admin/control/courses",
-    { params },
+    { params, signal },
   );
   return res.data;
+}
+
+const liveStatusOptions = {
+  refetchInterval: 5_000,
+  refetchIntervalInBackground: false,
+  refetchOnWindowFocus: "always",
+  refetchOnReconnect: "always",
+  staleTime: 5_000,
+} as const;
+
+export function controlCourseStatusesOptions(
+  params: Parameters<typeof listControlCourses>[0],
+  principalId?: string,
+) {
+  return queryOptions({
+    ...liveStatusOptions,
+    queryKey: [...controlKeys.courses(params.academicYear, params.semester, params.level), "status", principalId] as const,
+    queryFn: async ({ signal }) =>
+      (await api.get<{ courseIds: string[]; items: ControlCourseStatus[] }>(
+        "/admin/control/courses/status",
+        { params, signal },
+      )).data,
+  });
+}
+
+export function controlSheetStatusOptions(sheetId: string, principalId?: string) {
+  return queryOptions({
+    ...liveStatusOptions,
+    queryKey: [...controlKeys.sheet(sheetId), "status", principalId] as const,
+    queryFn: async ({ signal }) =>
+      (await api.get<{ components: ControlComponentVersion[] }>(
+        `/admin/control/sheets/${sheetId}/status`,
+        { signal },
+      )).data,
+  });
 }
 
 export async function openControlSheet(dto: {
@@ -263,10 +300,11 @@ export async function syncControlPartialEligibility(sheetId: string) {
 
 export async function submitControlPartialEntry(
   sheetId: string,
-  dto: { expectedPartialRevision: number; reason?: string },
+  dto: { expectedPartialRevision: number; reason?: string; allowMissing?: boolean },
+  forApproval: boolean,
 ): Promise<ControlSheetDetails> {
   const res = await api.post<ControlSheetDetails>(
-    `/admin/control/sheets/${sheetId}/partial/submit`,
+    `/admin/control/sheets/${sheetId}/partial/${forApproval ? "submit-approval" : "submit"}`,
     dto,
   );
   return res.data;
@@ -288,6 +326,7 @@ export async function approveControlPartialEntry(
   dto: {
     expectedPartialRevision: number;
     reason?: string;
+    allowMissing?: boolean;
     attemptReviewDigest?: string;
     keepPreviousStudentIds?: string[];
   },
@@ -397,7 +436,7 @@ export function controlSheetOptions(
       return fresh;
     },
     staleTime: 10_000,
-    refetchInterval: 15_000,
+    refetchInterval: 30_000,
     refetchOnWindowFocus: "always",
   });
 }

@@ -29,9 +29,10 @@ import {
   type Semester,
   type ControlComponentKey,
 } from "@student-portal/shared";
-import { getApiErrorMessage } from "@/lib/api";
+import { getApiErrorDetails, getApiErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useTableState } from "@/hooks/use-table-state";
+import { useAuth } from "@/providers/auth-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -69,6 +70,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { TableCell } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  controlCourseStatusesOptions,
   controlKeys,
   getControlCapabilities,
   getControlPetitionsSummary,
@@ -103,6 +105,7 @@ function ControlHomeContent() {
   const locale = (params?.locale as string) || "ar";
   const isAr = locale === "ar";
   const years = useAcademicYearOptions();
+  const { user } = useAuth();
 
   const {
     search,
@@ -136,22 +139,28 @@ function ControlHomeContent() {
     queryFn: getControlCapabilities,
   });
 
+  const term = { academicYear, semester, level: level !== "all" ? level : undefined };
+  const hasTerm = /^\d{4}-\d{4}$/.test(academicYear);
   const {
     data: coursesData,
+    dataUpdatedAt: coursesUpdatedAt,
     isLoading,
     isError,
     error,
     refetch,
   } = useQuery({
     queryKey: controlKeys.courses(academicYear, semester, level),
-    queryFn: () =>
-      listControlCourses({
-        academicYear,
-        semester,
-        level: level !== "all" ? level : undefined,
-      }),
-    enabled: Boolean(academicYear && /^\d{4}-\d{4}$/.test(academicYear)),
+    queryFn: ({ signal }) => listControlCourses(term, signal),
+    enabled: hasTerm,
+    refetchInterval: 30_000,
   });
+  const live = useQuery({
+    ...controlCourseStatusesOptions(term, user?._id),
+    enabled: hasTerm && Boolean(coursesData),
+  });
+  const liveErrorStatus = live.error ? getApiErrorDetails(live.error).statusCode : undefined;
+  const liveAccessLost = liveErrorStatus === 401 || liveErrorStatus === 403;
+  const latestCourseStatus = live.dataUpdatedAt >= coursesUpdatedAt ? live.data : undefined;
 
   const [schemeTarget, setSchemeTarget] = useState<ControlCourseSummary | null>(
     null,
@@ -243,9 +252,26 @@ function ControlHomeContent() {
   });
 
   const filteredItems = useMemo(() => {
+    if (liveAccessLost) return [];
     const items = coursesData?.items ?? [];
+    const status = latestCourseStatus;
+    const visibleCourses = new Set(status?.courseIds);
+    const sheets = new Map(
+      status?.items?.map((sheet) => [`${sheet.courseId}:${sheet.key}`, sheet]),
+    );
+    const currentItems = status?.courseIds && status.items
+      ? items.filter((course) => visibleCourses.has(course.courseId)).map((course) => ({
+          ...course,
+          components: course.components.map((entry) => {
+            const current = sheets.get(`${course.courseId}:${entry.key}`);
+            return current
+              ? { ...entry, ...current, slug: current.slug ?? (current.sheetId === entry.sheetId ? entry.slug : null) }
+              : { ...entry, sheetId: null, slug: null, locked: false, workflowState: "DRAFT" as const };
+          }),
+        }))
+      : items;
     const needle = search.trim().toLowerCase();
-    return items.filter((course) => {
+    return currentItems.filter((course) => {
       if (needle) {
         const hay =
           `${course.code} ${course.name} ${course.nameAr ?? ""} ${course.nameEn ?? ""}`.toLowerCase();
@@ -259,7 +285,7 @@ function ControlHomeContent() {
       if (filters.status === "open" && (!mid?.sheetId || mid.locked)) return false;
       return true;
     });
-  }, [coursesData?.items, search, filters.status, component, level]);
+  }, [coursesData?.items, latestCourseStatus, liveAccessLost, search, filters.status, component, level]);
 
   const selectedCourses = filteredItems.filter((course) =>
     selectedKeys.includes(course.courseId),
@@ -1093,6 +1119,10 @@ function ControlHomeContent() {
             </div>
           )}
 
+        {(live.isError || live.fetchStatus === "paused") && !liveAccessLost && (
+          <p className="text-sm text-warning" role="status">{controlText("statusDelayed")}</p>
+        )}
+
         {openSheetMutation.isPending && (
           <ControlWorkbookLoading stage="openingSheet" />
         )}
@@ -1121,9 +1151,12 @@ function ControlHomeContent() {
             }}
             data={filteredItems}
             keyExtractor={(item) => item.courseId}
-            isError={isError}
-            error={error}
-            onRetry={() => void refetch()}
+            isError={isError || liveAccessLost}
+            error={liveAccessLost ? live.error : error}
+            onRetry={() => {
+              if (liveAccessLost) void live.refetch();
+              else void refetch();
+            }}
             enableSelection
             selectedKeys={selectedCourses.map((course) => course.courseId)}
             onSelectedKeysChange={setSelectedKeys}
