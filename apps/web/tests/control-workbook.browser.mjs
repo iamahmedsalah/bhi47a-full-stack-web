@@ -369,18 +369,37 @@ async function assertLiveWorkbook(browser) {
     }, { sheetId: ids.midterm, workflowState },
   );
   try {
-    await Promise.all([editor.goto(url), other.goto(url)]);
+    await editor.bringToFront();
+    const isSheetStatus = (response) => response.url().endsWith(`${ids.midterm}/status`);
+    const initialStatus = editor.waitForResponse(isSheetStatus);
+    await editor.goto(url);
+    const baselineStatus = await (await initialStatus).json();
+    await editorMark(editor, '260002').waitFor();
+
+    // Observe one complete polling interval on the editor before either session writes.
+    const unchangedWorkbookRequests = [];
+    const recordWorkbookRequest = (request) => {
+      if (request.url().endsWith(`${ids.midterm}/workbook`))
+        unchangedWorkbookRequests.push(request);
+    };
+    editor.on('request', recordWorkbookRequest);
+    try {
+      for (let poll = 0; poll < 2; poll++) {
+        const status = await editor.waitForResponse(isSheetStatus, { timeout: 15_000 });
+        assert.deepEqual(await status.json(), baselineStatus);
+      }
+      assert.equal(unchangedWorkbookRequests.length, 0, 'An unchanged status poll does not fetch the workbook');
+    } finally {
+      editor.off('request', recordWorkbookRequest);
+    }
+
+    await other.goto(url);
     await editorMark(editor, '260002').fill('11');
     await editorMark(other, '260003').fill('13');
     await editor.bringToFront();
     await editor.waitForFunction(() => document.querySelector('[aria-label="260003 Midterm"]')?.value === '13', undefined, { timeout: 10_000 });
     assert.equal(rows[1].components.midterm.score, 11);
     assert.equal(rows[2].components.midterm.score, 13);
-
-    const alreadyLoaded = workbookReads;
-    const nextStatus = editor.waitForResponse((response) => response.url().endsWith(`${ids.midterm}/status`));
-    await nextStatus;
-    assert.equal(workbookReads, alreadyLoaded, 'An unchanged status poll does not fetch the workbook');
 
     await other.goto(`${base}/en/admin/control/${ids.final}`);
     await editorMark(other, '260003', 'Final').fill('35');
