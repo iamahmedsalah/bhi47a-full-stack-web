@@ -251,7 +251,7 @@ describe('registration eligibility query workload', () => {
       (await h.service.getEligibility(h.studentId)).registrationTerm
         .academicYear,
     ).toBe('2026-2027');
-    expect(h.profiles.findOne).toHaveBeenCalledTimes(2);
+    expect(h.profiles.findOne).toHaveBeenCalledTimes(1);
     expect(h.academic.findOne).toHaveBeenCalledTimes(1);
     expect(h.students.findByUserId).not.toHaveBeenCalled();
   });

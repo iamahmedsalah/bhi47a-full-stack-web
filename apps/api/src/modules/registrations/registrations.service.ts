@@ -290,13 +290,17 @@ export class RegistrationsService {
   }
 
   async getEligibility(studentId: string) {
-    const storedProfile = await measureDatabaseStage(
-      'registration.profile',
-      () => this.getAcademicProfile(studentId),
-    );
+    const { profile: storedProfile, studentProfile } =
+      await measureDatabaseStage('registration.profile', () =>
+        this.loadAcademicProfile(studentId),
+      );
     const [registrationPeriod, rule] = await Promise.all([
       measureDatabaseStage('registration.period', () =>
-        this.resolveRegistrationPeriod(studentId, storedProfile.semester),
+        this.resolveRegistrationPeriod(
+          studentId,
+          storedProfile.semester,
+          studentProfile ?? undefined,
+        ),
       ),
       measureDatabaseStage('registration.rule', () =>
         this.getRuleForGpa(storedProfile.gpa),
@@ -1964,13 +1968,17 @@ export class RegistrationsService {
   }
 
   private async getAcademicProfile(studentId: string) {
+    return (await this.loadAcademicProfile(studentId)).profile;
+  }
+
+  private async loadAcademicProfile(studentId: string) {
     const userId = new Types.ObjectId(studentId);
     const [storedProfile, storedStudentProfile, publishedGrades] =
       await Promise.all([
         this.academicProfileModel.findOne({ studentId: userId }).lean(),
         this.studentProfileModel
           .findOne({ userId })
-          .select('department academicWarnings')
+          .select('department academicWarnings academicYear semester')
           .lean(),
         this.gradeModel
           .find({ studentId: userId, isPublished: true })
@@ -2037,10 +2045,10 @@ export class RegistrationsService {
       }
       studentProfile = await this.studentProfileModel
         .findOne({ userId })
-        .select('department academicWarnings')
+        .select('department academicWarnings academicYear semester')
         .lean();
     }
-    return {
+    const academicProfile = {
       ...profile,
       ...progress,
       department: studentProfile?.department,
@@ -2048,6 +2056,7 @@ export class RegistrationsService {
         profile.academicWarnings ?? studentProfile?.academicWarnings ?? 0,
       gpa: progress.calculatedGpa ?? profile.gpa,
     } as unknown as RegistrationAcademicProfile;
+    return { profile: academicProfile, studentProfile };
   }
 
   private async getRuleForGpa(gpa: number): Promise<EffectiveRule> {

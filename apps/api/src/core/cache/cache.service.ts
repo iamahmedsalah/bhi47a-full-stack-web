@@ -9,6 +9,11 @@ import type {
 import { MemoryCacheStore } from './memory-cache.store';
 import { RedisCacheStore } from './redis-cache.store';
 
+interface CacheAccessOptions {
+  /** Read and write Redis directly so invalidation is visible to all processes. */
+  shared?: boolean;
+}
+
 export function classifyRedisEndpoint(
   redisUrl?: string,
 ): RedisTelemetry['provider'] {
@@ -96,7 +101,9 @@ export class CacheService implements ICacheStore, OnModuleDestroy {
     }
   }
 
-  async get<T>(key: string): Promise<T | null> {
+  async get<T>(key: string, options?: CacheAccessOptions): Promise<T | null> {
+    if (options?.shared && this.l2Store) return this.l2Store.get<T>(key);
+
     // 1. Check L1 memory cache first
     const l1Value = await this.l1Store.get<T>(key);
     if (l1Value !== null && l1Value !== undefined) {
@@ -119,7 +126,17 @@ export class CacheService implements ICacheStore, OnModuleDestroy {
     return null;
   }
 
-  async set<T>(key: string, value: T, ttlSeconds = 60): Promise<void> {
+  async set<T>(
+    key: string,
+    value: T,
+    ttlSeconds = 60,
+    options?: CacheAccessOptions,
+  ): Promise<void> {
+    if (options?.shared && this.l2Store) {
+      await this.l2Store.set(key, value, ttlSeconds);
+      return;
+    }
+
     // Write to L1 memory
     const l1Ttl =
       this.effectiveDriver === 'hybrid' ? Math.min(ttlSeconds, 30) : ttlSeconds;
@@ -159,15 +176,16 @@ export class CacheService implements ICacheStore, OnModuleDestroy {
     key: string,
     factory: () => Promise<T>,
     ttlSeconds = 60,
+    options?: CacheAccessOptions,
   ): Promise<T> {
-    const cached = await this.get<T>(key);
+    const cached = await this.get<T>(key, options);
     if (cached !== null && cached !== undefined) {
       return cached;
     }
 
     const fresh = await factory();
     if (fresh !== undefined && fresh !== null) {
-      await this.set(key, fresh, ttlSeconds);
+      await this.set(key, fresh, ttlSeconds, options);
     }
     return fresh;
   }

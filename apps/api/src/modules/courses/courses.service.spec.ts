@@ -36,6 +36,7 @@ describe('CoursesService Unit Tests', () => {
 
     mockCourseModel.findOne = jest.fn();
     mockCourseModel.find = jest.fn();
+    mockCourseModel.aggregate = jest.fn();
     mockCourseModel.findById = jest.fn();
     mockCourseModel.countDocuments = jest.fn();
     mockCourseRegistrationModel.findOne = jest.fn();
@@ -209,7 +210,7 @@ describe('CoursesService Unit Tests', () => {
   });
 
   describe('getStudentSyllabi()', () => {
-    it('returns student registered course syllabi and available level syllabi', async () => {
+    it('returns only the registered course cards and scopes the registration to the current period', async () => {
       mockStudentProfileModel.findOne.mockReturnValue({
         select: jest.fn().mockReturnThis(),
         lean: jest.fn().mockResolvedValue({
@@ -221,12 +222,10 @@ describe('CoursesService Unit Tests', () => {
       });
 
       mockCourseRegistrationModel.findOne.mockReturnValue({
-        sort: jest.fn().mockReturnValue({
-          select: jest.fn().mockReturnThis(),
-          lean: jest.fn().mockResolvedValue({
-            courses: ['CS101'],
-            status: 'approved',
-          }),
+        sort: jest.fn().mockReturnThis(),
+        select: jest.fn().mockReturnThis(),
+        lean: jest.fn().mockResolvedValue({
+          courses: ['cs101', 'CS101'],
         }),
       });
 
@@ -235,30 +234,12 @@ describe('CoursesService Unit Tests', () => {
         code: 'CS101',
         doctorId,
         name: 'CS 101',
-        syllabusPdfUrl: 'http://cdn/cs101.pdf',
+        hasSyllabus: true,
       };
 
-      const levelCourse = {
-        _id: new Types.ObjectId(),
-        code: 'CS201',
-        doctorId,
-        name: 'CS 201',
-        department: 'BIS',
-        semester: 'first',
-        syllabusPdfUrl: 'http://cdn/cs201.pdf',
-      };
-
-      mockCourseModel.find
-        .mockReturnValueOnce({
-          sort: jest.fn().mockReturnValue({
-            lean: jest.fn().mockResolvedValue([registeredCourse]),
-          }),
-        })
-        .mockReturnValueOnce({
-          sort: jest.fn().mockReturnValue({
-            lean: jest.fn().mockResolvedValue([levelCourse]),
-          }),
-        });
+      mockCourseModel.aggregate.mockReturnValue({
+        exec: jest.fn().mockResolvedValue([registeredCourse]),
+      });
 
       const result = await service.getStudentSyllabi(studentUserId);
 
@@ -266,14 +247,28 @@ describe('CoursesService Unit Tests', () => {
         mockStudentProfileModel.findOne.mock.results[0].value.select,
       ).toHaveBeenCalledWith('level department semester academicYear');
       expect(
-        mockCourseRegistrationModel.findOne.mock.results[0].value.sort().select,
+        mockCourseRegistrationModel.findOne.mock.results[0].value.select,
       ).toHaveBeenCalledWith('courses');
+      expect(mockCourseRegistrationModel.findOne).toHaveBeenCalledWith({
+        studentId: new Types.ObjectId(studentUserId),
+        status: 'approved',
+        academicYear: '2026-2027',
+        semester: 'first',
+      });
+      expect(mockCourseModel.aggregate.mock.calls[0][0][0]).toEqual({
+        $match: { code: { $in: ['CS101'] }, isActive: true },
+      });
 
       expect(result.studentLevel).toBe('2');
       expect(result.registeredCount).toBe(1);
       expect(result.registeredCourses[0].code).toBe('CS101');
       expect(result.registeredCourses[0].isRegistered).toBe(true);
-      expect(result.availableLevelCourses[0].code).toBe('CS201');
+      expect(result.registeredCourses[0].syllabusPdfUrl).toBe(
+        `/api/courses/${registeredCourse._id.toHexString()}/syllabus/download`,
+      );
+      expect(result.registeredCourses[0]).not.toHaveProperty('doctorId');
+      expect(result.availableLevelCourses).toEqual([]);
+      expect(mockCourseModel.find).not.toHaveBeenCalled();
       expect(mockUserModel.find).toHaveBeenCalledTimes(1);
       expect(mockUserModel.find).toHaveBeenCalledWith({
         _id: { $in: [new Types.ObjectId(doctorId)] },

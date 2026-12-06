@@ -7,8 +7,10 @@ import {
   ConflictException,
   BadRequestException,
   ForbiddenException,
+  Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { CacheService } from '../../core/cache/cache.service';
 import { type ClientSession, Model, Types } from 'mongoose';
 import {
   StudentProfile,
@@ -91,6 +93,7 @@ export class StudentsService {
     private emailsService: EmailsService,
     private readonly studentQueryService: StudentQueryService,
     private readonly studentCodes: StudentCodesService,
+    @Optional() private readonly cacheService?: CacheService,
   ) {}
 
   private cachedStats: { data: any; expiresAt: number } | null = null;
@@ -1294,6 +1297,17 @@ export class StudentsService {
     return this.formatPortalSettingsResponse(settings);
   }
 
+  getPortalSettingsForDisplay() {
+    return (
+      this.cacheService?.wrap(
+        'students:portal-display',
+        () => this.getPortalSettings(),
+        60,
+        { shared: true },
+      ) ?? this.getPortalSettings()
+    );
+  }
+
   async updatePortalSettings(dto: UpdatePortalSettingsDto, userId?: string) {
     let settings = await this.systemSettingsModel.findOne();
     if (!settings) {
@@ -1333,6 +1347,7 @@ export class StudentsService {
       settings.updatedBy = new Types.ObjectId(userId);
     }
     await settings.save();
+    await this.cacheService?.del('students:portal-display');
     return this.formatPortalSettingsResponse(settings);
   }
 

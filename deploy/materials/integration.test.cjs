@@ -37,9 +37,11 @@ test('legacy migration, retry, snapshot, retention and isolated restore', { time
     const materialId = new ObjectId();
     await db.collection('courses').insertOne({ _id: courseId, code: 'TEST101', syllabusPdfName: 'book.pdf', syllabusPdfData: book.toString('base64') });
     await db.collection('course_materials').insertOne({ _id: materialId, courseId, fileName: 'lecture.pdf', type: 'lecture', isPublished: true, fileUrl: `data:application/pdf;base64,${lecture.toString('base64')}` });
-    await run(['migrate']);
+    const dryRun = JSON.parse((await run(['migrate', '--books-only'])).stdout);
+    assert.equal(dryRun.pending, 1);
     assert.equal((await db.collection('courses').findOne({ _id: courseId })).syllabusFile, undefined);
-    await run(['migrate', '--apply']);
+    await run(['migrate', '--books-only', '--apply']);
+    assert.equal((await db.collection('course_materials').findOne({ _id: materialId })).storedFile, undefined);
     const migrated = await db.collection('courses').findOne({ _id: courseId });
     assert.ok(migrated.syllabusFile);
     assert.equal(migrated.code, 'TEST101');
@@ -55,6 +57,16 @@ test('legacy migration, retry, snapshot, retention and isolated restore', { time
     assert.equal(await client.db(restoreDatabase).collection('course_materials').countDocuments(), 1);
     await assert.rejects(run(['restore-drill', backup])); // Never overwrite a populated restore target.
     await fs.writeFile(join(storageRoot, '.backup-success.json'), JSON.stringify({ completedAt: new Date().toISOString() }));
+    const legacyDate = new Date(Date.now() - 31 * 86400000);
+    await db.collection('courses').updateOne({ _id: courseId }, { $set: { 'legacyMaterialSource.migratedAt': legacyDate } });
+    await db.collection('course_materials').updateOne({ _id: materialId }, { $set: { 'legacyMaterialSource.migratedAt': legacyDate } });
+    const verified = { MATERIALS_RESTORE_VERIFIED_AT: new Date().toISOString() };
+    const retirement = JSON.parse((await run(['retire-legacy', '--books-only'], verified)).stdout);
+    assert.equal(retirement.eligible, 1);
+    assert.ok((await db.collection('courses').findOne({ _id: courseId })).legacyMaterialSource.base64);
+    await run(['retire-legacy', '--books-only', '--apply'], verified);
+    assert.equal((await db.collection('courses').findOne({ _id: courseId })).legacyMaterialSource.base64, undefined);
+    assert.ok((await db.collection('course_materials').findOne({ _id: materialId })).legacyMaterialSource.source);
     await db.collection('course_materials').deleteOne({ _id: materialId });
     await run(['reconcile', '--apply']);
     assert.equal((await fs.readdir(join(storageRoot, 'files'))).length, 2); // Retain a freshly orphaned file.

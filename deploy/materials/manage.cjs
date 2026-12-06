@@ -136,11 +136,12 @@ function references(snapshot) {
   return [...snapshot.books.map((row) => row.syllabusFile), ...snapshot.materials.map((row) => row.storedFile)].filter(Boolean);
 }
 
-async function migrate(db, apply) {
+async function migrate(db, apply, booksOnly) {
   const { MaterialStorageService } = apiRequire(join(apiRoot, 'dist/modules/material-storage/material-storage.service.js'));
   const storage = new MaterialStorageService({ get: (name) => name === 'MATERIALS_ROOT' ? root : process.env[name] });
   const result = { migrated: 0, pending: 0, verified: 0, failed: 0 };
   for (const [book, collectionName] of [[true, 'courses'], [false, 'course_materials']]) {
+    if (booksOnly && !book) continue;
     for await (const row of db.collection(collectionName).find(book ? bookFilter : {}).batchSize(1)) {
       const reference = book ? row.syllabusFile : row.storedFile;
       if (reference) { await verifyReference(reference); result.verified++; continue; }
@@ -233,9 +234,11 @@ async function verifyBackup(directory) {
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   const apply = args.includes('--apply');
+  const booksOnly = args.includes('--books-only');
   const output = args.find((arg) => !arg.startsWith('--'));
   if (command === 'verify-backup') { if (!output) throw new Error('Backup directory required'); await verifyBackup(resolve(output)); return; }
-  if (!['inventory', 'migrate', 'snapshot', 'reconcile', 'restore-drill', 'retire-legacy', 'retire-cloudinary'].includes(command)) throw new Error('Use inventory, migrate [--apply], snapshot DIRECTORY, reconcile [--apply], verify-backup DIRECTORY, restore-drill DIRECTORY, retire-legacy [--apply], or retire-cloudinary [--apply]');
+  if (!['inventory', 'migrate', 'snapshot', 'reconcile', 'restore-drill', 'retire-legacy', 'retire-cloudinary'].includes(command)) throw new Error('Use inventory, migrate [--books-only] [--apply], snapshot DIRECTORY, reconcile [--apply], verify-backup DIRECTORY, restore-drill DIRECTORY, retire-legacy [--books-only] [--apply], or retire-cloudinary [--apply]');
+  if (booksOnly && command !== 'migrate' && command !== 'retire-legacy') throw new Error('--books-only applies to migrate and retire-legacy');
   const uri = command === 'restore-drill' ? process.env.MATERIALS_RESTORE_TEST_URI : process.env.MONGODB_URI;
   if (!uri) throw new Error('Required database URI is missing');
   if (command === 'restore-drill') {
@@ -248,7 +251,7 @@ async function main() {
       const data = await records(db, true);
       console.log(JSON.stringify({ books: data.books.length, materials: data.materials.length, vpsFiles: references(data).length }));
     } else if (command === 'migrate') {
-      if (apply) await lock(() => migrate(db, true)); else await migrate(db, false);
+      if (apply) await lock(() => migrate(db, true, booksOnly)); else await migrate(db, false, booksOnly);
     } else if (command === 'snapshot') {
       if (!output) throw new Error('Output directory required');
       await lock(() => snapshot(db, resolve(output)));
@@ -272,8 +275,9 @@ async function main() {
       await lock(async () => {
         let eligible = 0;
         for (const [collection, field] of [['courses', 'syllabusFile'], ['course_materials', 'storedFile']]) {
+          if (booksOnly && collection !== 'courses') continue;
           for await (const row of db.collection(collection).find({ 'legacyMaterialSource.migratedAt': { $lte: new Date(Date.now() - 30 * 86400000) }, [field]: { $exists: true } })) {
-            await verifyReference(row.legacyMaterialSource.storedFile || row[field]); eligible++;
+            await verifyReference(row[field]); eligible++;
             // Cloudinary deletion requires explicit provider credentials/operator review; retain its source reference.
             if (apply) {
               const unset = { syllabusPdfData: '', 'legacyMaterialSource.base64': '' };

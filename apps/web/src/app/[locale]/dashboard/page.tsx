@@ -1211,6 +1211,7 @@ export default function StudentDashboard() {
               locale={locale}
               preview
               blocked={profile?.isBlocked === true || !profile}
+              registrationVisible={registrationVisible}
             />
           </Card>
         )}

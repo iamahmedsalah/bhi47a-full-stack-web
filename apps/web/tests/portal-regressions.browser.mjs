@@ -88,6 +88,7 @@ const css = await requireWeb('postcss')([requireWeb('@tailwindcss/postcss')({ ba
 await write('courses.css', css.css);
 const fixtureCourse = { _id:'course-fixture', code:'413', name:'Applied economics and statistical research methods', nameAr:'مبادئ الاقتصاد التطبيقي وطرق البحث الإحصائي', level:'3', creditHours:3, syllabusPdfUrl:'/fixture/syllabus', isRegistered:true };
 let catalogVisible = true;
+let hasApprovedCourses = true;
 let studentBlocked = false;
 const quiz = { _id:'quiz-fixture', title:'Portal fixture quiz', courseId:'course-fixture', courseCode:'TEST', courseName:'Synthetic course', durationMinutes:10, totalMarks:10, passingMarks:5, questionsCount:1, isOpen:true, isEnded:false, isSubmitted:false };
 let requiredCodes = ['20260001', '20260002'];
@@ -220,7 +221,7 @@ const server = http.createServer(async (req, res) => {
         data = { items: attendanceRecords, total: attendanceRecords.length, page: 1, totalPages: 1 };
       }
     }
-    else if (endpoint === '/students/me/syllabi') data = { registeredCourses:[fixtureCourse],availableLevelCourses:[fixtureCourse, { _id:'second-fixture', code:'414', name:'Statistics', nameAr:'الإحصاء', level:'3' }] };
+    else if (endpoint === '/students/me/syllabi') data = { academicYear:'2026-2027', semester:'second', registeredCourses:hasApprovedCourses ? [fixtureCourse] : [], availableLevelCourses:[{ _id:'second-fixture', code:'414', name:'Statistics', nameAr:'الإحصاء', level:'3' }] };
     else if (endpoint === '/admin/students/tuition/stats') {
       data = { total: 1, blocked: Number(tuitionStudent.isBlocked), paid: Number(!tuitionStudent.isBlocked), unpaid: Number(tuitionStudent.isBlocked), exempt: 0 };
     } else if (endpoint === '/admin/students/tuition/list') {
@@ -501,15 +502,18 @@ try {
     await page.goto(`http://127.0.0.1:${server.address().port}/${locale}/dashboard/courses`);
     const longTitle = page.getByRole('heading', { name: ar ? fixtureCourse.nameAr : fixtureCourse.name, exact: true });
     await longTitle.waitFor();
+    await page.getByText(ar ? 'الفصل الدراسي الثاني' : 'Second semester', { exact: false }).waitFor();
     assert.equal(await longTitle.count(), 1, 'enrolled courses are not duplicated');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     assert.equal(await longTitle.evaluate(el => el.scrollHeight <= el.clientHeight), true);
     const search = page.getByRole('searchbox');
+    await search.fill(ar ? '٤١٣' : 'Applied economics');
+    await longTitle.waitFor();
     await search.fill(ar ? '٤١٤' : 'Statistics');
-    await page.getByRole('heading', { name: ar ? 'الإحصاء' : 'Statistics', exact: true }).waitFor();
+    await page.getByText(ar ? 'لا توجد مقررات تطابق البحث.' : 'No courses match your search.', { exact: true }).waitFor();
     assert.equal(await longTitle.count(), 0);
     await search.fill('');
-    await page.getByRole('button', { name: ar ? 'مقرراتي المسجلة' : 'My enrolled courses' }).click();
+    assert.equal(await page.getByRole('button', { name: ar ? 'كل المقررات' : 'All courses' }).count(), 0);
     assert.equal(await page.getByRole('heading', { name: ar ? 'الإحصاء' : 'Statistics', exact: true }).count(), 0);
     await page.getByRole('button', { name: ar ? 'المحاضرات والسكاشن' : 'Lectures & sections' }).click();
     await page.getByRole('dialog').waitFor();
@@ -579,6 +583,10 @@ try {
   await restrictedPage.goto(catalogUrl);
   await restrictedPage.getByText('Syllabus locked', { exact: true }).waitFor();
   assert.equal(await restrictedPage.getByRole('link', { name: 'Syllabus PDF' }).count(), 0);
+  hasApprovedCourses = false;
+  await restrictedPage.reload();
+  await restrictedPage.getByText('You have no approved courses for this semester.', { exact: true }).waitFor();
+  await restrictedPage.getByRole('link', { name: 'Study plan & registration' }).waitFor();
   catalogVisible = false;
   await restrictedPage.reload();
   await restrictedPage.getByText('Courses are currently unavailable.', { exact: true }).waitFor();

@@ -215,10 +215,12 @@ describe('Released grade visibility', () => {
     const service = Object.assign(
       Object.create(GradesService.prototype) as GradesService,
       {
-        getStudentResultsStatus: jest
-          .fn()
-          .mockResolvedValueOnce({ isOpen: true, visibilityVersion: '1' })
-          .mockResolvedValueOnce(closed),
+        loadStudentResultsContext: jest.fn().mockResolvedValue([{}, null, 1]),
+        evaluateStudentResultsStatus: jest.fn().mockResolvedValue({
+          isOpen: true,
+          visibilityVersion: '1',
+        }),
+        getStudentResultsStatus: jest.fn().mockResolvedValue(closed),
         loadStudentResultRows: jest.fn().mockResolvedValue([{ grade: 20 }]),
         studentAcademicProfileModel: {
           findOne: () => ({

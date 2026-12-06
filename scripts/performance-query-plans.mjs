@@ -6,6 +6,68 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(new URL('../apps/api/package.json', import.meta.url));
 
+async function syllabiDiagnostics(db, studentId) {
+  const { studentSyllabusCardPipeline } = require('./dist/modules/courses/utils/student-syllabus-query.js');
+  const { courseCurriculumFilter } = require('./dist/modules/courses/utils/course-filter.util.js');
+  const { isRegistrationTermCurrentlyOpen } = require('./dist/modules/registrations/utils/registration-term.util.js');
+  const options = { maxTimeMS: 10000 };
+  const exists = field => ({ $ne: [{ $ifNull: [field, ''] }, ''] });
+  const isDataUrl = field => ({ $regexMatch: { input: { $ifNull: [field, ''] }, regex: '^data:' } });
+  const [storage, profile, terms] = await Promise.all([
+    db.collection('courses').aggregate([
+      { $project: {
+        _id: 0, bytes: { $bsonSize: '$$ROOT' },
+        syllabusBase64: exists('$syllabusPdfData'),
+        legacyBase64: exists('$legacyMaterialSource.base64'),
+        dataUrl: isDataUrl('$syllabusPdfUrl'),
+        legacyDataUrl: isDataUrl('$legacyMaterialSource.source'),
+      } },
+      { $facet: {
+        largest: [{ $sort: { bytes: -1 } }, { $limit: 10 }, { $project: { bytes: 1 } }],
+        counts: [{ $group: {
+          _id: null, courses: { $sum: 1 },
+          syllabusBase64: { $sum: { $toInt: '$syllabusBase64' } },
+          legacyBase64: { $sum: { $toInt: '$legacyBase64' } },
+          dataUrls: { $sum: { $toInt: '$dataUrl' } },
+          legacyDataUrls: { $sum: { $toInt: '$legacyDataUrl' } },
+        } }, { $project: { _id: 0 } }],
+      } },
+    ], options).next(),
+    studentId && db.collection('student_profiles').findOne(
+      { userId: studentId },
+      { ...options, projection: { academicYear: 1, semester: 1, level: 1, department: 1 } },
+    ),
+    db.collection('registration_terms').find(
+      { $or: [{ isCurrent: true }, { isOpen: true }] },
+      { ...options, sort: { updatedAt: -1, academicYear: -1 } },
+    ).toArray(),
+  ]);
+  const cases = [];
+  if (profile) {
+    const current = terms.filter(term => term.isCurrent);
+    const period = current.find(term => isRegistrationTermCurrentlyOpen(term))
+      ?? current.find(term => term.semester === profile.semester)
+      ?? terms.find(term => isRegistrationTermCurrentlyOpen(term))
+      ?? profile;
+    const filter = { studentId, status: 'approved', academicYear: period.academicYear, semester: period.semester };
+    const registration = await db.collection('course_registrations').findOne(
+      filter, { ...options, projection: { courses: 1 }, sort: { createdAt: -1 } },
+    );
+    const codes = [...new Set((registration?.courses ?? []).map(code => code.toUpperCase()))].sort();
+    const previousFilter = courseCurriculumFilter({
+      level: profile.level, department: profile.department, semester: period.semester,
+    });
+    cases.push(
+      { name: 'syllabi.approved-registration', command: { find: 'course_registrations', filter, projection: { courses: 1 }, sort: { createdAt: -1 }, limit: 1, ...options } },
+      { name: 'syllabi.previous-curriculum', command: { find: 'courses', filter: { ...previousFilter, isActive: true }, sort: { code: 1 }, ...options } },
+    );
+    if (codes.length) cases.push({ name: 'syllabi.registered-cards', command: {
+      aggregate: 'courses', pipeline: studentSyllabusCardPipeline(codes), cursor: {}, ...options,
+    } });
+  }
+  return { cases, storage };
+}
+
 export function summarizeExplain(explain) {
   const stages = new Set();
   const indexes = new Set();
@@ -86,6 +148,8 @@ async function main() {
         studentId: sample._id, academicYear: term.academicYear, semester: term.semester,
       }, { projection: { _id: 1 }, limit: 1 }));
     }
+    const syllabi = process.argv.includes('--syllabi') ? await syllabiDiagnostics(db, sample?._id) : null;
+    if (syllabi) cases.push(...syllabi.cases);
     const collections = [...new Set(cases.map(({ command }) => command.find ?? command.aggregate))];
     const indexes = {};
     for (const name of collections) {
@@ -106,6 +170,7 @@ async function main() {
     console.log(JSON.stringify({
       capturedAt: new Date().toISOString(), sampleStudentAvailable: Boolean(sample),
       sampleTermAvailable: Boolean(term), indexes, results,
+      ...(syllabi ? { courseStorage: syllabi.storage } : {}),
       note: 'Read-only plans; not an HTTP p95 benchmark. Zero-result queries are not proof of good selectivity.',
     }, null, 2));
     if (results.some((result) => result.errorCode)) process.exitCode = 1;

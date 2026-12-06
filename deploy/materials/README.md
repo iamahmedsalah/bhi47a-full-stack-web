@@ -37,6 +37,10 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml exec -T api node 
 
 Without `--apply`, migration is a dry run. Existing VPS references are integrity-checked; other rows are counted as pending. Applying pauses course mutations while migrating. Run in a quiet maintenance window: large datasets can take longer than the short daily snapshot. Each copied file passes the same content/size validation as new uploads, is checksummed, and is verified on disk before its database reference changes. Rows keep their IDs. Failed rows keep their original sources; reruns skip already migrated rows. External origins must be explicitly listed in `MATERIALS_LEGACY_ORIGINS`; redirects are rejected, including redirects to another allowed origin. Configure only storage origins you control, never arbitrary/private-network hosts.
 
+After building the API, run `node scripts/performance-query-plans.mjs --syllabi` with a read-only `MONGODB_URI` to report on book payload sizes and query plans. Set `PERF_STUDENT_ID` privately to sample an account with an approved current registration. The report excludes course documents and student IDs.
+
+Use `migrate --books-only` to report on books. If the report and a fresh backup support migration, use `migrate --books-only --apply`. After the restore drill and retention window, use the same `--books-only` option with `retire-legacy`.
+
 Legacy source URLs/Base64 are retained in `legacyMaterialSource` for 30 days. Public responses redact this field. Uploaded files use immutable keys; replaced/deleted files become cleanup candidates rather than being deleted immediately. Migration does not run automatically on application startup or deployment.
 
 Definitive schema or duplicate-key rejections can clean up new files after checking references. Ambiguous database failures and migration errors retain promoted bytes for reconciliation rather than risking deletion after a lost acknowledgement. The 35-day cleanup process compares stable live references before purging these candidates.

@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { CacheService } from '../../../core/cache/cache.service';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import {
@@ -16,6 +17,7 @@ export class CourseImporter implements Importer {
   constructor(
     @InjectModel(Course.name)
     private readonly courseModel: Model<CourseDocument>,
+    @Optional() private readonly cacheService?: CacheService,
   ) {}
 
   private readonly levelMap: Record<string, string> = {
@@ -282,6 +284,8 @@ export class CourseImporter implements Importer {
             err instanceof Error ? err.message : 'خطأ أثناء حفظ المقررات';
           errors.push(`فشل حفظ المقررات: ${message}`);
         }
+      } finally {
+        await this.cacheService?.delPattern('courses:*');
       }
     }
 

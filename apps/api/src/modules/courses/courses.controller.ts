@@ -73,7 +73,7 @@ export class CoursesController {
   @Roles('student')
   @ApiOperation({
     summary:
-      'Get registered and level courses curriculum/syllabus PDFs for current student',
+      'Get syllabus cards for the current student’s approved registrations',
   })
   async getMySyllabi(
     @CurrentUser('_id') studentUserId: string,

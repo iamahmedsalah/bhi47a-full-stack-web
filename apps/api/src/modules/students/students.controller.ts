@@ -224,7 +224,7 @@ export class StudentsController {
     summary: 'Get current student portal feature visibility flags',
   })
   async getPortalSettings() {
-    return this.studentsService.getPortalSettings();
+    return this.studentsService.getPortalSettingsForDisplay();
   }
 
   @Get('admin/portal-settings')

@@ -119,13 +119,19 @@ function syncCsrfTokenFromResponse(data: unknown) {
   }
 }
 
-async function refreshCsrfToken() {
-  const response = await axios.get<ApiEnvelope<{ csrfToken: string }>>(`${apiBaseUrl}/auth/csrf`, {
+let csrfRefreshInFlight: Promise<string> | undefined;
+
+function refreshCsrfToken() {
+  csrfRefreshInFlight ??= axios.get<ApiEnvelope<{ csrfToken: string }>>(`${apiBaseUrl}/auth/csrf`, {
     withCredentials: true,
+    timeout: 8000,
+  }).then(({ data }) => {
+    writeStoredCsrfToken(data.data.csrfToken);
+    return data.data.csrfToken;
+  }).finally(() => {
+    csrfRefreshInFlight = undefined;
   });
-  const csrfToken = response.data.data.csrfToken;
-  writeStoredCsrfToken(csrfToken);
-  return csrfToken;
+  return csrfRefreshInFlight;
 }
 
 function isUnsafeMethod(method: string | undefined) {
@@ -187,7 +193,7 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => {
     syncCsrfTokenFromResponse(response.data);
-    if (response.config.url?.includes('/auth/logout')) {
+    if (response.config.url === '/auth/logout' || response.config.url === '/auth/logout-all') {
       writeStoredCsrfToken(undefined);
     }
     return response.data;
@@ -219,8 +225,11 @@ api.interceptors.response.use(
     ) {
       originalConfig._csrfRetry = true;
       try {
-        const csrfToken = await refreshCsrfToken();
         const headers = AxiosHeaders.from(originalConfig.headers);
+        const currentToken = readCsrfToken();
+        const csrfToken = currentToken && currentToken !== headers.get('x-csrf-token')
+          ? currentToken
+          : await refreshCsrfToken();
         headers.set('x-csrf-token', csrfToken);
         originalConfig.headers = headers;
         return api.request(originalConfig);
@@ -232,7 +241,11 @@ api.interceptors.response.use(
 
     // AuthProvider owns bootstrap redirects. A hard reload for its /me probe
     // mounts it again on the login page and creates another anonymous 401.
-    if (error.response?.status === 401 && originalConfig?.url !== '/auth/me') {
+    if (
+      error.response?.status === 401 &&
+      originalConfig?.url !== '/auth/me' &&
+      originalConfig?.url !== '/auth/logout'
+    ) {
       // Redirect to login on auth failure (client-side only), but check to prevent infinite loop
       if (typeof window !== 'undefined' && !isPublicRoute(window.location.pathname)) {
         const pathname = window.location.pathname;

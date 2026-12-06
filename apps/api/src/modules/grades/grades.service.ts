@@ -2154,18 +2154,31 @@ export class GradesService implements OnModuleInit {
     studentId: string,
     simulateOpenWindow = false,
   ): Promise<StudentResultsStatus> {
-    const [settings, profile, revision] = await Promise.all([
+    const context = await this.loadStudentResultsContext(studentId);
+    return this.evaluateStudentResultsStatus(context, simulateOpenWindow);
+  }
+
+  private loadStudentResultsContext(studentId: string) {
+    return Promise.all([
       measureDatabaseStage('results.settings', () => this.getGradesSettings()),
       measureDatabaseStage('results.profile', () =>
         this.studentProfileModel
           .findOne({ userId: new Types.ObjectId(studentId) })
           .select(
-            'level isBlocked tuitionFeesStatus officialEnrollmentStatus academicYear semester',
+            'level isBlocked tuitionFeesStatus officialEnrollmentStatus academicYear semester gpa academicWarnings',
           )
-          .lean(),
+          .lean<(StudentProfile & { gpa?: number }) | null>(),
       ),
       this.publicationRevision(),
     ]);
+  }
+
+  private async evaluateStudentResultsStatus(
+    [settings, profile, revision]: Awaited<
+      ReturnType<GradesService['loadStudentResultsContext']>
+    >,
+    simulateOpenWindow = false,
+  ): Promise<StudentResultsStatus> {
     const lastPolicy =
       profile?.officialEnrollmentStatus === 'PROVISIONAL'
         ? await provisionalPolicies(this.gradeModel.db).findOne(
@@ -2312,10 +2325,12 @@ export class GradesService implements OnModuleInit {
 
   async getStudentResultsPage(studentId: string) {
     return measureDatabaseStage('results.handler', async () => {
-      const status = await this.getStudentResultsStatus(studentId);
+      const context = await this.loadStudentResultsContext(studentId);
+      const status = await this.evaluateStudentResultsStatus(context);
       if (!status.isOpen) return { status, results: [], academic: null };
+      const [, profile] = context;
       const userId = new Types.ObjectId(studentId);
-      const [results, academic, profile] = await Promise.all([
+      const [results, academic] = await Promise.all([
         this.loadStudentResultRows(studentId),
         this.studentAcademicProfileModel
           .findOne({ studentId: userId })
@@ -2330,15 +2345,6 @@ export class GradesService implements OnModuleInit {
                 | 'completedCourses'
                 | 'academicWarnings'
               > & { updatedAt?: Date })
-            | null
-          >(),
-        this.studentProfileModel
-          .findOne({ userId })
-          .select('level gpa academicWarnings')
-          .lean<
-            | (Pick<StudentProfile, 'level' | 'academicWarnings'> & {
-                gpa?: number;
-              })
             | null
           >(),
       ]);

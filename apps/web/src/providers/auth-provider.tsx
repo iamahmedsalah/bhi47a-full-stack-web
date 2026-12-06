@@ -11,7 +11,7 @@ import { isAuthEntryRoute, isPublicRoute, isPublicMarketingRoute } from '@/lib/p
 import type { AuthenticationResponseJSON } from '@simplewebauthn/browser';
 import { ReauthDialog } from '@/components/auth/reauth-dialog';
 import { SessionTimeoutDialog } from '@/components/common/session-timer-widget';
-import { broadcastSessionLogout } from '@/hooks/use-session-timer';
+import { confirmManualLogout } from '@/hooks/use-session-timer';
 
 interface User {
   _id: string;
@@ -116,6 +116,7 @@ export function AuthProvider({
   const queryClient = useQueryClient();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const loginInFlight = useRef<Promise<void> | null>(null);
+  const logoutInFlight = useRef<Promise<void> | null>(null);
 
   const meQuery = useQuery({
     queryKey: queryKeys.auth.me,
@@ -203,9 +204,7 @@ export function AuthProvider({
     return pending;
   }, [executeLogin]);
 
-  const logout = useCallback(async () => {
-    if (isLoggingOut) return;
-
+  const executeLogout = useCallback(async () => {
     setIsLoggingOut(true);
 
     const userRole = meQuery.data?.role;
@@ -215,6 +214,16 @@ export function AuthProvider({
         ? `/${locale}/login/admin`
         : `/${locale}/login/student`;
 
+    try {
+      await confirmManualLogout();
+    } catch {
+      setIsLoggingOut(false);
+      toast.error(locale === 'ar'
+        ? 'تعذّر تسجيل الخروج. حاول مرة أخرى.'
+        : 'Could not log out. Please try again.');
+      return;
+    }
+
     if (typeof window !== 'undefined' && window.google?.accounts?.id) {
       try {
         window.google.accounts.id.disableAutoSelect();
@@ -223,35 +232,13 @@ export function AuthProvider({
       }
     }
 
-    // Immediately cancel and reset queries so no background query refetches
-    broadcastSessionLogout('manual_logout');
-    queryClient.cancelQueries({ queryKey: queryKeys.auth.me });
-    queryClient.setQueryData(queryKeys.auth.me, null);
-    queryClient.removeQueries({ queryKey: ['auth'] });
+    await queryClient.cancelQueries();
     queryClient.clear();
 
     if (typeof window !== 'undefined') {
       try {
-        localStorage.removeItem('student_portal_csrf_token');
         sessionStorage.clear();
       } catch {}
-    }
-
-    if (typeof document !== 'undefined') {
-      document.cookie = 'csrf_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax';
-      document.cookie = 'csrf_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=None; Secure';
-    }
-
-    // The httpOnly cookie can only be cleared by the API response. Wait long enough
-    // for serverless cold starts and retry once, otherwise the next page load still
-    // sees a valid session and redirects the user straight back in.
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        await api.post('/auth/logout', {}, { timeout: 8000 });
-        break;
-      } catch {
-        // retry once, then proceed to the login page anyway
-      }
     }
 
     // Show logout confirmation notification
@@ -265,7 +252,16 @@ export function AuthProvider({
     } else {
       router.replace(targetLogin);
     }
-  }, [isLoggingOut, locale, meQuery.data?.role, pathname, queryClient, router]);
+  }, [locale, meQuery.data?.role, pathname, queryClient, router]);
+
+  const logout = useCallback(() => {
+    if (logoutInFlight.current) return logoutInFlight.current;
+    const pending = executeLogout().finally(() => {
+      logoutInFlight.current = null;
+    });
+    logoutInFlight.current = pending;
+    return pending;
+  }, [executeLogout]);
 
   const { setTheme, theme: currentTheme } = useTheme();
 

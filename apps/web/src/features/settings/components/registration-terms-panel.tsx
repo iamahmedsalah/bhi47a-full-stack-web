@@ -413,8 +413,8 @@ export function RegistrationTermsPanel({ locale }: { locale: string }) {
             </h3>
             <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
               {isAr
-                ? 'تحدد فصول التسجيل متى يمكن للطلاب تسجيل مقرراتهم أو تقديم خطط الإرشاد الأكاديمي. السنة الأكاديمية الحالية (Current) هي المعتمدة رسمياً عبر لوحة تحكم الطلاب والمرشدين، ولا يمكن للطلاب إتمام التسجيل إلا في الفصول المفتوحة.'
-                : 'Registration terms control when students can submit direct course registrations or advising plans. The current academic year serves as the authoritative period across student and advisor portals.'}
+                ? 'تعرض صفحة مقررات الطالب تسجيلاته المعتمدة للترم المفتوح في السنة الحالية. بعد قفل التسجيل، تتبع الصفحة الترم الموجود في ملف الطالب حسب قواعد التسجيل.'
+                : 'Students see their approved courses for the open term in the current academic year. When registration closes, the course page follows the term on the student’s profile under the registration rules.'}
             </p>
           </div>
 

@@ -25,6 +25,7 @@ import { extname, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import JSZip from 'jszip';
 import type { Response } from 'express';
+import { materialDisposition } from './material-disposition';
 import {
   COURSE_BOOK_MAX_BYTES,
   COURSE_MATERIAL_EXTENSIONS,
@@ -489,13 +490,12 @@ export class MaterialStorageService implements OnModuleInit {
         join(await realpath(this.root), reference.storageKey)
     )
       throw new NotFoundException('Material file is unavailable');
-    const inlineExt = extname(reference.originalName).toLowerCase() || '.pdf';
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Type', reference.mimeType);
     res.setHeader(
       'Content-Disposition',
-      `${inline ? 'inline' : 'attachment'}; filename="material${inline ? inlineExt : ''}"; filename*=UTF-8''${encodeURIComponent(reference.originalName).replace(/'/g, '%27')}`,
+      materialDisposition(reference.originalName, inline),
     );
     res.setHeader('Accept-Ranges', 'bytes');
     if (this.config.get<string>('MATERIALS_DELIVERY') === 'nginx') {

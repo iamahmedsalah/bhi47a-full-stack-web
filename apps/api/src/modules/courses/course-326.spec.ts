@@ -64,6 +64,7 @@ function harness(department = 'ACCOUNTING', semester = 'first') {
   };
   const courses = {
     find: jest.fn((_filter: unknown) => query([course])),
+    aggregate: jest.fn(() => query([{ ...course, hasSyllabus: true }])),
     countDocuments: jest.fn().mockResolvedValue(1),
   };
   const registrations = {
@@ -244,22 +245,10 @@ describe('current student books', () => {
         semester,
       });
       expect(result.registeredCourses).toEqual([]);
-      expect(result.availableLevelCourses).toHaveLength(1);
-      expect(result.availableLevelCourses[0]).toMatchObject({
-        code: '326',
-        semester,
-        isRegistered: false,
-        syllabusPdfUrl: '/shared-book.pdf',
-      });
+      expect(result.availableLevelCourses).toEqual([]);
+      expect(h.courses.aggregate).not.toHaveBeenCalled();
     },
   );
-  it('excludes 326 from the opposite semester before registration', async () => {
-    const h = harness('ACCOUNTING', 'second');
-    expect(
-      (await h.service.getStudentSyllabi(h.studentId.toHexString()))
-        .availableLevelCourses,
-    ).toEqual([]);
-  });
   it('keeps approved retake courses from earlier levels', async () => {
     const h = harness();
     h.registrations.findOne.mockReturnValue(

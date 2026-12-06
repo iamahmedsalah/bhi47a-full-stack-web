@@ -232,6 +232,24 @@ describe('private teaching file storage', () => {
     expect(head.text).toBeUndefined();
   });
 
+  it('uses an ASCII fallback and preserves a Unicode filename in direct delivery', async () => {
+    const result = await storage.save(await upload(), true);
+    result.originalName = 'مذكرة (١).ملف';
+    const app = express();
+    app.get('/file', (_req, res, next) => {
+      void storage.deliver(result, res, true).catch(next);
+    });
+    const response = await request(app).get('/file').expect(200);
+    const disposition = response.headers['content-disposition'];
+    expect(disposition).toMatch(
+      /^inline; filename="material"; filename\*=UTF-8''/,
+    );
+    expect(decodeURIComponent(disposition.split("''")[1])).toBe(
+      result.originalName,
+    );
+    expect(response.body).toEqual(pdf);
+  });
+
   it('redacts new storage references and legacy Base64 from nested responses', () => {
     const result = publicMaterialResponse({
       items: [

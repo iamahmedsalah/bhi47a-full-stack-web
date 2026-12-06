@@ -15,6 +15,7 @@ import {
   MaterialPreviewService,
   getMaterialPreviewKind,
 } from '../material-storage/material-preview.service';
+import { materialDisposition } from '../material-storage/material-disposition';
 import { RagIngestionService } from '../ai/services/rag-ingestion.service';
 import { CacheService } from '../../core/cache/cache.service';
 import { measureDatabaseStage } from '../../core/metrics/request-query-context';
@@ -37,6 +38,7 @@ import {
 } from '../attendance/schemas/course-staff-assignment.schema';
 import { syncCourseEntryPermissions } from './utils/control-course-grants';
 import { courseCurriculumFilter } from './utils/course-filter.util';
+import { studentSyllabusCardPipeline } from './utils/student-syllabus-query';
 import { writeEnrollmentBatches } from './utils/enrollment-bulk.util';
 import {
   courseForDepartment,
@@ -51,8 +53,6 @@ import {
   type CourseMaterialType,
   type CourseMaterialsResponse,
   normalizeDepartment,
-  type Semester,
-  type CourseLevel,
   type CourseEnrollmentResult,
   type CourseEnrollmentIssue,
   type CourseEnrollmentLimitDetails,
@@ -137,6 +137,31 @@ export interface StudentSyllabiResponse {
     Record<string, unknown> & { isRegistered: boolean }
   >;
 }
+
+type SyllabusCard = Pick<
+  Course,
+  | 'code'
+  | 'name'
+  | 'nameAr'
+  | 'nameEn'
+  | 'level'
+  | 'academicLevel'
+  | 'semester'
+  | 'department'
+  | 'curricula'
+  | 'type'
+  | 'offeredTerms'
+  | 'creditHours'
+  | 'doctorName'
+  | 'doctorNameAr'
+  | 'syllabusPdfName'
+  | 'syllabusUpdatedAt'
+> & {
+  _id: string;
+  coverImageUrl?: string;
+  syllabusPdfUrl?: string;
+  syllabusFileAvailable?: boolean;
+};
 
 @Injectable()
 export class CoursesService {
@@ -1485,8 +1510,9 @@ export class CoursesService {
       return this.materialStorage!.deliver(course.syllabusFile, res, true);
 
     const fallbackFilename = `syllabus_${course.code || 'course'}.pdf`;
-    const safeFilename = encodeURIComponent(
+    const disposition = materialDisposition(
       course.syllabusPdfName || fallbackFilename,
+      true,
     );
 
     // Downloads are permission checked and must never enter a shared cache.
@@ -1497,10 +1523,7 @@ export class CoursesService {
     if (course.syllabusPdfData) {
       const buffer = Buffer.from(course.syllabusPdfData, 'base64');
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader(
-        'Content-Disposition',
-        `inline; filename="${safeFilename}"; filename*=UTF-8''${safeFilename}`,
-      );
+      res.setHeader('Content-Disposition', disposition);
       return res.send(buffer);
     }
 
@@ -1511,10 +1534,7 @@ export class CoursesService {
       );
       const buffer = Buffer.from(base64Data, 'base64');
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader(
-        'Content-Disposition',
-        `inline; filename="${safeFilename}"; filename*=UTF-8''${safeFilename}`,
-      );
+      res.setHeader('Content-Disposition', disposition);
       return res.send(buffer);
     }
 
@@ -1538,10 +1558,7 @@ export class CoursesService {
         });
         if (upstream.ok && upstream.body) {
           res.setHeader('Content-Type', 'application/pdf');
-          res.setHeader(
-            'Content-Disposition',
-            `inline; filename="${safeFilename}"; filename*=UTF-8''${safeFilename}`,
-          );
+          res.setHeader('Content-Disposition', disposition);
 
           // Stream upstream body directly into Express response (O(1) constant RAM usage)
           // Node 18+ Web ReadableStream to Node Readable
@@ -1638,6 +1655,7 @@ export class CoursesService {
 
     course.coverImageUrl = fileUrl;
     await this.saveBookChange(course);
+    await this.cacheService?.delPattern('courses:*');
     this.recordContentChange(
       course,
       caller,
@@ -1696,44 +1714,15 @@ export class CoursesService {
           .lean(),
     );
 
-    const registeredCodes = (latestRegistration?.courses ?? []).map((c) =>
-      c.toUpperCase(),
-    );
-
-    const studentLevel = profile?.level ?? '1';
-
-    const [rawRegisteredCourses, rawLevelCourses] = await Promise.all([
-      registeredCodes.length > 0
-        ? measureDatabaseStage('syllabi.courses', () =>
-            this.courseModel
-              .find({
-                code: { $in: registeredCodes },
-                isActive: true,
-              })
-              .sort({ code: 1 })
-              .lean(),
-          )
-        : [],
-      measureDatabaseStage('syllabi.courses', () =>
-        this.courseModel
-          .find({
-            ...courseCurriculumFilter({
-              level: studentLevel as CourseLevel,
-              department: normalizeDepartment(profile.department),
-              semester: period.semester as Semester,
-            }),
-            isActive: true,
-          })
-          .sort({ code: 1 })
-          .lean(),
+    const registeredCodes = [
+      ...new Set(
+        (latestRegistration?.courses ?? []).map((code) => code.toUpperCase()),
       ),
-    ]);
-
-    const hydrated = await measureDatabaseStage('syllabi.hydration', () =>
-      this.hydrateCoursesStaff([...rawRegisteredCourses, ...rawLevelCourses]),
-    );
-    const registeredCourses = hydrated.slice(0, rawRegisteredCourses.length);
-    const levelCourses = hydrated.slice(rawRegisteredCourses.length);
+    ].sort();
+    const studentLevel = profile?.level ?? '1';
+    const registeredCourses = registeredCodes.length
+      ? await this.getSyllabusCards(registeredCodes)
+      : [];
 
     return {
       studentLevel,
@@ -1744,16 +1733,57 @@ export class CoursesService {
         ...(courseForDepartment(c, profile.department) ?? c),
         isRegistered: true,
       })),
-      availableLevelCourses: coursesForDepartment(
-        levelCourses,
-        profile.department,
-      )
-        .filter((c) => isCourseOfferedForTerm(c, period.semester as Semester))
-        .map((c) => ({
-          ...c,
-          isRegistered: registeredCodes.includes(c.code.toUpperCase()),
-        })),
+      availableLevelCourses: [],
     };
+  }
+
+  private async getSyllabusCards(codes: string[]): Promise<SyllabusCard[]> {
+    const key = `courses:syllabi:${createHash('sha256').update(JSON.stringify(codes)).digest('hex')}`;
+    const cached = await this.cacheService?.get<SyllabusCard[]>(key, {
+      shared: true,
+    });
+    if (cached) return cached;
+
+    // Compute presence in MongoDB so legacy URLs and PDF bytes never enter Node.
+    const courses = await measureDatabaseStage('syllabi.courses', () =>
+      this.courseModel
+        .aggregate<
+          Omit<SyllabusCard, '_id'> & {
+            _id: Types.ObjectId;
+            hasSyllabus: boolean;
+            syllabusFile?: MaterialFileReference;
+            doctorId?: Types.ObjectId;
+            doctorIds?: Types.ObjectId[];
+            doctors?: Course['doctors'];
+          }
+        >(studentSyllabusCardPipeline(codes))
+        .exec(),
+    );
+    const hydrated = await measureDatabaseStage('syllabi.hydration', () =>
+      this.hydrateCoursesStaff(courses),
+    );
+    const cards = hydrated.map(
+      ({
+        _id,
+        hasSyllabus,
+        syllabusFile: _syllabusFile,
+        doctorId: _doctorId,
+        doctorIds: _doctorIds,
+        doctors: _doctors,
+        ...card
+      }) => ({
+        ...card,
+        _id: _id.toHexString(),
+        syllabusPdfUrl: hasSyllabus
+          ? `/api/courses/${_id.toHexString()}/syllabus/download`
+          : undefined,
+      }),
+    );
+    // Inline covers are display assets from older records. Keep them out of Redis.
+    if (!cards.some((card) => card.coverImageUrl?.startsWith('data:'))) {
+      await this.cacheService?.set(key, cards, 60, { shared: true });
+    }
+    return cards;
   }
 
   async removeSyllabus(
@@ -1786,6 +1816,7 @@ export class CoursesService {
     course.$where = this.bookWriteFilter(course);
     course.coverImageUrl = undefined;
     await this.saveBookChange(course);
+    await this.cacheService?.delPattern('courses:*');
     this.recordContentChange(
       course,
       caller,
@@ -2260,15 +2291,12 @@ export class CoursesService {
         zipBuffer,
         options.entry,
       );
-      const encodedName = encodeURIComponent(
-        extracted.name.split('/').pop() || 'material',
-      ).replace(/'/g, '%27');
       res.setHeader('Cache-Control', 'private, no-store');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Type', extracted.mimeType);
       res.setHeader(
         'Content-Disposition',
-        `${inline ? 'inline' : 'attachment'}; filename="material.${extracted.extension || 'bin'}"; filename*=UTF-8''${encodedName}`,
+        materialDisposition(extracted.name, inline),
       );
       return res.send(extracted.buffer);
     }
@@ -2288,7 +2316,7 @@ export class CoursesService {
       res.setHeader('Content-Type', contentType);
       res.setHeader(
         'Content-Disposition',
-        `${inline ? 'inline' : 'attachment'}; filename="${encodeURIComponent(material.fileName)}"`,
+        materialDisposition(material.fileName, inline),
       );
       return res.send(buffer);
     }
@@ -2375,10 +2403,7 @@ export class CoursesService {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Type', mimeType || 'application/octet-stream');
-    res.setHeader(
-      'Content-Disposition',
-      `${inline ? 'inline' : 'attachment'}; filename="material"; filename*=UTF-8''${encodeURIComponent(filename).replace(/'/g, '%27')}`,
-    );
+    res.setHeader('Content-Disposition', materialDisposition(filename, inline));
     return Readable.fromWeb(upstream.body as any).pipe(res);
   }
 

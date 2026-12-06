@@ -11,6 +11,7 @@ import { normalizeSearchText } from "@/lib/search-text";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ErrorState, LoadingState } from "@/components/ui/feedback";
+import { useAuth } from "@/providers/auth-provider";
 import { CourseMaterialsDialog } from "./course-materials-dialog";
 import { CourseSyllabusPreviewDialog } from "./course-syllabus-preview-dialog";
 
@@ -34,9 +35,16 @@ interface CatalogCourse {
 }
 
 interface CatalogData {
+  academicYear: string;
+  semester: string;
   registeredCourses: CatalogCourse[];
-  availableLevelCourses: CatalogCourse[];
 }
+
+const semesters: Record<string, { ar: string; en: string }> = {
+  first: { ar: "الفصل الدراسي الأول", en: "First semester" },
+  second: { ar: "الفصل الدراسي الثاني", en: "Second semester" },
+  summer: { ar: "الفصل الصيفي", en: "Summer semester" },
+};
 
 export function StudentCourseCatalog({
   locale, preview = false, blocked, registrationVisible,
@@ -47,28 +55,23 @@ export function StudentCourseCatalog({
   registrationVisible?: boolean;
 }) {
   const ar = locale === "ar";
+  const { user } = useAuth();
   const [search, setSearch] = useState("");
-  const [scope, setScope] = useState<"all" | "registered">("all");
   const [selected, setSelected] = useState<CatalogCourse | null>(null);
   const [syllabusCourse, setSyllabusCourse] = useState<CatalogCourse | null>(null);
   const query = useQuery({
-    queryKey: ["student-syllabi"],
-    queryFn: async () => (await api.get<CatalogData>("/students/me/syllabi")).data,
-    staleTime: 15 * 60 * 1000,
+    queryKey: ["student-syllabi", user?._id],
+    queryFn: async ({ signal }) => (await api.get<CatalogData>("/students/me/syllabi", { signal })).data,
+    enabled: user?.role === "student",
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
   });
   const registered = query.data?.registeredCourses ?? [];
-  const all = new Map(registered.map(course => [course.code.toUpperCase(), course]));
-  for (const course of query.data?.availableLevelCourses ?? []) {
-    const code = course.code.toUpperCase();
-    if (!all.has(code)) all.set(code, course);
-  }
+  const semester = query.data ? semesters[query.data.semester]?.[ar ? "ar" : "en"] : undefined;
   const name = (course: CatalogCourse) =>
     (ar ? course.nameAr : course.nameEn) || course.name;
   const searchTerm = normalizeSearchText(search);
-  const matches = (scope === "registered" || (preview && registered.length)
-    ? registered
-    : [...all.values()]
-  ).filter(course => [course.code, course.name, course.nameAr, course.nameEn]
+  const matches = registered.filter(course => [course.code, course.name, course.nameAr, course.nameEn]
     .some(value => value && normalizeSearchText(value).includes(searchTerm)));
   const courses = preview ? matches.slice(0, 3) : matches;
   const title = ar ? "المقررات والمناهج" : "Courses & syllabi";
@@ -106,11 +109,12 @@ export function StudentCourseCatalog({
               >
                 {title}
               </Heading>
-              <p className="text-[11px] leading-relaxed text-muted-foreground mt-0.5">
-                {ar
-                  ? "المناهج المعتمدة والمحاضرات والسكاشن"
-                  : "Official syllabi, lectures and sections"}
-              </p>
+              {query.data?.academicYear && (
+                <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                  {semester && <>{semester} · </>}
+                  <bdi dir="ltr">{query.data.academicYear}</bdi>
+                </p>
+              )}
             </div>
           </div>
           {preview ? (
@@ -118,7 +122,7 @@ export function StudentCourseCatalog({
               href={`/${locale}/dashboard/courses`}
               className="inline-flex items-center gap-1 rounded-squircle border border-primary/25 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-primary/20 transition-colors whitespace-nowrap shrink-0"
             >
-              <span>{ar ? "عرض الكل" : "View All"}</span>
+              <span>{ar ? "مقرراتي" : "My courses"}</span>
               <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" aria-hidden="true" />
             </Link>
           ) : (
@@ -131,7 +135,7 @@ export function StudentCourseCatalog({
             )
           )}
         </header>
-        {!preview && all.size > 0 && (
+        {!preview && registered.length > 0 && (
           <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3 sm:flex-row">
             <div className="relative flex-1">
               <Search
@@ -147,31 +151,9 @@ export function StudentCourseCatalog({
                 className="h-11 rounded-squircle ps-9"
               />
             </div>
-            {registered.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant={scope === "all" ? "secondary" : "ghost"}
-                  className="rounded-squircle"
-                  aria-pressed={scope === "all"}
-                  onClick={() => setScope("all")}
-                >
-                  {ar ? "كل المقررات" : "All courses"}
-                </Button>
-                <Button
-                  type="button"
-                  variant={scope === "registered" ? "secondary" : "ghost"}
-                  className="rounded-squircle"
-                  aria-pressed={scope === "registered"}
-                  onClick={() => setScope("registered")}
-                >
-                  {ar ? "مقرراتي المسجلة" : "My enrolled courses"}
-                </Button>
-              </div>
-            )}
           </div>
         )}
-        {query.isLoading ? (
+        {query.isPending ? (
           <LoadingState title={ar ? "جارٍ تحميل المقررات…" : "Loading courses…"} />
         ) : query.isError ? (
           <ErrorState
@@ -189,9 +171,14 @@ export function StudentCourseCatalog({
                   ? "لا توجد مقررات تطابق البحث."
                   : "No courses match your search."
                 : ar
-                  ? "لا توجد مقررات متاحة في الفصل الحالي."
-                  : "No courses are available this term."}
+                  ? "لا توجد مقررات مسجّلة ومعتمدة لهذا الفصل."
+                  : "You have no approved courses for this semester."}
             </p>
+            {preview && registrationVisible && !registered.length && (
+              <Link className="text-xs font-semibold text-primary underline" href={`/${locale}/dashboard/registration`}>
+                {ar ? "انتقل إلى التسجيل" : "Go to registration"}
+              </Link>
+            )}
           </div>
         ) : (
           <ul

@@ -45,6 +45,29 @@ export function broadcastSessionLogout(reason = 'manual_logout') {
   }
 }
 
+export async function confirmManualLogout() {
+  const confirmedLogout = () => {
+    try {
+      const value = localStorage.getItem(SESSION_LOGOUT_STORAGE_KEY);
+      return value && JSON.parse(value).reason === 'manual_logout' ? value : null;
+    } catch {
+      return null;
+    }
+  };
+  const previous = confirmedLogout();
+  const revoke = async () => {
+    const latest = confirmedLogout();
+    if (latest && latest !== previous) return;
+    await api.post('/auth/logout', {}, { timeout: 8000 });
+    broadcastSessionLogout('manual_logout');
+  };
+  if (typeof navigator !== 'undefined' && navigator.locks) {
+    await navigator.locks.request('student-portal-manual-logout', revoke);
+  } else {
+    await revoke();
+  }
+}
+
 interface UseSessionTimerOptions {
   role: 'admin' | 'student' | 'staff';
   locale?: string;
@@ -111,16 +134,17 @@ export function useSessionTimer({
   }, []);
 
   const performExpiryLogout = useCallback(
-    (skipApiLogout = false) => {
+    (skipApiLogout = false, reason = 'session_expired') => {
       if (isLoggingOutRef.current) return;
       isLoggingOutRef.current = true;
       remainingRef.current = 0;
       setRemainingSeconds(0);
 
-      const targetLogin =
+      const login =
         role === 'student'
-          ? `/${locale}/login/student?reason=session_expired`
-          : `/${locale}/login/admin?reason=session_expired`;
+          ? `/${locale}/login/student`
+          : `/${locale}/login/admin`;
+      const targetLogin = reason === 'manual_logout' ? login : `${login}?reason=session_expired`;
 
       if (!skipApiLogout) {
         broadcastSessionLogout('session_expired');
@@ -281,7 +305,7 @@ export function useSessionTimer({
               setRemainingSeconds(rem);
             }
           } else if (msg.type === 'logout') {
-            performExpiryLogout(true);
+            performExpiryLogout(true, msg.reason);
           }
         };
       }
@@ -299,7 +323,13 @@ export function useSessionTimer({
           setRemainingSeconds(rem);
         }
       } else if (event.key === SESSION_LOGOUT_STORAGE_KEY && event.newValue) {
-        performExpiryLogout(true);
+        let reason: string | undefined;
+        try {
+          reason = JSON.parse(event.newValue).reason;
+        } catch {
+          return;
+        }
+        performExpiryLogout(true, reason);
       }
     };
 

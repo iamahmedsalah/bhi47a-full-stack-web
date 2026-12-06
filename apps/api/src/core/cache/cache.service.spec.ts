@@ -131,5 +131,28 @@ describe('Cache Layer Unit Tests', () => {
       await cacheService.wrap('admin:stats:1', factory, 60);
       expect(counter).toBe(2);
     });
+
+    it('reads fresh shared data after invalidation by another process', async () => {
+      const store = Object.assign(new MemoryCacheStore(), {
+        disconnect: () => Promise.resolve(),
+      });
+      const replica = new CacheService(mockConfigService as ConfigService);
+      Object.assign(cacheService, { l2Store: store });
+      Object.assign(replica, { l2Store: store });
+      const key = 'courses:syllabi:test';
+      const options = { shared: true };
+      await cacheService.set(key, 'old local value', 60);
+      await replica.set(key, 'shared value', 60, options);
+      await expect(cacheService.get(key, options)).resolves.toBe(
+        'shared value',
+      );
+      await replica.delPattern('courses:*');
+      const load = jest.fn().mockResolvedValue('fresh DB value');
+      await expect(cacheService.wrap(key, load, 60, options)).resolves.toBe(
+        'fresh DB value',
+      );
+      expect(load).toHaveBeenCalledTimes(1);
+      await expect(replica.get(key, options)).resolves.toBe('fresh DB value');
+    });
   });
 });
