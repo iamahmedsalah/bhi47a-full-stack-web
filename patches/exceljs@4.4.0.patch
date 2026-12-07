@@ -1,0 +1,14 @@
+diff --git a/lib/utils/stream-buf.js b/lib/utils/stream-buf.js
+--- a/lib/utils/stream-buf.js
++++ b/lib/utils/stream-buf.js
+@@ -342,9 +342,10 @@ utils.inherits(StreamBuf, Stream.Duplex, {
+   pipe(destination) {
+     // add destination to pipe list & write current buffer
+     this.pipes.push(destination);
+     if (!this.paused && this.buffers.length) {
+       this.end();
+     }
++    return destination;
+   },
+   unpipe(destination) {
+     // remove destination from pipe list

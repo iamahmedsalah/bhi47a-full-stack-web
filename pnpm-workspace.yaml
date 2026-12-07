@@ -19,29 +19,33 @@ overrides:
   '@grpc/grpc-js@<1.13.6': '>=1.13.6'
   '@nestjs/cli>fork-ts-checker-webpack-plugin': '-'
   body-parser@>=2.0.0 <2.4.0: 2.4.0
-  dompurify@<=3.4.12: '>=3.4.13'
-  dompurify@<=3.4.15: '>=3.4.16'
-  dompurify@<=3.4.16: '>=3.4.17'
-  dompurify@>=3.4.4 <=3.4.16: '>=3.4.17'
+  cross-spawn@>=7.0.0 <7.1.1: 7.1.1
+  dompurify@<3.5.0: 3.5.0
+  # Archiver 7 uses the named glob API supported by the patched glob release.
+  exceljs>archiver: 7.0.1
+  # Unzipper 0.12 no longer pulls in glob 7 through fstream and rimraf.
+  exceljs>unzipper: 0.12.5
   fast-uri@>=3.0.0 <3.1.9: 3.1.9
-  fast-xml-parser@>=5.0.0 <5.12.0: 5.12.0
+  fast-xml-parser@>=5.0.0 <5.12.1: 5.12.1
   firebase-admin>@google-cloud/firestore: ^9.4.1
   follow-redirects@>=1.16.0 <1.16.2: 1.16.2
   handlebars@>=3.0.0 <=4.7.9: '>=4.7.10'
   handlebars@>=4.0.0 <=4.7.9: '>=4.7.10'
-  # Modern glob/minimatch consumers (Jest/coverage) retain their named APIs.
-  # Leave legacy glob 7 and minimatch 3/5 on their own compatible releases.
-  glob@>=9.0.0 <14.0.2: 14.0.3
-  minimatch@>=9.0.0 <11.0.1: 11.0.5
+  glob@>=9.0.0 <14.0.6: 14.0.6
+  minimatch@>=7.4.0 <11.0.10: 11.0.10
   multer@>=2.0.0 <2.5.0: 2.5.0
   next@>=16.0.0 <16.4.5: 16.4.5
   qs@>=2.2.5 <6.16.1: 6.16.1
   re2js@>=2.2.0 <2.8.7: 2.8.7
   sharp@<0.35.5: '>=0.35.5'
   source-map-js@>=1.0.0 <1.2.2: '>=1.2.2'
+  terser@>=5.0.0 <5.51.3: 5.51.3
   uuid@<11.1.1: '>=11.1.1'
+  websocket-driver@<0.8.3: 0.8.3
 
 patchedDependencies:
   # GHSA-gcqx-w48m-w2h4: preserve inert own data keys in Jest's merge result.
   # Keep the upstream version and audit warning visible until a fixed release exists.
   deepmerge@4.3.1: patches/deepmerge@4.3.1.patch
+  # Make the worksheet stream's pipe() return its destination for Archiver 7.
+  exceljs@4.4.0: patches/exceljs@4.4.0.patch

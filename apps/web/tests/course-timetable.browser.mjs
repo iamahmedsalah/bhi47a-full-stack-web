@@ -267,6 +267,17 @@ try {
       : route.abort(),
   );
   const base = `http://127.0.0.1:${server.address().port}`;
+  const clickExport = async (name) => {
+    const pageTools = page.getByRole("button", {
+      name: /^(Page tools|أدوات الصفحة)$/,
+    });
+    if (await pageTools.isVisible()) {
+      await pageTools.click();
+      await page.getByRole("menuitem", { name }).click();
+    } else {
+      await page.getByRole("button", { name }).click();
+    }
+  };
   const downloadPng = async (name, expectedIds) => {
     await page.evaluate(() => {
       window.exportSnapshot = null;
@@ -292,9 +303,7 @@ try {
     });
     const [download] = await Promise.all([
       page.waitForEvent("download", { timeout: 60000 }),
-      page
-        .getByRole("button", { name: /Download as Image|تحميل كصورة/ })
-        .click(),
+      clickExport(/^(Download as Image|تحميل كصورة)$/),
     ]);
     assert.match(download.suggestedFilename(), /\.png$/);
     const filename = path.join(output, name + ".png");
@@ -385,11 +394,7 @@ try {
     });
     const [download] = await Promise.all([
       page.waitForEvent("download", { timeout: 90000 }),
-      page
-        .getByRole("button", {
-          name: /Download landscape PDF|تحميل PDF بالعرض/,
-        })
-        .click(),
+      clickExport(/^(Download landscape PDF|تحميل PDF بالعرض)$/),
     ]);
     assert.match(download.suggestedFilename(), /\.pdf$/);
     const filename = path.join(output, name + ".pdf");
@@ -512,6 +517,11 @@ try {
         fullPage: true,
       });
       await page.setViewportSize({ width: 390, height: 844 });
+      if (role === "admin") {
+        await page
+          .getByRole("button", { name: ar ? "أدوات الصفحة" : "Page tools", exact: true })
+          .waitFor();
+      }
       await page.screenshot({
         path: path.join(output, `${locale}-${role}-all-groups-mobile.png`),
         fullPage: true,
