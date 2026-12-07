@@ -4,7 +4,7 @@ import { curriculumDepartmentLabel } from "@student-portal/shared";
 import { PasskeyManager } from '@/components/auth/passkey-manager';
 import { SessionManager } from '@/components/auth/session-manager';
 
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import api, { getApiErrorDetails, getApiErrorMessage } from '@/lib/api';
