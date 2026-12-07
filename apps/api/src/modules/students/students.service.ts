@@ -316,6 +316,7 @@ export class StudentsService {
       googleEmail: user.googleEmail ?? '',
       googleLinkedAt: user.googleLinkedAt,
       googleLinkPending: user.googleLinkPending ?? false,
+      googleSignInLinked: Boolean(user.googleId && !user.googleLinkPending),
       gpa,
       hasAcademicResults: Boolean(
         gpa > 0 ||

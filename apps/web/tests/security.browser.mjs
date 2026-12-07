@@ -183,6 +183,7 @@ let networkRefreshed = false;
 const mutations = [];
 let keys = [];
 let visibility = { registrationVisible: false, syllabiVisible: false };
+let googleLoginVisible = false;
 const keyFixtures = () =>
   ["unspecified", "touchId", "faceId", "windowsHello"].map(
     (unlockMethod, i) => ({
@@ -221,6 +222,11 @@ const server = http.createServer(async (req, res) => {
         }
         visibility = { ...visibility, ...body };
         res.end(JSON.stringify(visibility));
+        return;
+      }
+      if (pathname === "/auth/google/settings") {
+        if (req.method === "PATCH") googleLoginVisible = body.studentLoginEnabled;
+        res.end(JSON.stringify({ configured: true, studentLoginEnabled: googleLoginVisible }));
         return;
       }
       if (
@@ -672,6 +678,26 @@ try {
       pathname: "/admin/portal-settings",
       body: { registrationVisible: true },
     });
+    const showGoogle = page.getByRole("button", {
+      name: ar ? "إظهار دخول Google للطلاب" : "Show Google sign-in to students",
+      exact: true,
+    });
+    const hideGoogle = page.getByRole("button", {
+      name: ar ? "إخفاء دخول Google عن الطلاب" : "Hide Google sign-in from students",
+      exact: true,
+    });
+    await showGoogle.click();
+    await hideGoogle.waitFor();
+    await hideGoogle.click();
+    await showGoogle.waitFor();
+    assert.deepEqual(
+      mutations.filter(({ pathname }) => pathname === "/auth/google/settings"),
+      [true, false].map((studentLoginEnabled) => ({
+        method: "PATCH",
+        pathname: "/auth/google/settings",
+        body: { studentLoginEnabled },
+      })),
+    );
     await page.setViewportSize({ width: 290, height: 900 });
     for (const name of ar
       ? [
@@ -758,6 +784,7 @@ try {
       .count(),
     0,
   );
+  assert.equal(await page.getByRole("heading", { name: "Student Google sign-in" }).count(), 0);
   assert.ok(
     loadedChunks.size > 0,
     "Settings panels must load their real lazy JavaScript chunks",

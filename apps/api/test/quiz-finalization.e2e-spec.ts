@@ -23,8 +23,10 @@ import {
   StudentProfile,
   StudentProfileSchema,
 } from '../src/modules/students/schemas/student-profile.schema';
+import { User, UserSchema } from '../src/modules/users/schemas/user.schema';
 import { NotificationsService } from '../src/modules/notifications/notifications.service';
 import { QuizQuestionExcelService } from '../src/modules/quizzes/services/quiz-question-excel.service';
+import { createFixtureIndexes } from './fixture-indexes';
 
 describe('Durable quiz finalization', () => {
   let connection: Connection;
@@ -49,7 +51,9 @@ describe('Durable quiz finalization', () => {
     )
       throw new Error('A local E2E MongoDB database is required');
 
-    connection = await mongoose.createConnection(uri.href).asPromise();
+    connection = await mongoose
+      .createConnection(uri.href, { autoIndex: false, autoCreate: false })
+      .asPromise();
     const quizzes = connection.model(Quiz.name, QuizSchema);
     attempts = connection.model(QuizAttempt.name, QuizAttemptSchema);
     submissions = connection.model(QuizSubmission.name, QuizSubmissionSchema);
@@ -74,12 +78,19 @@ describe('Durable quiz finalization', () => {
           provide: getModelToken(StudentProfile.name),
           useValue: connection.model(StudentProfile.name, StudentProfileSchema),
         },
+        {
+          provide: getModelToken(User.name),
+          useValue: connection.model(User.name, UserSchema),
+        },
         { provide: NotificationsService, useValue: {} },
         { provide: QuizQuestionExcelService, useValue: {} },
       ],
     }).compile();
     service = module.get(QuizzesService);
-    await Promise.all([attempts.init(), submissions.init()]);
+    await Promise.all([
+      createFixtureIndexes(attempts),
+      createFixtureIndexes(submissions),
+    ]);
     await quizzes.create({
       _id: quizId,
       title: 'Synthetic quiz',

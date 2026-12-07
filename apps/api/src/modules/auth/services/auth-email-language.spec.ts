@@ -32,13 +32,9 @@ describe('request language reaches authentication email delivery', () => {
       });
       const session = {} as AuthSessionService;
       const jwt = {} as JwtService;
-      await new AuthLoginService(
-        users,
-        session,
-        jwt,
-        config,
-        emails,
-      ).startGoogleLink(user._id, user.email, `${lang}-EG`);
+      await new AuthLoginService(users, session, jwt, config, emails, {
+        assertEnabled: jest.fn(),
+      } as never).startGoogleLink(user._id, user.email, `${lang}-EG`);
       await new AuthPasswordService(
         users,
         session,

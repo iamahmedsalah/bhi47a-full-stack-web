@@ -346,6 +346,23 @@
     "error": "Could not load or save the setting. Please try again.",
     "retry": "Retry"
   },
+  "googleSignInSettings": {
+    "title": "Student Google sign-in",
+    "description": "Show Google on the student login page and allow students to sign in with linked accounts. Hiding Google pauses sign-in and keeps existing links.",
+    "enabled": "Visible and enabled for students",
+    "disabled": "Hidden and disabled for students",
+    "turnOn": "Show Google sign-in to students",
+    "turnOff": "Hide Google sign-in from students",
+    "unconfigured": "Google sign-in requires a Google OAuth client ID on both the web app and API.",
+    "loading": "Loading settings…",
+    "saving": "Saving…",
+    "saved": "Google sign-in setting saved.",
+    "loadError": "Could not load the Google sign-in setting.",
+    "saveError": "Could not save the Google sign-in setting. Please try again.",
+    "retry": "Retry",
+    "unavailable": "Google sign-in is currently unavailable.",
+    "finishLink": "Continue with Google to finish linking your verified email."
+  },
   "passkeys": {
     "originNotAllowed": "Passkeys are not configured for this website domain. Contact the portal administrator; password sign-in remains available.",
     "supportedMethods": "Examples of device verification",

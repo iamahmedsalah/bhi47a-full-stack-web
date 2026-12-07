@@ -10,7 +10,7 @@ const source = readFileSync(new URL('../src/hooks/use-google-signin.ts', import.
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function mount(post) {
+function mount(post, enabled = true) {
   const effects = [];
   const intervals = new Set();
   const listeners = new Set();
@@ -41,11 +41,10 @@ function mount(post) {
       useState: () => [stateIndex++ === 0, () => {}],
     } : id === '@/lib/api' ? { __esModule: true, default: { post } } : require(id),
   });
-  exports.useGoogleSignIn({ onSuccess: () => {} });
-  // The final effect coordinates nonce preparation once the GIS script is ready.
-  const cleanup = effects.at(-1)();
+  exports.useGoogleSignIn({ onSuccess: () => {}, enabled });
+  const cleanups = effects.map((effect) => effect());
   return {
-    window, document, cleanup,
+    window, document, cleanup: () => { for (const cleanup of cleanups) cleanup?.(); },
     advance: (ms) => { now += ms; },
     tick: () => { for (const callback of intervals) callback(); },
     visible: () => { document.visibilityState = 'visible'; for (const callback of listeners) callback(); },
@@ -54,6 +53,18 @@ function mount(post) {
     get listenerCount() { return listeners.size; },
   };
 }
+
+test('disabled Google sign-in does not load Google or prepare a nonce', async () => {
+  let calls = 0;
+  const hook = mount(async () => { calls++; }, false);
+  await flush();
+  hook.tick();
+  hook.visible();
+  assert.equal(calls, 0);
+  assert.equal(hook.initializes, 0);
+  assert.equal(hook.listenerCount, 0);
+  assert.equal(hook.window.__bhiGoogleIdentityState, undefined);
+});
 
 test('nonce refresh respects Retry-After across repeated timer and visibility events', async () => {
   let calls = 0;

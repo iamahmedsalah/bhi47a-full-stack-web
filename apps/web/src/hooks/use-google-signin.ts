@@ -55,6 +55,8 @@ declare global {
 }
 
 const GOOGLE_SCRIPT_ID = 'google-gsi-client';
+const googleClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() || '';
+export const isGoogleClientConfigured = googleClientId.endsWith('.apps.googleusercontent.com');
 
 function getGoogleIdentityState(): GoogleIdentityState {
   window.__bhiGoogleIdentityState ??= {};
@@ -75,7 +77,8 @@ async function prepareGoogleIdentity(clientId: string): Promise<void> {
     window.google?.accounts.id.initialize({ client_id: clientId, nonce: state.flow.nonce, ux_mode: 'popup', auto_select: false, cancel_on_tap_outside: true, itp_support: true, use_fedcm_for_button: true, button_auto_select: false,
       callback: (result) => {
         const flow = state.flow; state.flow = undefined; state.initializedClientId = undefined;
-        if (result.credential) state.credentialHandler?.(result.credential, flow ? { nonceFlowId: flow.flowId, nonceProof: flow.proof } : undefined);
+        if (!state.credentialHandler) return;
+        if (result.credential) state.credentialHandler(result.credential, flow ? { nonceFlowId: flow.flowId, nonceProof: flow.proof } : undefined);
         void prepareGoogleIdentity(clientId).catch(() => { /* Password login remains available. */ });
       },
     });
@@ -129,11 +132,13 @@ function loadGoogleIdentityScript(): Promise<void> {
 export function useGoogleSignIn({
   onSuccess,
   locale = 'ar',
+  enabled = true,
 }: {
   onSuccess: (credential: string, flow?: GoogleNonceProof) => void;
   locale?: string;
+  enabled?: boolean;
 }) {
-  const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() || '';
+  const active = enabled && isGoogleClientConfigured;
   const onSuccessRef = useRef(onSuccess);
   const [scriptLoaded, setScriptLoaded] = useState(false);
   const [isInitialized, setIsInitialized] = useState(false);
@@ -143,6 +148,7 @@ export function useGoogleSignIn({
   }, [onSuccess]);
 
   useEffect(() => {
+    if (!active) return;
     const state = getGoogleIdentityState();
     const handler: GoogleCredentialHandler = (credential, flow) => {
       onSuccessRef.current(credential, flow);
@@ -154,63 +160,50 @@ export function useGoogleSignIn({
         state.credentialHandler = undefined;
       }
     };
-  }, []);
+  }, [active]);
 
   useEffect(() => {
-    let active = true;
+    if (!active) return;
+    let mounted = true;
 
     void loadGoogleIdentityScript()
       .then(() => {
-        if (active) setScriptLoaded(true);
+        if (mounted) setScriptLoaded(true);
       })
       .catch((error: unknown) => {
-        if (active) setScriptLoaded(false);
+        if (mounted) setScriptLoaded(false);
         console.error('Error loading Google GIS:', error);
       });
 
     return () => {
-      active = false;
+      mounted = false;
     };
-  }, []);
+  }, [active]);
 
   useEffect(() => {
-    if (!scriptLoaded || !window.google?.accounts?.id) return;
+    if (!active || !scriptLoaded || !window.google?.accounts?.id) return;
 
-    if (!clientId) {
-      console.warn(
-        'Google Client ID is missing. Please set NEXT_PUBLIC_GOOGLE_CLIENT_ID environment variable.',
-      );
-      return;
-    }
-
-    if (!clientId.endsWith('.apps.googleusercontent.com')) {
-      console.error(
-        `[Google Identity] Error: NEXT_PUBLIC_GOOGLE_CLIENT_ID does not end with ".apps.googleusercontent.com". Google OAuth requires an OAuth 2.0 Web Client ID generated in Google Cloud Console. Current value appears invalid: "${clientId}".`,
-      );
-      return;
-    }
-
-    let active = true;
+    let mounted = true;
     const prepare = () => {
       if (document.visibilityState === 'hidden') return;
-      void prepareGoogleIdentity(clientId)
-        .then(() => { if (active) setIsInitialized(true); })
-        .catch(() => { if (active) setIsInitialized(false); });
+      void prepareGoogleIdentity(googleClientId)
+        .then(() => { if (mounted) setIsInitialized(true); })
+        .catch(() => { if (mounted) setIsInitialized(false); });
     };
     prepare();
     // Check before the five-minute flow expires; preparation reuses a fresh flow.
     const interval = window.setInterval(prepare, 60000);
     document.addEventListener('visibilitychange', prepare);
     return () => {
-      active = false;
+      mounted = false;
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', prepare);
     };
-  }, [clientId, scriptLoaded]);
+  }, [active, scriptLoaded]);
 
   const renderButton = useCallback(
     (elementId: string, options: GoogleButtonOptions = {}) => {
-      if (!clientId || !scriptLoaded || !isInitialized) return;
+      if (!active || !scriptLoaded || !isInitialized) return;
 
       const element = document.getElementById(elementId);
       if (!element || !window.google?.accounts?.id) return;
@@ -229,25 +222,22 @@ export function useGoogleSignIn({
         console.error('Error rendering Google button:', error);
       }
     },
-    [clientId, isInitialized, locale, scriptLoaded],
+    [active, isInitialized, locale, scriptLoaded],
   );
 
   const prompt = useCallback(() => {
-    if (!clientId || !scriptLoaded || !isInitialized) return;
+    if (!active || !scriptLoaded || !isInitialized) return;
 
     try {
       window.google?.accounts?.id.prompt();
     } catch (error) {
       console.warn('Error showing Google prompt:', error);
     }
-  }, [clientId, isInitialized, scriptLoaded]);
+  }, [active, isInitialized, scriptLoaded]);
 
   return {
     scriptLoaded,
-    isConfigured: Boolean(
-      clientId && clientId.endsWith('.apps.googleusercontent.com'),
-    ),
-    isInitialized,
+    isInitialized: active && isInitialized,
     renderButton,
     prompt,
   };

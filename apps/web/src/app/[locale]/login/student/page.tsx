@@ -43,7 +43,8 @@ import { STUDENT_PASSWORD_MAX_LENGTH } from "@student-portal/shared";
 import { useAuthStore } from "@/store/auth-store";
 import { Footer } from "@/components/ui/footer";
 import LangToggle from "@/components/ui/LangToggle";
-import { useGoogleSignIn } from "@/hooks/use-google-signin";
+import { isGoogleClientConfigured, useGoogleSignIn } from "@/hooks/use-google-signin";
+import { useGoogleSignInCapabilities } from "@/features/auth/google-sign-in";
 import { isChromeBrowser } from "@/utils/browser-check";
 
 type StudentLoginError = {
@@ -154,10 +155,13 @@ function StudentLoginContent() {
     type: "not_linked" | "pending" | "error";
   } | null>(null);
 
-  const googlePromptShownRef = useRef(false);
+  const googleCapabilities = useGoogleSignInCapabilities();
+  const googleEnabled = isGoogleClientConfigured &&
+    googleCapabilities.data?.enabled === true && !activeMaintenance;
   const { renderButton, scriptLoaded, isInitialized, prompt } = useGoogleSignIn(
     {
       locale,
+      enabled: googleEnabled,
       onSuccess: async (credential, flow) => {
         setLoading(true);
         setGoogleAuthNotice(null);
@@ -167,7 +171,10 @@ function StudentLoginContent() {
           const errDetails = getApiErrorDetails(err);
           const rawMessage = getApiErrorMessage(err, t("loginError"));
 
-          if (
+          if (errDetails.code === "GOOGLE_SIGN_IN_DISABLED") {
+            void googleCapabilities.refetch();
+            toast.error(rawMessage);
+          } else if (
             errDetails.code === "GOOGLE_ACCOUNT_NOT_LINKED" ||
             rawMessage.includes("غير مرتبط") ||
             rawMessage.toLowerCase().includes("not linked")
@@ -221,6 +228,7 @@ function StudentLoginContent() {
   const [buttonWidth, setButtonWidth] = useState<string>("320");
 
   useEffect(() => {
+    if (!googleEnabled) return;
     const handleResize = () => {
       const container = document.getElementById("google-signin-btn");
       if (container) {
@@ -234,7 +242,7 @@ function StudentLoginContent() {
     handleResize();
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
-  }, []);
+  }, [googleEnabled]);
 
   useEffect(() => {
     if (scriptLoaded && isInitialized) {
@@ -249,17 +257,11 @@ function StudentLoginContent() {
   }, [scriptLoaded, isInitialized, renderButton, locale, buttonWidth]);
 
   useEffect(() => {
-    if (
-      !isChromeBrowser() ||
-      !scriptLoaded ||
-      !isInitialized ||
-      googlePromptShownRef.current
-    )
-      return;
+    if (!googleEnabled || !isChromeBrowser() || !scriptLoaded || !isInitialized) return;
 
-    googlePromptShownRef.current = true;
     prompt();
-  }, [isInitialized, prompt, scriptLoaded]);
+    return () => window.google?.accounts.id.cancel?.();
+  }, [googleEnabled, isInitialized, prompt, scriptLoaded]);
 
   // Auto-focus on student code input and prefetch dashboard when component mounts
   useEffect(() => {
@@ -822,18 +824,8 @@ function StudentLoginContent() {
               {loading && <Loader2 className="h-5 w-5 animate-spin" />}
             </Button>
 
-            {/* OR Divider */}
-            <div className="relative flex items-center justify-center my-4">
-              <div className="absolute inset-0 flex items-center">
-                <span className="w-full border-t border-border" />
-              </div>
-              <span className="relative px-3 bg-card/95 text-xs text-muted-foreground uppercase">
-                {locale === "ar" ? "أو" : "OR"}
-              </span>
-            </div>
-
             {/* Google Unlinked Account Friendly Validation Notice */}
-            {googleAuthNotice && (
+            {googleEnabled && googleAuthNotice && (
               <div
                 role="alert"
                 dir={locale === "ar" ? "rtl" : "ltr"}
@@ -865,13 +857,14 @@ function StudentLoginContent() {
             )}
 
             <PasskeyLoginButton returnUrl={returnUrl} />
-            {/* Google Login Button */}
-            <div className="flex justify-center w-full min-h-11">
-              <div
-                id="google-signin-btn"
-                className="w-full overflow-hidden rounded-full flex justify-center"
-              />
-            </div>
+            {googleEnabled && (
+              <div className="flex justify-center w-full min-h-11">
+                <div
+                  id="google-signin-btn"
+                  className="w-full overflow-hidden rounded-full flex justify-center"
+                />
+              </div>
+            )}
           </form>
             </>
           )}

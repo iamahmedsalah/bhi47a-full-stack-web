@@ -27,6 +27,7 @@ describe('confirmed containment regressions', () => {
           GOOGLE_CLIENT_ID: 'expected.apps.googleusercontent.com',
         }),
         {} as never,
+        {} as never,
         undefined,
         nonce as never,
       );
@@ -96,6 +97,7 @@ describe('confirmed containment regressions', () => {
       new ConfigService({
         GOOGLE_CLIENT_ID: 'expected.apps.googleusercontent.com',
       }),
+      {} as never,
       {} as never,
     );
     const internal = login as unknown as {

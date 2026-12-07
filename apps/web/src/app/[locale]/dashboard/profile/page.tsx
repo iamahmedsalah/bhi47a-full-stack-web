@@ -14,7 +14,8 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { LoadingState, ErrorState, AlertMessage } from '@/components/ui/feedback';
 import { PasswordInput } from '@/components/ui/password-input';
 import { CopyButton } from '@/components/ui/copy-button';
-import { useGoogleSignIn } from '@/hooks/use-google-signin';
+import { isGoogleClientConfigured, useGoogleSignIn } from '@/hooks/use-google-signin';
+import { useGoogleSignInCapabilities } from '@/features/auth/google-sign-in';
 import {
   Loader2,
   GraduationCap,
@@ -75,6 +76,7 @@ interface StudentProfile {
   googleEmail: string;
   googleLinkedAt?: string;
   googleLinkPending: boolean;
+  googleSignInLinked: boolean;
   academicWarnings?: number;
   gpa?: number;
   completedCreditHours?: number;
@@ -101,6 +103,7 @@ export default function StudentProfilePage() {
   const t = useTranslations('students');
   const tCommon = useTranslations('common');
   const tAuth = useTranslations('auth');
+  const tGoogle = useTranslations('googleSignInSettings');
 
   // Active section tabs
   const [activeTab, setActiveTab] = useState<'academic' | 'contact' | 'security'>('academic');
@@ -197,8 +200,13 @@ export default function StudentProfilePage() {
     return newPassword === confirmPassword;
   }, [newPassword, confirmPassword]);
 
-  useGoogleSignIn({
+  const googleCapabilities = useGoogleSignInCapabilities();
+  const googleEnabled = isGoogleClientConfigured && googleCapabilities.data?.enabled === true;
+  const showGoogleLinkButton = googleEnabled && activeTab === 'contact' &&
+    !!profileQuery.data && !profileQuery.data.googleSignInLinked;
+  const { renderButton: renderGoogleLinkButton, isInitialized: googleLinkInitialized } = useGoogleSignIn({
     locale: isEnglish ? 'en' : 'ar',
+    enabled: showGoogleLinkButton,
     onSuccess: async (credential, flow) => {
       setVerifyingGoogleOtp(true);
       try {
@@ -215,6 +223,12 @@ export default function StudentProfilePage() {
       }
     },
   });
+
+  useEffect(() => {
+    if (showGoogleLinkButton && googleLinkInitialized) {
+      renderGoogleLinkButton('google-profile-link', { text: 'continue_with', width: '240' });
+    }
+  }, [googleLinkInitialized, renderGoogleLinkButton, showGoogleLinkButton]);
 
 
   const email = emailDraft ?? profileQuery.data?.email ?? '';
@@ -1263,13 +1277,13 @@ export default function StudentProfilePage() {
               {/* Status Banner */}
               <div className="rounded-xl border border-primary/20 bg-primary/5 p-4 space-y-3">
                 <p className="text-xs text-foreground leading-relaxed">
-                  {profile.googleLinkedAt ? (
+                  {!googleEnabled ? tGoogle('unavailable') : profile.googleSignInLinked ? (
                     isEnglish ? (
                       `Your student account is successfully linked to: ${profile.googleEmail || email}`
                     ) : (
                       `حسابك الأكاديمي مرتبط ومفعل بالبريد: ${profile.googleEmail || email}`
                     )
-                  ) : profile.googleLinkPending ? (
+                  ) : profile.googleLinkedAt ? tGoogle('finishLink') : profile.googleLinkPending ? (
                     isEnglish ? (
                       `Pending Google OTP verification for: ${profile.googleEmail || email}`
                     ) : (
@@ -1284,7 +1298,11 @@ export default function StudentProfilePage() {
                   )}
                 </p>
 
-                {googleStatus !== 'linked' && (
+                {showGoogleLinkButton && (
+                  <div id="google-profile-link" className="flex justify-center" />
+                )}
+
+                {googleEnabled && googleStatus !== 'linked' && (
                   <Button
                     type="button"
                     disabled={googleLoading || !email.trim()}
@@ -1307,7 +1325,7 @@ export default function StudentProfilePage() {
                 {/* OTP Verification Box */}
                 {profile.googleLinkPending && (
                   <div className="border-t border-border/70 pt-3 space-y-3">
-                    {googleDevOtp && (
+                    {googleEnabled && googleDevOtp && (
                       <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 flex items-center justify-between text-xs">
                         <span className="text-amber-300">{isEnglish ? 'Local Dev OTP:' : 'رمز التطوير (Dev OTP):'}</span>
                         <span className="font-mono font-bold text-amber-200 tracking-widest" dir="ltr">
@@ -1316,7 +1334,7 @@ export default function StudentProfilePage() {
                       </div>
                     )}
 
-                    <form onSubmit={handleVerifyGoogleOtp} className="space-y-3">
+                    <form hidden={!googleEnabled} onSubmit={handleVerifyGoogleOtp} className="space-y-3">
                       <div className="space-y-1 text-start">
                         <label className="text-[11px] font-bold text-foreground block">
                           {isEnglish ? 'Enter 6-digit OTP from email' : 'أدخل رمز التحقق (OTP) المرسل لبريدك'}

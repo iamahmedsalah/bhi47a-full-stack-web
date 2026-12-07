@@ -6,6 +6,7 @@ import { AuthSessionService } from './auth-session.service';
 import type { UsersService } from '../../users/users.service';
 import type { EmailsService } from '../../emails/emails.service';
 import type { AuthSessionStore } from './auth-session-store.service';
+import { GoogleSignInSettingsService } from './google-sign-in-settings.service';
 
 const userId = '507f1f77bcf86cd799439011';
 const secret = 'passkey-regression-test-secret-at-least-32-bytes';
@@ -15,6 +16,7 @@ describe('existing password, Google and session contracts', () => {
   const config = new ConfigService({
     NODE_ENV: 'production',
     COOKIE_SAME_SITE: 'none',
+    GOOGLE_CLIENT_ID: 'test.apps.googleusercontent.com',
   });
   const user = {
     _id: userId,
@@ -39,10 +41,16 @@ describe('existing password, Google and session contracts', () => {
     isAccountLocked: jest.fn(),
     resetAttemptsAndUpdateLastLogin: jest.fn(),
   };
+  const readGoogleSettings = jest.fn();
+  const googleSignIn = new GoogleSignInSettingsService(
+    { findById: () => ({ lean: readGoogleSettings }) } as never,
+    config,
+  );
   let sessions: AuthSessionService;
   let login: AuthLoginService;
   beforeEach(() => {
     jest.clearAllMocks();
+    readGoogleSettings.mockResolvedValue(null);
     users.findById.mockResolvedValue(user);
     users.findByIdForAuth.mockResolvedValue(user);
     users.findByStudentCode.mockResolvedValue(user);
@@ -64,6 +72,7 @@ describe('existing password, Google and session contracts', () => {
       jwt,
       config,
       {} as EmailsService,
+      googleSignIn,
     );
     // Provider transport is mocked; real Google credentials are a staging check.
     jest
@@ -111,6 +120,53 @@ describe('existing password, Google and session contracts', () => {
     users.findLinkedGoogleAccount.mockResolvedValue(null);
     await expect(login.googleLogin('unlinked')).rejects.toThrow();
     expect(users.resetAttemptsAndUpdateLastLogin).not.toHaveBeenCalled();
+  });
+  it('blocks Google before verification when disabled and keeps student password sign-in available', async () => {
+    readGoogleSettings.mockResolvedValue({ studentLoginEnabled: false });
+    await expect(googleSignIn.capabilities()).resolves.toEqual({
+      enabled: false,
+    });
+    await expect(
+      login.googleLogin('mock-google-credential'),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: expect.objectContaining({ code: 'GOOGLE_SIGN_IN_DISABLED' }),
+    });
+    expect(users.findLinkedGoogleAccount).not.toHaveBeenCalled();
+    expect(users.resetAttemptsAndUpdateLastLogin).not.toHaveBeenCalled();
+    await expect(
+      login.studentLogin({
+        studentCode: user.studentCode,
+        password: 'current-password',
+      }),
+    ).resolves.toMatchObject({ user: { _id: userId } });
+  });
+
+  it('does not issue a Google session if the setting changes during verification', async () => {
+    readGoogleSettings
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ studentLoginEnabled: false });
+    await expect(
+      login.googleLogin('mock-google-credential'),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: expect.objectContaining({ code: 'GOOGLE_SIGN_IN_DISABLED' }),
+    });
+    expect(users.resetAttemptsAndUpdateLastLogin).not.toHaveBeenCalled();
+  });
+
+  it('completes an older email-only link using the verified Google subject', async () => {
+    const legacy = {
+      ...user,
+      googleId: undefined,
+      googleLinkedAt: new Date(),
+      save: jest.fn(),
+    };
+    users.findById.mockResolvedValue(legacy);
+    users.findLinkedGoogleAccount.mockResolvedValue(null);
+    await login.verifyGoogleOAuth(userId, 'mock-google-credential');
+    expect(legacy.googleId).toBe(user.googleId);
+    expect(legacy.save).toHaveBeenCalledTimes(1);
   });
   it.each([
     { googleId: 'different-subject' },
@@ -190,6 +246,7 @@ describe('existing password, Google and session contracts', () => {
       jwt,
       config,
       {} as EmailsService,
+      googleSignIn,
       undefined,
       undefined,
       maintenanceSettingsModel as never,

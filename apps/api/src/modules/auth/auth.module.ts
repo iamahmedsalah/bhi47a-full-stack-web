@@ -11,6 +11,11 @@ import { AuthLoginService } from './services/auth-login.service';
 import { AuthPasswordService } from './services/auth-password.service';
 import { AuthSessionService } from './services/auth-session.service';
 import { AuthSessionMetadataService } from './services/auth-session-metadata.service';
+import {
+  GOOGLE_SIGN_IN_SETTINGS_MODEL,
+  GoogleSignInSettingsSchema,
+  GoogleSignInSettingsService,
+} from './services/google-sign-in-settings.service';
 import { AuthController } from './auth.controller';
 import { AuthSecurityController } from './auth-security.controller';
 import {
@@ -62,6 +67,10 @@ import {
       { name: 'PasskeyCredential', schema: PasskeyCredentialSchema },
       { name: 'PasskeyFlow', schema: PasskeyFlowSchema },
       { name: 'PasskeySettings', schema: PasskeySettingsSchema },
+      {
+        name: GOOGLE_SIGN_IN_SETTINGS_MODEL,
+        schema: GoogleSignInSettingsSchema,
+      },
       { name: StudentProfile.name, schema: StudentProfileSchema },
       { name: AcademicEmail.name, schema: AcademicEmailSchema },
       { name: SystemSettings.name, schema: SystemSettingsSchema },
@@ -83,6 +92,7 @@ import {
     AuthSessionStore,
     AuthSessionMetadataService,
     RecentAuthService,
+    GoogleSignInSettingsService,
     PasskeysService,
     AuthService,
     AuthLoginService,

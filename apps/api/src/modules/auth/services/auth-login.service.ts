@@ -40,6 +40,10 @@ function normalizeArabicNumerals(value?: string): string {
 
 import { MetricsService } from '../../../core/metrics/metrics.service';
 import { RecentAuthService } from './recent-auth.service';
+import {
+  GoogleSignInSettingsService,
+  readGoogleClientId,
+} from './google-sign-in-settings.service';
 export interface GoogleFlowProof {
   flowId: string;
   proof: string;
@@ -56,6 +60,7 @@ export class AuthLoginService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly emailsService: EmailsService,
+    private readonly googleSignIn: GoogleSignInSettingsService,
     @Optional() private readonly metricsService?: MetricsService,
     @Optional() private readonly recentAuth?: RecentAuthService,
     @Optional()
@@ -273,6 +278,7 @@ export class AuthLoginService {
 
   async googleLogin(credential: string, flow?: GoogleFlowProof) {
     await this.assertStudentLoginOpen();
+    await this.googleSignIn.assertEnabled();
     let googleAccount: VerifiedGoogleAccount;
     try {
       googleAccount = await this.verifyGoogleCredential(credential, flow);
@@ -330,16 +336,10 @@ export class AuthLoginService {
       });
     }
 
+    await this.googleSignIn.assertEnabled();
     await this.usersService.resetAttemptsAndUpdateLastLogin(
       user._id.toString(),
     );
-    if (!user.googleId) {
-      user.googleId = googleAccount.googleId;
-      if (!user.avatarUrl && googleAccount.picture) {
-        user.avatarUrl = googleAccount.picture;
-      }
-      await user.save();
-    }
     const token = this.sessionService.generateToken(
       user._id.toString(),
       user.role,
@@ -369,6 +369,7 @@ export class AuthLoginService {
     email: string,
     acceptLanguage?: string,
   ) {
+    await this.googleSignIn.assertEnabled();
     const lang = resolveEmailLanguage(acceptLanguage);
     const isEn = lang === 'en';
 
@@ -451,6 +452,7 @@ export class AuthLoginService {
   }
 
   async verifyGoogleOtp(userId: string, otp: string) {
+    await this.googleSignIn.assertEnabled();
     const user = await this.usersService.findById(userId);
     if (!user.googleLinkOtp || !user.googleLinkOtpExpiresAt) {
       throw new BadRequestException(
@@ -484,9 +486,17 @@ export class AuthLoginService {
     credential: string,
     flow?: GoogleFlowProof,
   ) {
+    await this.googleSignIn.assertEnabled();
     const user = await this.usersService.findById(userId);
     if (user.role !== 'student') {
       throw new UnauthorizedException('Only student accounts can link Google');
+    }
+    if (user.googleId) {
+      throw new BadRequestException({
+        message: 'حساب Google مرتبط بالفعل. ألغِ الربط أولًا لتغييره.',
+        messageEn:
+          'A Google account is already linked. Unlink it before changing it.',
+      });
     }
 
     let googleAccount: VerifiedGoogleAccount;
@@ -527,17 +537,15 @@ export class AuthLoginService {
   }
 
   private getGoogleClientId(): string {
-    const clientId =
-      this.configService.get<string>('GOOGLE_CLIENT_ID') ||
-      this.configService.get<string>('NEXT_PUBLIC_GOOGLE_CLIENT_ID');
+    const clientId = readGoogleClientId(this.configService);
 
-    if (!clientId?.trim()) {
+    if (!clientId) {
       throw new UnauthorizedException(
         'Google OAuth client ID is not configured',
       );
     }
 
-    return clientId.trim();
+    return clientId;
   }
 
   private async verifyGoogleCredential(

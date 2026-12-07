@@ -13,6 +13,10 @@ import type {
   PasskeyCredential,
   PasskeyFlow,
 } from '../src/modules/auth/passkeys/passkey.schemas';
+import {
+  GOOGLE_SIGN_IN_SETTINGS_MODEL,
+  type GoogleSignInSettings,
+} from '../src/modules/auth/services/google-sign-in-settings.service';
 
 type AccountRole = 'student' | 'admin' | 'staff';
 interface Fixture {
@@ -227,6 +231,44 @@ export function definePasskeyBrowserAcceptance(
       ).toBe(401);
       expect((await api('/auth/me', undefined, 'GET')).status).toBe(200);
     }
+
+    it('registers and signs in a student with a passkey while Google sign-in is disabled', async () => {
+      const settings = fixture().app.get<Model<GoogleSignInSettings>>(
+        getModelToken(GOOGLE_SIGN_IN_SETTINGS_MODEL),
+      );
+      const previous = await settings.findById('global').lean();
+      try {
+        role = 'admin';
+        await start('internal');
+        await passwordLogin();
+        expect(
+          (
+            await api(
+              '/auth/google/settings',
+              { studentLoginEnabled: false },
+              'PATCH',
+            )
+          ).status,
+        ).toBe(200);
+        await context.close();
+
+        role = 'student';
+        await start('internal');
+        expect(
+          (await api('/auth/google/capabilities', undefined, 'GET')).body
+            .enabled,
+        ).toBe(false);
+        await passwordLogin();
+        await register();
+        expect((await api('/auth/logout')).status).toBe(200);
+        csrf = '';
+        expect((await api('/auth/me', undefined, 'GET')).status).toBe(401);
+        await passkeyLogin();
+      } finally {
+        if (previous) await settings.replaceOne({ _id: 'global' }, previous);
+        else await settings.deleteOne({ _id: 'global' });
+      }
+    });
 
     it.each([
       ['student', 'internal'],

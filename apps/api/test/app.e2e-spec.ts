@@ -16,6 +16,10 @@ import {
 } from '../src/modules/users/schemas/user.schema';
 import type { AuthSessionRecord } from '../src/modules/auth/services/auth-session-store.service';
 import type { AuthAction } from '../src/modules/auth/services/recent-auth.service';
+import {
+  GOOGLE_SIGN_IN_SETTINGS_MODEL,
+  type GoogleSignInSettings,
+} from '../src/modules/auth/services/google-sign-in-settings.service';
 import type {
   PasskeyFlow,
   PasskeySettings,
@@ -82,6 +86,7 @@ describe('API authentication and session boundaries (isolated MongoDB)', () => {
           ...process.env,
           CLIENT_URL: origin,
           PASSKEY_ORIGINS: origin,
+          GOOGLE_CLIENT_ID: 'test.apps.googleusercontent.com',
         }),
       )
       .compile();
@@ -567,6 +572,84 @@ describe('API authentication and session boundaries (isolated MongoDB)', () => {
           .set('Cookie', cookie)
           .expect(200)
           .expect(({ body }) => expect(body.studentLoginEnabled).toBe(true));
+      }
+    } finally {
+      if (previous) await model.replaceOne({ _id: 'global' }, previous);
+      else await model.deleteOne({ _id: 'global' });
+    }
+  });
+
+  it('restricts Google sign-in settings to admins and enforces changes at the login endpoints', async () => {
+    const path = '/api/auth/google/settings';
+    const model = app!.get<Model<GoogleSignInSettings>>(
+      getModelToken(GOOGLE_SIGN_IN_SETTINGS_MODEL),
+    );
+    const previous = await model.findById('global').lean();
+    const capabilities = () =>
+      request(app!.getHttpServer()).get('/api/auth/google/capabilities');
+    const nonce = () =>
+      request(app!.getHttpServer())
+        .post('/api/auth/google/nonce')
+        .set('Origin', origin)
+        .send({});
+    try {
+      await request(app!.getHttpServer()).get(path).expect(401);
+      const student = await login();
+      await request(app!.getHttpServer())
+        .get(path)
+        .set('Cookie', student.cookie)
+        .expect(403);
+      for (const role of ['staff', 'admin'] as const) {
+        const response = await request(app!.getHttpServer())
+          .post('/api/auth/admin/login')
+          .set('Origin', origin)
+          .send({ email: accounts.get(role)!.identifier, password })
+          .expect(200);
+        const cookie = (response.headers['set-cookie'] as unknown as string[])
+          .map((value) => value.split(';')[0])
+          .join('; ');
+        const patch = (
+          body: object,
+          csrf = response.body.csrfToken as string,
+          requestOrigin = origin,
+        ) =>
+          request(app!.getHttpServer())
+            .patch(path)
+            .set('Origin', requestOrigin)
+            .set('Cookie', cookie)
+            .set('x-csrf-token', csrf)
+            .send(body);
+        if (role === 'staff') {
+          await request(app!.getHttpServer())
+            .get(path)
+            .set('Cookie', cookie)
+            .expect(403);
+          await patch({ studentLoginEnabled: false }).expect(403);
+          continue;
+        }
+        await patch({ studentLoginEnabled: 'false' }).expect(400);
+        await patch({ studentLoginEnabled: false }, 'invalid').expect(403);
+        await patch(
+          { studentLoginEnabled: false },
+          response.body.csrfToken,
+          'https://evil.example',
+        ).expect(403);
+        await patch({ studentLoginEnabled: false }).expect(200);
+        await capabilities()
+          .expect('Cache-Control', 'no-store')
+          .expect(200, { enabled: false });
+        await nonce().expect(403);
+        await request(app!.getHttpServer())
+          .post('/api/auth/google/login')
+          .set('Origin', origin)
+          .send({ credential: 'synthetic-disabled-google-credential' })
+          .expect(403)
+          .expect(({ body }) =>
+            expect(body.code).toBe('GOOGLE_SIGN_IN_DISABLED'),
+          );
+        await patch({ studentLoginEnabled: true }).expect(200);
+        await capabilities().expect(200, { enabled: true });
+        await nonce().expect(200);
       }
     } finally {
       if (previous) await model.replaceOne({ _id: 'global' }, previous);

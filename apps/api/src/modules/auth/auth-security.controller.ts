@@ -6,6 +6,7 @@ import {
   Headers,
   HttpCode,
   Param,
+  Patch,
   Post,
   Req,
   Res,
@@ -17,8 +18,11 @@ import { AuthSessionService } from './services/auth-session.service';
 import { UsersService } from '../users/users.service';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { Public } from './decorators/public.decorator';
+import { Roles } from './decorators/roles.decorator';
+import { UpdateGoogleSignInSettingsDto } from './dto/google-link.dto';
 import { BrowserAuth } from './guards/auth-origin.guard';
 import { SensitiveOperation } from './guards/recent-auth.guard';
+import { GoogleSignInSettingsService } from './services/google-sign-in-settings.service';
 
 export class ReauthenticateDto {
   @IsString() @Length(1, 256) password!: string;
@@ -32,16 +36,41 @@ export class AuthSecurityController {
     private readonly recent: RecentAuthService,
     private readonly sessions: AuthSessionService,
     private readonly users: UsersService,
+    private readonly googleSignIn: GoogleSignInSettingsService,
   ) {}
+
+  @Public()
+  @Get('google/capabilities')
+  googleCapabilities(@Res({ passthrough: true }) res: Response) {
+    res.setHeader('Cache-Control', 'no-store');
+    return this.googleSignIn.capabilities();
+  }
+
+  @Roles('admin')
+  @Get('google/settings')
+  googleSettings(@Res({ passthrough: true }) res: Response) {
+    res.setHeader('Cache-Control', 'no-store');
+    return this.googleSignIn.getSettings();
+  }
+
+  @Roles('admin')
+  @Patch('google/settings')
+  updateGoogleSettings(
+    @CurrentUser('_id') userId: string,
+    @Body() dto: UpdateGoogleSignInSettingsDto,
+  ) {
+    return this.googleSignIn.updateSettings(dto.studentLoginEnabled, userId);
+  }
 
   @Public()
   @Post('google/nonce')
   @HttpCode(200)
-  nonce(
+  async nonce(
     @Headers('origin') origin: string,
     @Res({ passthrough: true }) res: Response,
   ) {
     res.setHeader('Cache-Control', 'no-store');
+    await this.googleSignIn.assertEnabled();
     return this.recent.googleNonce(origin);
   }
 
