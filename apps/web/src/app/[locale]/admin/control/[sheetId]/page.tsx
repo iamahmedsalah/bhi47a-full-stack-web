@@ -202,24 +202,18 @@ function ControlSheetEditorContent() {
             label={sheetDetails.sheet.locked ? "locked" : "unlocked"}
             variant={sheetDetails.sheet.locked ? "warning" : "success"}
           />
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="rounded-squircle"
-            disabled={hasPending}
-            onClick={() => router.push(`/${locale}/admin/control`)}
-          >
-            {isAr ? (
-              <ArrowRight className="h-4 w-4 me-1.5" />
-            ) : (
-              <ArrowLeft className="h-4 w-4 me-1.5" />
-            )}
-            <span>{isAr ? "العودة لقائمة الكشوف" : "Back to Sheets"}</span>
-          </Button>
+
         </PageTitleBanner>
 
         <ControlGrid
+          backAction={{
+            id: "back",
+            label: isAr ? "العودة لقائمة الكشوف" : "Back to Sheets",
+            icon: isAr ? <ArrowRight /> : <ArrowLeft />,
+            shortcut: true,
+            disabled: hasPending,
+            onSelect: () => router.push(`/${locale}/admin/control`),
+          }}
           canPublish={
             user?.role === "admin" ||
             Boolean(user?.permissions?.includes("grades.publish"))

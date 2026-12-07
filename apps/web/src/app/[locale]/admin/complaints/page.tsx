@@ -52,10 +52,16 @@ import {
   deleteComplaint,
   bulkDeleteComplaints,
   clearAllComplaints,
+  type Complaint,
   type ComplaintListItem,
+  type ComplaintPriority,
+  type ComplaintStatus,
+  type ComplaintType,
   type ComplaintSettingsUpdate,
 } from '@/features/complaints/api';
 import { Badge } from '@/components/ui/badge';
+import { AdminActionGroup } from '@/components/admin/action-group';
+import { PageTitleBanner } from '@/components/ui/page-title-banner';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { CustomDropdown } from '@/components/ui/custom-dropdown';
@@ -71,69 +77,11 @@ import { ComplaintSearchInput } from '@/features/complaints/components/complaint
 import { ComplaintPagination } from '@/features/complaints/components/complaint-pagination';
 import { DatePicker } from '@/components/ui/date-picker';
 import { printElement, downloadExcel } from '@/lib/utils';
+import { formatStaffDisplayName, getLocalizedStaffRawName, getStaffRoleLabel } from '@student-portal/shared';
 import { ComplaintKpiCards } from '@/features/complaints/components/complaint-kpi-cards';
 import { ComplaintSettingsPanel } from '@/features/complaints/components/complaint-settings-panel';
 
 
-
-type ComplaintType =
-  | 'complaint'
-  | 'technical_issue'
-  | 'academic'
-  | 'financial'
-  | 'facility'
-  | 'other';
-type ComplaintStatus = 'open' | 'in_review' | 'in_progress' | 'resolved' | 'closed';
-type ComplaintPriority = 'low' | 'medium' | 'high' | 'urgent';
-
-interface Reply {
-  senderId: string;
-  senderName: string;
-  senderRole: 'admin' | 'staff' | 'student';
-  message: string;
-  createdAt: string;
-}
-
-interface InternalNote {
-  authorId: string;
-  authorName: string;
-  message: string;
-  createdAt: string;
-}
-
-interface StatusHistory {
-  fromStatus: string;
-  toStatus: string;
-  changedByName?: string;
-  changedAt: string;
-}
-
-interface Complaint {
-  _id: string;
-  ticketNumber: string;
-  studentCode: string;
-  studentName: string;
-  type: ComplaintType;
-  title: string;
-  description: string;
-  priority: ComplaintPriority;
-  status: ComplaintStatus;
-  assignedGroup?: string;
-  assignedStaffId?: string;
-  assignedStaffName?: string;
-  requesterName?: string;
-  contactPhone?: string;
-  contactEmail?: string;
-  nationalId?: string;
-  nationalIdMasked?: string;
-  department?: string;
-  replies: Reply[];
-  internalNotes?: InternalNote[];
-  statusHistory?: StatusHistory[];
-  createdAt: string;
-  updatedAt: string;
-  screenshotUrl?: string;
-}
 
 const statusLabels: Record<string, string> = {
   new: 'جديد',
@@ -397,6 +345,16 @@ function AdminComplaintsContent() {
   }, [complaintsQuery.data, complaintsQuery.isPlaceholderData, page, setPage]);
   const settings = settingsQuery.data ?? null;
   const assignees = assigneesQuery.data ?? [];
+  const staffById = useMemo(() => new Map(
+    (assigneesQuery.data ?? []).map((staff) => [staff._id, staff]),
+  ), [assigneesQuery.data]);
+
+  const staffName = (id?: string, name?: string, nameAr?: string, nameEn?: string) =>
+    ((nameAr || nameEn) && getLocalizedStaffRawName({ name, nameAr, nameEn }, locale)) ||
+    formatStaffDisplayName(id ? staffById.get(id) : undefined, locale) || name;
+
+  const assigneeName = (ticket: ComplaintListItem) =>
+    staffName(ticket.assignedStaffId, ticket.assignedStaffName, ticket.assignedStaffNameAr, ticket.assignedStaffNameEn);
 
   const detailId = selectedTicketOverride === 'CLOSED' ? null :
     openedTicketId ?? complaints.find((ticket) => ticket.ticketNumber === ticketParam)?._id ?? null;
@@ -589,7 +547,7 @@ function AdminComplaintsContent() {
       studentCode: ticket.studentCode,
       priority: isAr ? priorityLabels[ticket.priority] : priorityLabelsEn[ticket.priority],
       status: isAr ? statusLabels[ticket.status] : statusLabelsEn[ticket.status],
-      assignee: ticket.assignedStaffName || (ticket.assignedGroup ? (isAr ? ticket.assignedGroup : (groupTranslations[ticket.assignedGroup] || ticket.assignedGroup)) : '') || (isAr ? '' : 'Unassigned'),
+      assignee: assigneeName(ticket) || (ticket.assignedGroup ? (isAr ? ticket.assignedGroup : (groupTranslations[ticket.assignedGroup] || ticket.assignedGroup)) : '') || (isAr ? '' : 'Unassigned'),
       createdAt: formatDate(ticket.createdAt, locale),
       updatedAt: formatDate(ticket.updatedAt, locale),
     }));
@@ -607,7 +565,7 @@ function AdminComplaintsContent() {
         ticket.studentCode,
         priorityLabels[ticket.priority],
         statusLabels[ticket.status],
-        ticket.assignedStaffName || ticket.assignedGroup || '',
+        assigneeName(ticket) || ticket.assignedGroup || '',
         ticket.createdAt,
         ticket.updatedAt,
       ]),
@@ -624,7 +582,8 @@ function AdminComplaintsContent() {
   };
 
   const isAr = locale === 'ar';
-  
+  const reportActionClass = 'border-border bg-card text-foreground/70 transition-all duration-300 hover:border-primary/30 hover:bg-accent/10 hover:text-foreground';
+
   return (
     <div className="space-y-6 p-2 md:p-6 animate-fade-in" dir={isAr ? "rtl" : "ltr"}>
       {openingTicket && <div role="status" className="flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />{detailsText('loading')}</div>}
@@ -635,72 +594,59 @@ function AdminComplaintsContent() {
           <Button variant="ghost" onClick={() => setSelectedTicket(null)}>{detailsText('cancel')}</Button>
         </div>
       )}
-      <section className="overflow-hidden rounded-xl border border-border/70 bg-card/90 p-5 shadow-(--shadow-glow) backdrop-blur md:p-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-              <LifeBuoy className="h-3.5 w-3.5" />
-              {isAr ? 'مركز إدارة البلاغات' : 'Complaints Center'}
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold text-foreground md:text-3xl">
-                {isAr ? 'الشكاوى والأعطال' : 'Complaints & Maintenance'}
-              </h1>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {isAr ? 'إدارة بلاغات الطلاب ومتابعة حالات الشكاوى والأعطال الفنية.' : 'Manage student tickets, complaints, and technical issues.'}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
-            <Button
-              variant="outline"
-              onClick={exportExcelReport}
-              className="gap-2 cursor-pointer rounded-squircle border border-border bg-card text-foreground/70 hover:border-primary/30 hover:bg-accent/10 hover:text-foreground transition-all duration-300 h-10 px-4"
-            >
-              {isAr ? 'تصدير Excel' : 'Export Excel'}
-              <FileSpreadsheet className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="outline"
-              onClick={exportCsv}
-              className="gap-2 cursor-pointer rounded-squircle border border-border bg-card text-foreground/70 hover:border-primary/30 hover:bg-accent/10 hover:text-foreground transition-all duration-300 h-10 px-4"
-            >
-              {isAr ? 'تصدير CSV' : 'Export CSV'}
-              <FileSpreadsheet className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => printElement('printable-complaints-list', isAr ? 'تقرير الشكاوى والأعطال' : 'Complaints Report')}
-              className="gap-2 cursor-pointer rounded-squircle border border-border bg-card text-foreground/70 hover:border-primary/30 hover:bg-accent/10 hover:text-foreground transition-all duration-300 h-10 px-4"
-            >
-              {isAr ? 'طباعة التقرير' : 'Print Report'}
-              <Printer className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => complaintsQuery.refetch()}
-              className="gap-2 cursor-pointer rounded-squircle border border-border bg-card text-foreground/70 hover:border-primary/30 hover:bg-accent/10 hover:text-foreground transition-all duration-300 h-10 px-4"
-            >
-              {isAr ? 'تحديث' : 'Refresh'}
-              <RefreshCw className={`h-4 w-4 ${complaintsQuery.isFetching ? 'animate-spin' : ''}`} />
-            </Button>
-            {canManageSettings && (
-              <Button
-                variant="destructive"
-                onClick={() => {
-                  setClearAllConfirmText('');
-                  setClearAllDialogOpen(true);
-                }}
-                className="gap-2 cursor-pointer rounded-squircle bg-rose-600/90 hover:bg-rose-600 text-white transition-all duration-300 h-10 px-4 text-xs font-semibold"
-              >
-                <Trash2 className="h-4 w-4" />
-                {isAr ? 'مسح كافة الشكاوى' : 'Clear All Complaints'}
-              </Button>
-            )}
-          </div>
-        </div>
-      </section>
+      <PageTitleBanner
+        eyebrow={isAr ? 'مركز إدارة البلاغات' : 'Complaints Center'}
+        title={isAr ? 'الشكاوى والأعطال' : 'Complaints & Maintenance'}
+        subtitle={isAr ? 'إدارة بلاغات الطلاب ومتابعة حالات الشكاوى والأعطال الفنية.' : 'Manage student tickets, complaints, and technical issues.'}
+        icon={<LifeBuoy className="size-5" />}
+      />
+      <AdminActionGroup rtl={isAr} actions={[
+        {
+          id: 'excel',
+          label: isAr ? 'تصدير Excel' : 'Export Excel',
+          icon: <FileSpreadsheet />,
+          size: 'default',
+          className: reportActionClass,
+          onSelect: exportExcelReport,
+        },
+        {
+          id: 'csv',
+          label: isAr ? 'تصدير CSV' : 'Export CSV',
+          icon: <FileSpreadsheet />,
+          size: 'default',
+          className: reportActionClass,
+          onSelect: exportCsv,
+        },
+        {
+          id: 'print',
+          label: isAr ? 'طباعة التقرير' : 'Print Report',
+          icon: <Printer />,
+          size: 'default',
+          className: reportActionClass,
+          onSelect: () => printElement('printable-complaints-list', isAr ? 'تقرير الشكاوى والأعطال' : 'Complaints Report'),
+        },
+        {
+          id: 'refresh',
+          label: isAr ? 'تحديث' : 'Refresh',
+          icon: <RefreshCw className={complaintsQuery.isFetching ? 'animate-spin' : undefined} />,
+          shortcut: true,
+          size: 'default',
+          className: reportActionClass,
+          onSelect: () => void complaintsQuery.refetch(),
+        },
+        canManageSettings && {
+          id: 'clear',
+          label: isAr ? 'مسح كافة الشكاوى' : 'Clear All Complaints',
+          icon: <Trash2 />,
+          size: 'default',
+          variant: 'destructive',
+          className: 'bg-rose-600/90 text-xs font-semibold text-white hover:bg-rose-600',
+          onSelect: () => {
+            setClearAllConfirmText('');
+            setClearAllDialogOpen(true);
+          },
+        },
+      ]} />
 
       {canManageSettings && (
         <ComplaintSettingsPanel
@@ -927,7 +873,7 @@ function AdminComplaintsContent() {
                     <td className="px-4 py-4 font-mono text-muted-foreground">{ticket.studentCode}</td>
                     <td className="px-4 py-4"><PriorityPill priority={ticket.priority} locale={locale} /></td>
                     <td className="px-4 py-4"><StatusPill status={ticket.status} locale={locale} /></td>
-                    <td className="px-4 py-4 text-muted-foreground">{ticket.assignedStaffName || (ticket.assignedGroup ? (isAr ? ticket.assignedGroup : (groupTranslations[ticket.assignedGroup] || ticket.assignedGroup)) : '') || (isAr ? 'غير معين' : 'Unassigned')}</td>
+                    <td className="px-4 py-4 text-muted-foreground">{assigneeName(ticket) || (ticket.assignedGroup ? (isAr ? ticket.assignedGroup : (groupTranslations[ticket.assignedGroup] || ticket.assignedGroup)) : '') || (isAr ? 'غير معين' : 'Unassigned')}</td>
                     <td className="px-4 py-4 text-xs text-muted-foreground">{formatDate(ticket.createdAt, locale)}</td>
                     <td className="px-4 py-4 text-xs text-muted-foreground">{formatDate(ticket.updatedAt, locale)}</td>
                     <td className="px-4 py-4">
@@ -1038,7 +984,7 @@ function AdminComplaintsContent() {
                 <StatusPill status={ticket.status} locale={locale} />
                 <Badge variant="outline">{isAr ? typeLabels[ticket.type] : ticket.type.replace('_', ' ')}</Badge>
                 <PriorityPill priority={ticket.priority} locale={locale} />
-                <span className="text-xs text-muted-foreground">{ticket.assignedStaffName || (ticket.assignedGroup ? (isAr ? ticket.assignedGroup : (groupTranslations[ticket.assignedGroup] || ticket.assignedGroup)) : '') || (isAr ? 'غير معين' : 'Unassigned')}</span>
+                <span className="text-xs text-muted-foreground">{assigneeName(ticket) || (ticket.assignedGroup ? (isAr ? ticket.assignedGroup : (groupTranslations[ticket.assignedGroup] || ticket.assignedGroup)) : '') || (isAr ? 'غير معين' : 'Unassigned')}</span>
               </div>
             </div>
           ))}
@@ -1169,7 +1115,7 @@ function AdminComplaintsContent() {
                       </div>
                       <span className="text-sm font-bold text-foreground truncate flex items-center gap-1.5">
                         <span className={cn('h-2 w-2 rounded-full shrink-0', selectedTicket.assignedStaffName ? 'bg-emerald-400' : 'bg-muted-foreground/40')} />
-                        <span className="truncate">{selectedTicket.assignedStaffName || (isAr ? 'غير معين' : 'Unassigned')}</span>
+                        <span className="truncate">{assigneeName(selectedTicket) || (isAr ? 'غير معين' : 'Unassigned')}</span>
                       </span>
                     </div>
                   </div>
@@ -1293,7 +1239,7 @@ function AdminComplaintsContent() {
                     <SelectTrigger className="cursor-pointer"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none" className="cursor-pointer">{isAr ? 'اختر موظف' : 'Select staff'}</SelectItem>
-                      {assignees.map((staff) => <SelectItem key={staff._id} value={staff._id} className="cursor-pointer">{staff.name} • {staff.role}</SelectItem>)}
+                      {assignees.map((staff) => <SelectItem key={staff._id} value={staff._id} className="cursor-pointer"><bdi>{formatStaffDisplayName(staff, locale)}</bdi> • {getStaffRoleLabel(staff.staffType, staff.role, locale, staff.titlePrefix)}</SelectItem>)}
                     </SelectContent>
                   </Select>
                 </div>
@@ -1316,7 +1262,7 @@ function AdminComplaintsContent() {
                         <div key={`${reply.createdAt}-${index}`} className={cn('max-w-[86%] rounded-2xl border p-3', isStaffReply ? 'me-auto border-primary/30 bg-primary/10' : 'ms-auto border-border bg-surface')}>
                           <p className="text-sm leading-6">{reply.message}</p>
                           <p className="mt-2 text-[11px] text-muted-foreground">
-                            {reply.senderName} • {reply.senderRole === 'student' ? (isAr ? 'طالب' : 'Student') : (isAr ? 'فريق الإدارة' : 'Admin Staff')} • {formatDate(reply.createdAt)}
+                            <bdi>{reply.senderRole === 'student' ? reply.senderName : staffName(reply.senderId, reply.senderName, reply.senderNameAr, reply.senderNameEn)}</bdi> • {reply.senderRole === 'student' ? (isAr ? 'طالب' : 'Student') : (isAr ? 'فريق الإدارة' : 'Admin Staff')} • {formatDate(reply.createdAt)}
                           </p>
                         </div>
                       );
@@ -1343,7 +1289,7 @@ function AdminComplaintsContent() {
                     selectedTicket.internalNotes?.map((note, index) => (
                       <div key={`${note.createdAt}-${index}`} className="rounded-xl border border-border bg-surface/60 p-3">
                         <p className="text-sm">{note.message}</p>
-                        <p className="mt-1 text-[11px] text-muted-foreground">{note.authorName} • {formatDate(note.createdAt)}</p>
+                        <p className="mt-1 text-[11px] text-muted-foreground"><bdi>{staffName(note.authorId, note.authorName)}</bdi> • {formatDate(note.createdAt)}</p>
                       </div>
                     ))
                   )}
@@ -1365,7 +1311,7 @@ function AdminComplaintsContent() {
                         <span className="text-foreground font-bold">{formatStatus(item.toStatus, locale)}</span>
                       </div>
                       <span className="text-muted-foreground">
-                        {(item.changedByName === 'system' || !item.changedByName) ? (isAr ? 'النظام' : 'System') : item.changedByName} • {formatDate(item.changedAt, locale)}
+                        {(item.changedByName === 'system' || !item.changedByName) ? (isAr ? 'النظام' : 'System') : <bdi>{staffName(item.changedBy, item.changedByName)}</bdi>} • {formatDate(item.changedAt, locale)}
                       </span>
                     </div>
                   ))}

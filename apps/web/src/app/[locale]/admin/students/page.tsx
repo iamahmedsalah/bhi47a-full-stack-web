@@ -545,37 +545,30 @@ function StudentsPageContent() {
             />
           ) : (
             <div className="min-w-0 space-y-4">
-                {(canWriteStudents || canUploadStudents || registryActions.length > 0) && (
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  {canWriteStudents && (
-                    <Button
-                      type="button"
-                      onClick={() => {
-                        setSelectedStudent(null);
-                        setForm(initialForm);
-                        setIsAddOpen(true);
-                      }}
-                      className="flex-1 gap-2 md:flex-none"
-                    >
-                      <Plus aria-hidden="true" className="size-4" />
-                      {t('addStudent')}
-                    </Button>
-                  )}
-                  {canUploadStudents && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      aria-label={isAr ? 'رفع الطلاب' : 'Upload Students'}
-                      onClick={() => setIsUploadOpen(true)}
-                      className="max-md:w-11 max-md:px-0"
-                    >
-                      <UploadCloud aria-hidden="true" className="size-4" />
-                      <span className="hidden md:inline">{isAr ? 'رفع الطلاب' : 'Upload Students'}</span>
-                    </Button>
-                  )}
-                  <AdminActionGroup actions={registryActions} rtl={isAr} />
-                </div>
-              )}
+              <AdminActionGroup rtl={isAr} actions={[
+                canWriteStudents && {
+                  id: 'add',
+                  label: t('addStudent'),
+                  icon: <Plus />,
+                  shortcut: true,
+                  size: 'default',
+                  variant: 'default',
+                  onSelect: () => {
+                    setSelectedStudent(null);
+                    setForm(initialForm);
+                    setIsAddOpen(true);
+                  },
+                },
+                canUploadStudents && {
+                  id: 'upload',
+                  label: isAr ? 'رفع الطلاب' : 'Upload Students',
+                  icon: <UploadCloud />,
+                  shortcut: true,
+                  size: 'default',
+                  onSelect: () => setIsUploadOpen(true),
+                },
+                ...registryActions,
+              ]} />
               <FilterBar
                 compact
                 search={search}

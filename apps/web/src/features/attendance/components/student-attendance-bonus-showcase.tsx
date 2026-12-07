@@ -1,5 +1,6 @@
 "use client";
 
+import { getLocalizedStaffRawName } from "@student-portal/shared";
 import React, { useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
@@ -369,9 +370,11 @@ export function StudentAttendanceBonusShowcase({
                 const localizedCourseName = isAr
                   ? award.courseNameAr || award.courseName
                   : award.courseName || award.courseNameAr;
-                const awardedBy = isAr
-                  ? award.bonusAwardedByNameAr || award.bonusAwardedByName
-                  : award.bonusAwardedByNameEn || award.bonusAwardedByName;
+                const awardedBy = getLocalizedStaffRawName({
+                  name: award.bonusAwardedByName,
+                  nameAr: award.bonusAwardedByNameAr,
+                  nameEn: award.bonusAwardedByNameEn,
+                }, locale);
                 const sessionTypeLabel =
                   award.sessionType === "lecture"
                     ? isAr

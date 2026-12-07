@@ -183,7 +183,7 @@ export class ComplaintsController {
   @RequirePermissions(PERMISSIONS.COMPLAINTS_READ)
   @ApiOperation({ summary: 'Get full complaint details (Admin/Staff)' })
   async detail(@Param('id', ParseObjectIdPipe) id: string) {
-    return this.complaintsService.findOne(id);
+    return this.complaintsService.getAdminDetail(id);
   }
 
   @Patch('admin/complaints/:id')

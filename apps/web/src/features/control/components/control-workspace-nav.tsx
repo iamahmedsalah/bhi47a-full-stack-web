@@ -1,11 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import * as Menu from "@radix-ui/react-dropdown-menu";
+import { AdminActionGroup } from "@/components/admin/action-group";
 import {
   Bell,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   FileCheck2,
   FileSpreadsheet,
@@ -84,45 +83,23 @@ export function ControlWorkspaceNav({
             </Link>
           </Button>
         )}
-        {(onBulkLock || onBulkApprove) && (
-          <Menu.Root dir={isAr ? "rtl" : "ltr"}>
-            <Menu.Trigger asChild>
-              <Button variant="outline">
-                {isAr ? "أدوات الكنترول" : "Control Tools"}
-                <ChevronDown aria-hidden="true" />
-              </Button>
-            </Menu.Trigger>
-            <Menu.Portal>
-              <Menu.Content
-                align="start"
-                sideOffset={6}
-                className="z-50 min-w-56 rounded-xl border bg-popover p-1.5 shadow-lg"
-              >
-                {onBulkLock && (
-                  <Menu.Item
-                    className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-sm outline-none data-[highlighted]:bg-primary/10 data-[highlighted]:text-primary"
-                    onSelect={onBulkLock}
-                  >
-                    <Lock className="size-4" aria-hidden="true" />
-                    {isAr
-                      ? "إدارة قفل الكنترول الجماعي"
-                      : "Bulk Lock / Unlock Control"}
-                  </Menu.Item>
-                )}
-                {onBulkApprove && (
-                  <Menu.Item
-                    className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-sm outline-none data-[highlighted]:bg-primary/10 data-[highlighted]:text-primary"
-                    onSelect={onBulkApprove}
-                  >
-                    <CheckCircle2 className="size-4" aria-hidden="true" />
-                    {isAr ? "اعتماد الكشوف جماعيًا" : "Bulk sheet approval"}
-                  </Menu.Item>
-                )}
-              </Menu.Content>
-            </Menu.Portal>
-          </Menu.Root>
-        )}
       </nav>
+      <AdminActionGroup rtl={isAr} actions={[
+        onBulkLock && {
+          id: "bulk-lock",
+          label: isAr ? "إدارة قفل الكنترول الجماعي" : "Bulk Lock / Unlock Control",
+          icon: <Lock />,
+          size: "default",
+          onSelect: onBulkLock,
+        },
+        onBulkApprove && {
+          id: "bulk-approve",
+          label: isAr ? "اعتماد الكشوف جماعيًا" : "Bulk sheet approval",
+          icon: <CheckCircle2 />,
+          size: "default",
+          onSelect: onBulkApprove,
+        },
+      ]} />
 
       {petitionLabel && petitionsHref && (
         <nav aria-label={isAr ? "مسار التنقّل" : "Breadcrumb"}>

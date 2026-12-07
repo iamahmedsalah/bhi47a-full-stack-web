@@ -1,5 +1,6 @@
 "use client";
 
+import { getLocalizedStaffRawName } from "@student-portal/shared";
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getAcademicAnalyticsOverview } from "../api";
@@ -49,7 +50,7 @@ export function AnalyticsSummaryWidgets({
   const staffChartData = React.useMemo(() => {
     if (!data?.staffPerformance) return [];
     return data.staffPerformance.slice(0, 8).map((s) => ({
-      name: isAr ? s.staffNameAr || s.staffName : s.staffName,
+      name: getLocalizedStaffRawName({ name: s.staffName, nameAr: s.staffNameAr }, isAr ? 'ar' : 'en'),
       quizzes: s.quizzesCreatedCount,
       partRate: s.avgParticipationRate,
       passRate: s.avgPassRate,

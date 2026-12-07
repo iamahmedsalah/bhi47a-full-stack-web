@@ -35,6 +35,8 @@ export interface QuizItem {
   courseNameEn?: string;
   creatorId?: string;
   creatorName?: string;
+  creatorNameAr?: string;
+  creatorNameEn?: string;
   canEdit?: boolean;
   canDelete?: boolean;
   academicYear?: string;

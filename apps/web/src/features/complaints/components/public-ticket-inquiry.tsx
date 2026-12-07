@@ -1,4 +1,5 @@
 'use client';
+import { getLocalizedStaffRawName } from '@student-portal/shared';
 import NextImage from "next/image";
 
 import React, { useState, useEffect } from 'react';
@@ -32,6 +33,8 @@ import { cn } from '@/lib/cn';
 
 interface TicketReply {
   senderName: string;
+  senderNameAr?: string;
+  senderNameEn?: string;
   senderRole: 'student' | 'admin' | 'staff';
   message: string;
   createdAt: string;
@@ -60,6 +63,8 @@ export interface PublicTicketDetails {
   studentName?: string;
   assignedGroup?: string;
   assignedStaffName?: string;
+  assignedStaffNameAr?: string;
+  assignedStaffNameEn?: string;
   screenshotUrl?: string;
   createdAt: string;
   updatedAt: string;
@@ -564,11 +569,13 @@ export function PublicTicketInquiry({ isAr, initialTicketNumber = '', initialStu
                 </span>
                 <span className="text-xs font-semibold text-foreground flex items-center gap-1.5 mt-0.5">
                   <User className="h-3.5 w-3.5 text-primary shrink-0" />
-                  <span className="truncate">
-                    {ticket.assignedStaffName ||
-                      (ticket.assignedGroup ? ticket.assignedGroup : '') ||
-                      (isAr ? 'فريق الدعم المختص' : 'Support Team')}
-                  </span>
+                  <bdi className="truncate">
+                    {getLocalizedStaffRawName({
+                      name: ticket.assignedStaffName,
+                      nameAr: ticket.assignedStaffNameAr,
+                      nameEn: ticket.assignedStaffNameEn,
+                    }, isAr ? 'ar' : 'en') || ticket.assignedGroup || (isAr ? 'فريق الدعم المختص' : 'Support Team')}
+                  </bdi>
                 </span>
               </div>
 
@@ -669,7 +676,11 @@ export function PublicTicketInquiry({ isAr, initialTicketNumber = '', initialStu
                       <div className="flex items-center justify-between gap-2 border-b border-white/5 pb-1">
                         <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
                           {isStaff && <ShieldCheck className="h-3.5 w-3.5 text-teal-400" />}
-                          <span>{reply.senderName}</span>
+                          <bdi>{getLocalizedStaffRawName({
+                            name: reply.senderName,
+                            nameAr: reply.senderNameAr,
+                            nameEn: reply.senderNameEn,
+                          }, isAr ? 'ar' : 'en')}</bdi>
                           {isStaff && (
                             <span className="text-[10px] text-teal-400 font-normal">
                               ({isAr ? 'إدارة المعهد' : 'Administration'})

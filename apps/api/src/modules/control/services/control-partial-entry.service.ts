@@ -866,6 +866,14 @@ export class ControlPartialEntryService {
           throw new ConflictException('STALE_REVISION');
         }
 
+        if (dto.returnTo === 'IN_REVIEW' && cycle.phase !== 'PENDING_APPROVAL')
+          throw new ConflictException('INVALID_WORKFLOW_TRANSITION');
+        if (cycle.phase === 'PENDING_APPROVAL' && dto.returnTo === 'RETURNED')
+          this.access.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_REOPEN);
+        const nextPhase =
+          cycle.phase === 'PENDING_APPROVAL' && dto.returnTo !== 'RETURNED'
+            ? 'IN_REVIEW'
+            : 'RETURNED';
         const now = new Date();
         const reason = dto.reason.trim();
         const updated = await this.sheetModel.updateOne(
@@ -878,7 +886,7 @@ export class ControlPartialEntryService {
           },
           {
             $set: {
-              'partialCycle.phase': 'RETURNED',
+              'partialCycle.phase': nextPhase,
               'partialCycle.returnReason': reason,
               'partialCycle.returnedBy': user._id,
               'partialCycle.returnedAt': now,
@@ -916,7 +924,7 @@ export class ControlPartialEntryService {
               },
               newValue: {
                 workflowState: 'PARTIAL_OPEN',
-                phase: 'RETURNED',
+                phase: nextPhase,
                 cycleId: cycle.cycleId,
                 allowedStudentIds: cycle.allowedStudentIds,
               },

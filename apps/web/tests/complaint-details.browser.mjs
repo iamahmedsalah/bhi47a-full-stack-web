@@ -31,7 +31,7 @@ try {
         else {
           const ticket = items.find((item) => url.pathname.endsWith(item._id));
           if (ticket === items[0]) await delayed;
-          data = {...ticket, description:`Complete body ${ticket.ticketNumber}`, replies:[{senderId:'synthetic', senderName:'Staff',senderRole:'staff',message:`Reply for ${ticket.ticketNumber}`,createdAt:ticket.createdAt}]};
+          data = {...ticket, description:`Complete body ${ticket.ticketNumber}`, replies:[{senderId:'synthetic', senderName:'الاسم المحفوظ', senderNameAr:'م. سامي', senderNameEn:'TA. Sami', senderRole:'staff',message:`Reply for ${ticket.ticketNumber}`,createdAt:ticket.createdAt}]};
         }
       } else if (url.pathname.endsWith('/admin/complaints')) {
         assert.equal(url.searchParams.get('view'), 'summary');
@@ -61,6 +61,7 @@ try {
     await page.getByRole('dialog').getByText('Complete body TKT-PERF-2',{exact:true}).waitFor();
     releaseFirst();
     await page.getByRole('dialog').getByText('Reply for TKT-PERF-2',{exact:true}).waitFor();
+    await page.getByRole('dialog').getByText(locale === 'ar' ? 'م. سامي' : 'TA. Sami', {exact:true}).waitFor();
     assert.equal(await page.getByRole('dialog').getByText('Complete body TKT-PERF-1',{exact:true}).count(),0,'Older response cannot replace the selected ticket');
     await page.keyboard.press('Escape');
     await page.getByRole('dialog').waitFor({state:'hidden'});

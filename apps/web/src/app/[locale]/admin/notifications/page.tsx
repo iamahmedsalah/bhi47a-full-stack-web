@@ -43,6 +43,7 @@ import {
   deleteAdminNotification,
 } from '@/lib/features/notifications';
 import { queryKeys } from '@/lib/query-keys';
+import { AdminActionGroup } from '@/components/admin/action-group';
 import { PageTitleBanner } from '@/components/ui/page-title-banner';
 import { PageSkeletonLoader } from '@/components/ui/page-suspense-fallback';
 
@@ -376,12 +377,15 @@ function NotificationsPageContent() {
         title={t('title')}
         icon={<Bell className="h-5 w-5 text-primary" />}
         subtitle={t('subtitle')}
-      >
-        <Button onClick={openSendModal} className="flex items-center gap-2">
-          <Plus className="h-5 w-5" />
-          <span>{t('addNotification')}</span>
-        </Button>
-      </PageTitleBanner>
+      />
+      <AdminActionGroup rtl={isArabic} actions={[{
+        id: 'add',
+        label: t('addNotification'),
+        icon: <Plus />,
+        size: 'default',
+        variant: 'default',
+        onSelect: openSendModal,
+      }]} />
 
       <section className="overflow-hidden rounded-2xl border border-border bg-card/70">
         {notificationsQuery.isLoading ? (

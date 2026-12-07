@@ -9,7 +9,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { ATTENDANCE_RECORD_DELETE_LIMIT, getStaffRoleLabel } from "@student-portal/shared";
+import { ATTENDANCE_RECORD_DELETE_LIMIT, getLocalizedStaffRawName, getStaffRoleLabel } from "@student-portal/shared";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   Activity,
@@ -302,7 +302,11 @@ export function AdminAttendanceOverview({
         header: isArabic ? "القائم بالتدريس" : "Instructor",
         render: (session) => (
           <div className="min-w-32 text-xs">
-            <bdi>{(isArabic ? session.createdByNameAr : session.createdByNameEn) || session.createdByName}</bdi>
+            <bdi>{getLocalizedStaffRawName({
+              name: session.createdByName,
+              nameAr: session.createdByNameAr,
+              nameEn: session.createdByNameEn,
+            }, locale)}</bdi>
             <p className="mt-1 text-muted-foreground">
               {getStaffRoleLabel(
                 session.instructorStaffType ??
@@ -490,6 +494,12 @@ export function AdminAttendanceOverview({
     );
   return (
     <div className="space-y-5" dir={isArabic ? "rtl" : "ltr"}>
+      <AttendanceExportButton
+        isArabic={isArabic}
+        filters={params}
+        disabled={overview.isPlaceholderData || !overview.data?.total}
+        pageAction
+      />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         {[
           {
@@ -555,11 +565,6 @@ export function AdminAttendanceOverview({
               </Button>
             ))}
           </div>
-          <AttendanceExportButton
-            isArabic={isArabic}
-            filters={params}
-            disabled={overview.isPlaceholderData || !overview.data?.total}
-          />
         </div>
         <div className="grid gap-3 md:grid-cols-[minmax(200px,1fr)_170px_minmax(200px,1fr)]">
           <SessionSearch

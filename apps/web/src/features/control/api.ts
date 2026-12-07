@@ -312,7 +312,7 @@ export async function submitControlPartialEntry(
 
 export async function returnControlPartialEntry(
   sheetId: string,
-  dto: { expectedPartialRevision: number; reason: string },
+  dto: { expectedPartialRevision: number; reason: string; returnTo?: "IN_REVIEW" | "RETURNED" },
 ): Promise<ControlSheetDetails> {
   const res = await api.post<ControlSheetDetails>(
     `/admin/control/sheets/${sheetId}/partial/return`,
@@ -472,6 +472,7 @@ export async function reviewControlSheet(
   dto: {
     action: "SUBMIT" | "SUBMIT_APPROVAL" | "APPROVE" | "RETURN" | "REOPEN";
     expectedRevision: number;
+    returnTo?: "IN_REVIEW" | "RETURNED";
     allowMissing?: boolean;
     reason?: string;
     attemptReviewDigest?: string;

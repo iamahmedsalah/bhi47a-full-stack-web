@@ -32,6 +32,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import api from "@/lib/api";
+import { AdminActionGroup } from '@/components/admin/action-group';
 import { PageTitleBanner } from "@/components/ui/page-title-banner";
 import { PageSkeletonLoader } from "@/components/ui/page-suspense-fallback";
 import { Button } from "@/components/ui/button";
@@ -371,19 +372,16 @@ function UploadsPageContent() {
             ? "رفع واستيراد البيانات الشاملة للطلاب والمقررات والدرجات باستخدام نماذج Excel المعتمدة."
             : "Import and batch-update student profiles, courses catalog, exam scores, and attendance logs."
         }
-      >
-        <div className="flex items-center gap-2 flex-wrap">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setWipeDialogOpen(true)}
-            className="text-xs h-9 font-medium border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer shadow-xs"
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span>{isAr ? "تهيئة ومسح البيانات" : "Wipe / Reset Data"}</span>
-          </Button>
-        </div>
-      </PageTitleBanner>
+        icon={<UploadCloud className="size-5" />}
+      />
+      <AdminActionGroup rtl={isAr} actions={[{
+        id: "reset",
+        label: isAr ? "تهيئة ومسح البيانات" : "Wipe / Reset Data",
+        icon: <RotateCcw />,
+        size: "default",
+        className: "text-xs h-9 font-medium border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 shadow-xs",
+        onSelect: () => setWipeDialogOpen(true),
+      }]} />
 
       {/* 2. Catalog Selection Grid */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">

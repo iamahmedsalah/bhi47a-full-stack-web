@@ -62,6 +62,7 @@ import { getApiErrorMessage } from '@/lib/api';
 import { exportElementToPng } from '@/lib/export-utils';
 
 // UI Primitives
+import { AdminActionGroup } from '@/components/admin/action-group';
 import { PageTitleBanner } from '@/components/ui/page-title-banner';
 import { DataTableShell, type ColumnDef } from '@/components/ui/data-table-shell';
 import { FilterBar } from '@/components/ui/filter-bar';
@@ -2652,17 +2653,16 @@ function AdminQuizzesContent() {
             : 'Create and manage course quizzes, assignments, and inspect auto-graded student submissions.'
         }
         icon={<HelpCircle className="h-6 w-6 text-primary" />}
-      >
-        {canWrite && (
-          <Button
-            onClick={() => setIsAddOpen(true)}
-            className="flex items-center gap-2 bg-primary font-semibold text-white hover:bg-primary-hover rounded-squircle"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{isAr ? 'إنشاء كويز جديد' : 'Create Quiz'}</span>
-          </Button>
-        )}
-      </PageTitleBanner>
+      />
+      <AdminActionGroup rtl={isAr} actions={[canWrite && {
+        id: 'add',
+        label: isAr ? 'إنشاء كويز جديد' : 'Create Quiz',
+        icon: <Plus />,
+        size: 'default',
+        variant: 'default',
+        className: 'font-semibold text-white hover:bg-primary-hover',
+        onSelect: () => setIsAddOpen(true),
+      }]} />
 
       {/* Filter Bar */}
       <FilterBar

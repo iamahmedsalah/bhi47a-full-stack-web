@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   IsArray,
   IsBoolean,
+  IsIn,
   IsInt,
   IsMongoId,
   IsObject,
@@ -70,6 +71,10 @@ export class SubmitPartialEntryDto {
 }
 
 export class ReturnPartialEntryDto {
+  @IsOptional()
+  @IsIn(['IN_REVIEW', 'RETURNED'])
+  returnTo?: 'IN_REVIEW' | 'RETURNED';
+
   @ApiProperty()
   @IsInt()
   @Min(0)

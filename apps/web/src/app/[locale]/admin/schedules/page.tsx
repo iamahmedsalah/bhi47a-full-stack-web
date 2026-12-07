@@ -58,12 +58,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { AdminActionGroup } from '@/components/admin/action-group';
 import { PageTitleBanner } from '@/components/ui/page-title-banner';
 import { PageSkeletonLoader } from '@/components/ui/page-suspense-fallback';
 import { EmptyState } from '@/components/ui/feedback';
 import { downloadFileBlob, EXCEL_MIME_TYPE, CSV_MIME_TYPE } from '@/lib/export-utils';
 import { exportScheduleAsLandscapeImage, exportScheduleAsLandscapePdf, type ScheduleExportFormat } from '@/features/course-schedules/export-schedule-image';
-import { ScheduleExportButtons } from '@/features/course-schedules/schedule-export-buttons';
+import { scheduleExportActions } from '@/features/course-schedules/schedule-export-buttons';
 import { formatStaffDisplayName, getStaffRoleLabel } from '@student-portal/shared';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { DataUploadProgress } from '@/components/ui/data-upload-progress';
@@ -364,6 +365,7 @@ function SchedulesManagementContent() {
 
   const rawSchedules = useMemo(() => schedulesQuery.data ?? [], [schedulesQuery.data]);
   const [isClearingAll, setIsClearingAll] = useState(false);
+  const [clearAllOpen, setClearAllOpen] = useState(false);
 
   const handleClearAllSchedules = async () => {
     setIsClearingAll(true);
@@ -875,73 +877,7 @@ function SchedulesManagementContent() {
             : 'Allocate and manage lecture timings, section schedules, and hall rooms'
         }
         icon={<CalendarDays className="h-5 w-5 text-primary" />}
-      >
-        <div className="flex flex-wrap items-center gap-2.5">
-          {isAdmin && rawSchedules.length > 0 && (
-            <ConfirmDialog
-              title={isAr ? 'مسح جميع مواعيد الجدول الدراسي' : 'Clear All Course Schedules'}
-              description={
-                isAr
-                  ? 'تحذير أمني: سيتم حذف كافة مواعيد المحاضرات والسكاشن المسجلة نهائياً من قاعدة البيانات. هل أنت متأكد من الاستمرار؟'
-                  : 'Warning: This will permanently remove all lecture and section schedule entries from the database. Are you sure you want to proceed?'
-              }
-              confirmLabel={isAr ? 'نعم، مسح كل المواعيد' : 'Yes, Clear All'}
-              cancelLabel={isAr ? 'إلغاء' : 'Cancel'}
-              dir={isAr ? 'rtl' : 'ltr'}
-              destructive
-              disabled={isClearingAll}
-              onConfirm={handleClearAllSchedules}
-              trigger={
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={isClearingAll}
-                  className="flex items-center gap-2 rounded-squircle border-rose-500/30 bg-rose-500/10 text-rose-400 font-semibold hover:bg-rose-500/20 active:scale-[0.98] transition-all cursor-pointer"
-                >
-                  <Trash2 className="h-4 w-4 text-rose-400" />
-                  <span>
-                    {isClearingAll
-                      ? isAr
-                        ? 'جاري المسح...'
-                        : 'Clearing...'
-                      : isAr
-                        ? 'مسح جميع المواعيد'
-                        : 'Clear All'}
-                  </span>
-                </Button>
-              }
-            />
-          )}
-
-          <ScheduleExportButtons locale={locale} busyFormat={exportingFormat} disabled={schedulesQuery.isPending || schedulesQuery.isError || schedules.length === 0} onExport={format => void handleDownloadImage(format)} />
-
-          {isAdmin && (
-            <Button
-              type="button"
-              onClick={() => {
-                setUploadResult(null);
-                setSelectedFile(null);
-                setIsUploadModalOpen(true);
-              }}
-              variant="outline"
-              className="flex items-center gap-2 rounded-squircle border-primary/30 bg-primary/10 text-primary font-semibold hover:bg-primary/20 active:scale-[0.98] transition-all cursor-pointer"
-            >
-              <FileSpreadsheet className="h-4 w-4 text-emerald-400" />
-              <span>{isAr ? 'رفع شيت Excel' : 'Import Excel'}</span>
-            </Button>
-          )}
-
-          {isAdmin && (
-            <Button
-              onClick={handleOpenAdd}
-              className="flex items-center gap-2 rounded-squircle bg-primary font-semibold text-white shadow-lg shadow-primary/20 hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              <span>{isAr ? 'إضافة موعد / قاعة' : 'Add Schedule Slot'}</span>
-            </Button>
-          )}
-        </div>
-      </PageTitleBanner>
+      />
 
       {/* Doctor / Staff Info Notice */}
       {isStaff && (
@@ -1077,6 +1013,64 @@ function SchedulesManagementContent() {
           </button>
         </div>
       </div>
+
+      <AdminActionGroup rtl={isAr} actions={[
+        isAdmin && rawSchedules.length > 0 && {
+          id: 'clear',
+          label: isClearingAll
+            ? (isAr ? 'جاري المسح...' : 'Clearing...')
+            : (isAr ? 'مسح جميع المواعيد' : 'Clear All'),
+          icon: <Trash2 className="text-rose-400" />,
+          size: 'default',
+          className: 'border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 font-semibold transition-all active:scale-[0.98]',
+          disabled: isClearingAll,
+          onSelect: () => setClearAllOpen(true),
+        },
+        ...scheduleExportActions({
+          locale,
+          busyFormat: exportingFormat,
+          disabled: schedulesQuery.isPending || schedulesQuery.isError || schedules.length === 0,
+          onExport: (format) => void handleDownloadImage(format),
+        }),
+        isAdmin && {
+          id: 'import',
+          label: isAr ? 'رفع شيت Excel' : 'Import Excel',
+          icon: <FileSpreadsheet className="text-emerald-400" />,
+          shortcut: true,
+          size: 'default',
+          className: 'border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 font-semibold transition-all active:scale-[0.98]',
+          onSelect: () => {
+            setUploadResult(null);
+            setIsUploadModalOpen(true);
+          },
+        },
+        isAdmin && {
+          id: 'add',
+          label: isAr ? 'إضافة موعد / قاعة' : 'Add Schedule Slot',
+          icon: <Plus />,
+          shortcut: true,
+          size: 'default',
+          variant: 'default',
+          className: 'font-semibold text-white shadow-lg shadow-primary/20 hover:bg-primary-hover active:scale-[0.98]',
+          onSelect: handleOpenAdd,
+        },
+      ]} />
+      {isAdmin && rawSchedules.length > 0 && (
+        <ConfirmDialog
+          open={clearAllOpen}
+          onOpenChange={setClearAllOpen}
+          title={isAr ? 'مسح جميع مواعيد الجدول الدراسي' : 'Clear All Course Schedules'}
+          description={isAr
+            ? 'تحذير أمني: سيتم حذف كافة مواعيد المحاضرات والسكاشن المسجلة نهائياً من قاعدة البيانات. هل أنت متأكد من الاستمرار؟'
+            : 'Warning: This will permanently remove all lecture and section schedule entries from the database. Are you sure you want to proceed?'}
+          confirmLabel={isAr ? 'نعم، مسح كل المواعيد' : 'Yes, Clear All'}
+          cancelLabel={isAr ? 'إلغاء' : 'Cancel'}
+          dir={isAr ? 'rtl' : 'ltr'}
+          destructive
+          disabled={isClearingAll}
+          onConfirm={handleClearAllSchedules}
+        />
+      )}
 
       {/* Filter Bar with Radix Selects */}
       <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/70 bg-card/60 p-4 backdrop-blur-md">

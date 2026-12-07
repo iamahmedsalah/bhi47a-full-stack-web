@@ -3,11 +3,13 @@
 import { curriculumDepartmentLabel, PERMISSIONS } from "@student-portal/shared";
 
 import Link from 'next/link';
+import { AdminActionGroup } from '@/components/admin/action-group';
 import React, { useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Download,
+  Wallet,
   Upload,
   CheckCircle2,
   AlertTriangle,
@@ -499,71 +501,48 @@ export function StudentTuitionManagement({
         />
       </StatCardRow>
 
-      {/* 2. Action Header: Bulk Excel Buttons */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs text-muted-foreground font-medium">
-          {isAr
-            ? 'تصفية وبحث الطلاب للتحكم في سداد الرسوم وحجب الحسابات'
-            : 'Filter and manage student tuition payment and account access'}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {canViewSettlements && (
-            <Link href={`/${locale}/admin/${settlementsPath}`} className="text-sm text-primary hover:underline">
-              {isAr ? 'التسويات المالية' : 'Financial settlements'}
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {canViewSettlements && (
+          <Button asChild size="sm" variant="link" className="text-sm max-md:size-11 max-md:shrink-0 max-md:gap-0 max-md:p-0">
+            <Link href={`/${locale}/admin/${settlementsPath}`}>
+              <Wallet aria-hidden="true" />
+              <span className="max-md:sr-only">{isAr ? 'التسويات المالية' : 'Financial settlements'}</span>
             </Link>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleExportTuition}
-            disabled={isExporting}
-            className="h-9 rounded-squircle border-border text-xs font-semibold gap-1.5 cursor-pointer bg-card/60 hover:bg-secondary/70"
-          >
-            {isExporting ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Download className="h-3.5 w-3.5 text-primary" />
-            )}
-            <span>{isAr ? 'تصدير الكشف (.xlsx)' : 'Export List (.xlsx)'}</span>
           </Button>
-
-          {canImport && <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleDownloadTemplate}
-            disabled={isDownloadingTemplate}
-            className="h-9 rounded-squircle border-border text-xs font-semibold gap-1.5 cursor-pointer bg-card/60 hover:bg-secondary/70"
-          >
-            {isDownloadingTemplate ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Download className="h-3.5 w-3.5 text-teal-500" />
-            )}
-            <span>{isAr ? 'تحميل شيت النموذج (.xlsx)' : 'Download Template'}</span>
-          </Button>}
-
-          {/* Upload Excel Button */}
-          {canImport && (
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => {
-                setUploadFile(null);
-                setUploadResult(null);
-                setSheetValidated(false);
-                setSheetApplied(false);
-                setIsUploadOpen(true);
-              }}
-              className="h-9 rounded-squircle bg-primary text-xs font-semibold text-white hover:bg-primary-hover gap-1.5 shadow-sm cursor-pointer"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span>{isAr ? 'استيراد كشف المصروفات والحجب' : 'Upload Tuition Sheet'}</span>
-            </Button>
-          )}
-        </div>
+        )}
+        <AdminActionGroup rtl={isAr} actions={[
+          {
+            id: 'export',
+            label: isAr ? 'تصدير الكشف (.xlsx)' : 'Export List (.xlsx)',
+            icon: isExporting ? <Loader2 className="animate-spin" /> : <Download className="text-primary" />,
+            className: 'border-border bg-card/60 text-xs font-semibold hover:bg-secondary/70',
+            disabled: isExporting,
+            onSelect: handleExportTuition,
+          },
+          canImport && {
+            id: 'template',
+            label: isAr ? 'تحميل شيت النموذج (.xlsx)' : 'Download Template',
+            icon: isDownloadingTemplate ? <Loader2 className="animate-spin" /> : <Download className="text-teal-500" />,
+            className: 'border-border bg-card/60 text-xs font-semibold hover:bg-secondary/70',
+            disabled: isDownloadingTemplate,
+            onSelect: handleDownloadTemplate,
+          },
+          canImport && {
+            id: 'import',
+            label: isAr ? 'استيراد كشف المصروفات والحجب' : 'Upload Tuition Sheet',
+            icon: <Upload />,
+            shortcut: true,
+            variant: 'default',
+            className: 'text-xs font-semibold text-white shadow-sm hover:bg-primary-hover',
+            onSelect: () => {
+              setUploadFile(null);
+              setUploadResult(null);
+              setSheetValidated(false);
+              setSheetApplied(false);
+              setIsUploadOpen(true);
+            },
+          },
+        ]} />
       </div>
 
       {/* 3. FilterBar matching Students Directory */}

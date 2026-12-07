@@ -48,7 +48,13 @@ import {
   PaginatedResult,
 } from '../../common/utils/pagination.util';
 import { normalizeSearchTerm } from '../../common/utils/search.util';
-import { PERMISSIONS, type QuizReleaseMode } from '@student-portal/shared';
+import {
+  formatStaffDisplayName,
+  PERMISSIONS,
+  type QuizReleaseMode,
+  type StaffDisplayLike,
+} from '@student-portal/shared';
+import { User } from '../users/schemas/user.schema';
 import type { AuthenticatedUser } from '../auth/types/authenticated-request';
 import { NotificationsService } from '../notifications/notifications.service';
 import { QuizQuestionExcelService } from './services/quiz-question-excel.service';
@@ -67,6 +73,8 @@ export interface QuizListItem extends Record<string, unknown> {
   courseName: string;
   creatorId: any;
   creatorName?: string;
+  creatorNameAr?: string;
+  creatorNameEn?: string;
   durationMinutes: number;
   totalMarks: number;
   passingMarks: number;
@@ -112,6 +120,7 @@ export class QuizzesService {
     private registrationModel: Model<CourseRegistrationDocument>,
     @InjectModel(StudentProfile.name)
     private studentProfileModel: Model<StudentProfileDocument>,
+    @InjectModel(User.name) private readonly userModel: Model<User>,
     private readonly notificationsService: NotificationsService,
     private readonly excelService: QuizQuestionExcelService,
     @Optional() private readonly metricsService?: MetricsService,
@@ -351,7 +360,14 @@ export class QuizzesService {
     const courseIds = Array.from(
       new Set(items.map((q) => q.courseId?.toString()).filter(Boolean)),
     );
-    const [counts, courses] = await Promise.all([
+    const creatorIds = [
+      ...new Set(
+        items.flatMap((quiz) =>
+          quiz.creatorId ? [String(quiz.creatorId)] : [],
+        ),
+      ),
+    ];
+    const [counts, courses, creators] = await Promise.all([
       this.submissionModel.aggregate([
         { $match: { quizId: { $in: quizIds } } },
         { $group: { _id: '$quizId', count: { $sum: 1 } } },
@@ -364,6 +380,7 @@ export class QuizzesService {
             )
             .lean()
         : Promise.resolve([]),
+      this.loadQuizCreators(creatorIds),
     ]);
     const countsMap = new Map(counts.map((c) => [c._id.toString(), c.count]));
     const coursesMap = new Map(courses.map((c) => [c._id.toString(), c]));
@@ -375,6 +392,9 @@ export class QuizzesService {
       const canEdit = this.canManageQuiz(course, user, q.creatorId);
       return {
         ...q,
+        ...this.creatorDisplayNames(
+          q.creatorId && creators.get(String(q.creatorId)),
+        ),
         ...getQuizReleaseState(q),
         canEdit,
         canDelete: canEdit,
@@ -468,13 +488,37 @@ export class QuizzesService {
   async managementView(quiz: QuizDocument, user: AuthenticatedUser) {
     const course = await this.managementCourse(quiz, user);
     const canEdit = this.canManageQuiz(course, user, quiz.creatorId);
+    const creators = await this.loadQuizCreators(
+      quiz.creatorId ? [String(quiz.creatorId)] : [],
+    );
     return {
       ...quiz.toObject(),
+      ...this.creatorDisplayNames(
+        quiz.creatorId && creators.get(String(quiz.creatorId)),
+      ),
       canEdit,
       canDelete: canEdit,
       ...getQuizReleaseState(quiz),
       resultsReleaseMode: quiz.resultsReleaseMode ?? 'manual',
       reviewReleaseMode: quiz.reviewReleaseMode ?? 'manual',
+    };
+  }
+
+  private async loadQuizCreators(ids: string[]) {
+    const validIds = ids.filter((id) => Types.ObjectId.isValid(id));
+    if (!validIds.length) return new Map<string, StaffDisplayLike>();
+    const users = await this.userModel
+      .find({ _id: { $in: validIds }, role: { $in: ['staff', 'admin'] } })
+      .select('name nameAr role staffType titlePrefix')
+      .lean();
+    return new Map(users.map((user) => [String(user._id), user]));
+  }
+
+  private creatorDisplayNames(creator?: StaffDisplayLike) {
+    if (!creator) return {};
+    return {
+      creatorNameAr: formatStaffDisplayName(creator, 'ar'),
+      creatorNameEn: formatStaffDisplayName(creator, 'en'),
     };
   }
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { getLocalizedStaffRawName } from '@student-portal/shared';
 import React, { useMemo, useState } from 'react';
 import Image from 'next/image';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -37,6 +38,8 @@ import { ImageLightbox } from '@/components/ui/image-lightbox';
 interface Reply {
   senderId: string;
   senderName: string;
+  senderNameAr?: string;
+  senderNameEn?: string;
   senderRole: 'admin' | 'staff' | 'student';
   message: string;
   createdAt: string;
@@ -51,6 +54,8 @@ interface Complaint {
   priority: 'low' | 'medium' | 'high' | 'urgent';
   status: 'open' | 'in_review' | 'in_progress' | 'resolved' | 'closed';
   assignedStaffName?: string;
+  assignedStaffNameAr?: string;
+  assignedStaffNameEn?: string;
   assignedGroup?: string;
   screenshotUrl?: string;
   replies: Reply[];
@@ -359,7 +364,11 @@ export default function StudentComplaintsPage() {
                   {(tkt.assignedStaffName || tkt.assignedGroup) && (
                     <span className="text-xs text-muted-foreground inline-flex items-center gap-1">
                       <UserCheck className="w-3.5 h-3.5" />
-                      {tkt.assignedStaffName || tkt.assignedGroup}
+                      <bdi>{getLocalizedStaffRawName({
+                        name: tkt.assignedStaffName,
+                        nameAr: tkt.assignedStaffNameAr,
+                        nameEn: tkt.assignedStaffNameEn,
+                      }, isEnglish ? 'en' : 'ar') || tkt.assignedGroup}</bdi>
                     </span>
                   )}
 
@@ -724,7 +733,15 @@ export default function StudentComplaintsPage() {
                           </div>
                           <div className="flex items-center gap-1.5 text-[9px] text-muted-foreground px-1 font-bold">
                             <span>
-                              {isMyReply ? (isEnglish ? 'You' : 'أنت') : `${reply.senderName} - ${isEnglish ? 'Support Team' : 'فريق الإدارة'}`}
+                              {isMyReply ? (isEnglish ? 'You' : 'أنت') : (
+                                <>
+                                  <bdi>{getLocalizedStaffRawName({
+                                    name: reply.senderName,
+                                    nameAr: reply.senderNameAr,
+                                    nameEn: reply.senderNameEn,
+                                  }, isEnglish ? 'en' : 'ar')}</bdi> - {isEnglish ? 'Support Team' : 'فريق الإدارة'}
+                                </>
+                              )}
                             </span>
                             <span>•</span>
                             <span>{new Date(reply.createdAt).toLocaleTimeString(isEnglish ? 'en-US' : 'ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>

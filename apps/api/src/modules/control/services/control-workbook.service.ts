@@ -662,6 +662,17 @@ export class ControlWorkbookService {
           throw new ConflictException('SHEET_LOCKED');
         if (!allowed.includes(state) || sheet.locked)
           throw new ConflictException('INVALID_WORKFLOW_TRANSITION');
+        if (
+          dto.returnTo === 'IN_REVIEW' &&
+          (dto.action !== 'RETURN' || state !== 'PENDING_APPROVAL')
+        )
+          throw new ConflictException('INVALID_WORKFLOW_TRANSITION');
+        if (
+          dto.action === 'RETURN' &&
+          state === 'PENDING_APPROVAL' &&
+          dto.returnTo === 'RETURNED'
+        )
+          this.access.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_REOPEN);
         const roster = await this.sheetService.getRosterStudentIds(
           course.code,
           sheet.academicYear,
@@ -862,7 +873,7 @@ export class ControlWorkbookService {
               : dto.action === 'APPROVE'
                 ? 'APPROVED'
                 : dto.action === 'RETURN'
-                  ? state === 'PENDING_APPROVAL'
+                  ? state === 'PENDING_APPROVAL' && dto.returnTo !== 'RETURNED'
                     ? 'IN_REVIEW'
                     : 'RETURNED'
                   : 'DRAFT';

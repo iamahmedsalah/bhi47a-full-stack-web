@@ -451,6 +451,24 @@ try {
     assert.equal(mutations.at(-1).questions[0].correctOptionIndex, 1);
     assert.equal(mutations.at(-1).questions[1].text, 'Second imported question');
   }
+  for (const [locale, localizedNames, expected] of [
+    ['ar', { creatorNameAr: 'د. سامي', creatorNameEn: 'Dr. Sami' }, 'د. سامي'],
+    ['en', { creatorNameAr: 'د. سامي', creatorNameEn: 'Dr. Sami' }, 'Dr. Sami'],
+    ['en', {}, 'سامي'],
+  ]) {
+    reset();
+    Object.assign(settings, { creatorName: 'سامي', ...localizedNames });
+    await page.goto(`${address}/${locale}/admin/quizzes`);
+    const ar = locale === 'ar';
+    const row = page.getByRole('row').filter({ hasText: settings.title });
+    await row.getByRole('button', { name: ar ? 'إجراءات الاختبار' : 'Quiz actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: ar ? 'معاينة الاختبار' : 'Preview Quiz', exact: true }).click();
+    const preview = page.getByRole('dialog');
+    await preview.getByText(expected, { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await preview.waitFor({ state: 'hidden' });
+  }
+
   // One deadline refresh unlocks the real student page without a reload.
   reset(4000);
   await page.goto(`${address}/en/dashboard/quizzes`);

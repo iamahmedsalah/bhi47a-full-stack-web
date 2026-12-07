@@ -23,6 +23,8 @@ export type ComplaintPriority = 'low' | 'medium' | 'high' | 'urgent';
 export interface ComplaintReply {
   senderId: string;
   senderName: string;
+  senderNameAr?: string;
+  senderNameEn?: string;
   senderRole: 'admin' | 'staff' | 'student';
   message: string;
   createdAt: string;
@@ -38,6 +40,7 @@ export interface ComplaintInternalNote {
 export interface ComplaintStatusHistory {
   fromStatus: string;
   toStatus: string;
+  changedBy?: string;
   changedByName?: string;
   changedAt: string;
 }
@@ -55,6 +58,8 @@ export interface Complaint {
   assignedGroup?: string;
   assignedStaffId?: string;
   assignedStaffName?: string;
+  assignedStaffNameAr?: string;
+  assignedStaffNameEn?: string;
   requesterName?: string;
   contactPhone?: string;
   contactEmail?: string;
@@ -91,6 +96,9 @@ export type ComplaintSettingsUpdate = Partial<Omit<ComplaintSettings, 'updatedAt
 export interface AssignableStaff {
   _id: string;
   name: string;
+  nameAr?: string;
+  staffType?: string;
+  titlePrefix?: string;
   email?: string;
   role: 'admin' | 'staff';
 }

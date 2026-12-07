@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { downloadExcel } from '@/lib/utils';
 
 // Reusable components
+import { AdminActionGroup } from '@/components/admin/action-group';
 import { PageTitleBanner } from '@/components/ui/page-title-banner';
 import { DataTableShell, type ColumnDef } from '@/components/ui/data-table-shell';
 import { FilterBar } from '@/components/ui/filter-bar';
@@ -278,18 +279,25 @@ function AcademicEmailsPageContent() {
         title={t('title')}
         icon={<Mail className="h-5 w-5" />}
         subtitle={t('subtitle')}
-      >
-        {canUploadEmails && (
-          <Button variant="outline" onClick={() => setIsUploadOpen(true)}>
-            <UploadCloud className="h-4 w-4" />
-            <span>{t('uploadEmails')}</span>
-          </Button>
-        )}
-        <Button variant="outline" onClick={exportAcademicEmails} disabled={isExporting}>
-          {isExporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-          <span>{tCommon('export')}</span>
-        </Button>
-      </PageTitleBanner>
+      />
+      <AdminActionGroup rtl={locale === 'ar'} actions={[
+        canUploadEmails && {
+          id: 'upload',
+          label: t('uploadEmails'),
+          icon: <UploadCloud />,
+          shortcut: true,
+          size: 'default',
+          onSelect: () => setIsUploadOpen(true),
+        },
+        {
+          id: 'export',
+          label: tCommon('export'),
+          icon: isExporting ? <Loader2 className="animate-spin" /> : <Download />,
+          size: 'default',
+          disabled: isExporting,
+          onSelect: exportAcademicEmails,
+        },
+      ]} />
 
       {/* Filters */}
       <FilterBar

@@ -93,6 +93,7 @@ export function ControlPartialOpenDialog({
   const allFilteredSelected =
     selectableFilteredIds.length > 0 &&
     selectableFilteredIds.every((id) => selectedSet.has(id));
+  const someFilteredSelected = selectableFilteredIds.some((id) => selectedSet.has(id));
 
   const toggleAllFiltered = (checked: boolean) => {
     setSelectedIds((prev) => {
@@ -162,7 +163,7 @@ export function ControlPartialOpenDialog({
       };
     }
     return {
-      label: isAr ? "غير مرصود (NULL)" : "Unentered (NULL)",
+      label: isAr ? "غير مرصود" : "Unentered",
       cls: "border-primary/35 bg-primary/12 text-primary",
     };
   };
@@ -177,7 +178,7 @@ export function ControlPartialOpenDialog({
       <DialogContent
         flush
         dir={isAr ? "rtl" : "ltr"}
-        className="max-w-2xl"
+        className="sm:max-w-3xl"
       >
         <DialogHeader>
           <div className="flex items-start gap-3 text-start">
@@ -192,21 +193,36 @@ export function ControlPartialOpenDialog({
               </DialogTitle>
               <DialogDescription className="text-start text-xs leading-relaxed">
                 {isAr
-                  ? "حدّد الطلاب المستحقين، ومنهم الغائبون الذين أدّوا امتحانًا بديلًا. يظل الرصد مقفولًا للطلاب المحجوبين حتى رفع الحجب."
-                  : "Select eligible students, including absent students who sat a make-up exam. Entry stays locked for students with a tuition hold."}
+                  ? "اختَر طالبًا أو أكثر لفتح الرصد في نفس الدورة."
+                  : "Select one or more students to open entry in the same cycle."}
               </DialogDescription>
             </div>
           </div>
         </DialogHeader>
 
         <DialogBody>
-          <div className="rounded-xl border border-border/60 bg-secondary/20 p-3.5 space-y-3">
+          <div className="rounded-xl border border-border/60 bg-secondary/20 p-3 space-y-3">
+            <dl className="grid grid-cols-3 gap-2 text-center text-xs">
+              <div className="rounded-lg border border-border/70 bg-background/40 px-1 py-2">
+                <dt className="text-muted-foreground">{isAr ? "متاح للرصد" : "Eligible"}</dt>
+                <dd className="mt-1 text-lg font-semibold tabular-nums">{selectableCandidates.length}</dd>
+              </div>
+              <div className="rounded-lg border border-primary/30 bg-primary/10 px-1 py-2">
+                <dt className="text-muted-foreground">{isAr ? "محدّد" : "Selected"}</dt>
+                <dd className="mt-1 text-lg font-semibold tabular-nums text-primary" aria-live="polite">{selectedIds.length}</dd>
+              </div>
+              <div className="rounded-lg border border-border/70 bg-background/40 px-1 py-2">
+                <dt className="text-muted-foreground">{isAr ? "محجوب" : "On hold"}</dt>
+                <dd className="mt-1 text-lg font-semibold tabular-nums">{deferredCount}</dd>
+              </div>
+            </dl>
             <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute top-1/2 -translate-y-1/2 start-3 size-4 text-muted-foreground" />
                 <Input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
+                  aria-label={isAr ? "البحث عن طالب" : "Search for a student"}
                   placeholder={
                     isAr
                       ? "ابحث بكود الطالب أو الاسم..."
@@ -237,23 +253,22 @@ export function ControlPartialOpenDialog({
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
                 <Checkbox
-                  checked={allFilteredSelected}
-                  disabled={selectableFilteredIds.length === 0}
+                  checked={allFilteredSelected ? true : someFilteredSelected ? "indeterminate" : false}
+                  disabled={selectableFilteredIds.length === 0 || mutation.isPending}
                   onCheckedChange={(v) => toggleAllFiltered(Boolean(v))}
                 />
                 <span>
                   {isAr
-                    ? `تحديد الكل المتاح (${selectableFilteredIds.length})`
-                    : `Select all eligible (${selectableFilteredIds.length})`}
+                    ? `تحديد المتاح في النتائج (${selectableFilteredIds.length})`
+                    : `Select eligible search results (${selectableFilteredIds.length})`}
                 </span>
               </label>
 
-              <span className="inline-flex items-center gap-1.5 rounded-squircle border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-[11px] font-bold text-primary">
+              {selectedIds.length > 0 && <Button size="sm" type="button" variant="ghost"
+                disabled={mutation.isPending} onClick={() => setSelectedIds([])}>
                 <Users className="size-3.5" aria-hidden="true" />
-                {isAr
-                  ? `تم اختيار ${selectedIds.length} من ${selectableCandidates.length}`
-                  : `${selectedIds.length} / ${selectableCandidates.length} selected`}
-              </span>
+                {isAr ? "إلغاء التحديد" : "Clear selection"}
+              </Button>}
             </div>
           </div>
 
@@ -285,7 +300,7 @@ export function ControlPartialOpenDialog({
                   : "No students match your search."}
             </div>
           ) : (
-            <div className="space-y-2 max-h-64 overflow-y-auto pe-1">
+            <div className="space-y-2 max-h-[38vh] overflow-y-auto pe-1">
               {filteredCandidates.map((student) => {
                 const isSelected = selectedSet.has(student.studentId);
                 const badge = reasonBadge(student.reasonKind);
@@ -301,10 +316,10 @@ export function ControlPartialOpenDialog({
                           : "border-border/60 bg-card/85 hover:border-border",
                     )}
                   >
-                    <div className="flex items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
                       <label
                         className={cn(
-                          "flex items-center gap-2.5 min-w-0 flex-1",
+                          "flex items-center gap-2.5 min-w-40 flex-1",
                           student.tuitionBlocked
                             ? "cursor-not-allowed"
                             : "cursor-pointer",
@@ -312,7 +327,7 @@ export function ControlPartialOpenDialog({
                       >
                         <Checkbox
                           checked={isSelected}
-                          disabled={student.tuitionBlocked}
+                          disabled={student.tuitionBlocked || mutation.isPending}
                           onCheckedChange={(v) =>
                             toggleStudent(student.studentId, Boolean(v))
                           }
@@ -376,13 +391,20 @@ export function ControlPartialOpenDialog({
             </div>
           )}
 
-          <div className="rounded-xl border border-border/60 bg-secondary/20 p-3.5 space-y-2">
-            <Label className="text-xs font-bold">
+          {deferredCount > 0 && (
+            <p className="flex items-start gap-2 rounded-lg border border-rose-500/25 bg-rose-500/10 p-2.5 text-xs text-muted-foreground">
+              <Lock className="size-4 shrink-0 text-rose-400" aria-hidden="true" />
+              <span>{isAr ? "الطلاب المحجوبين هيفضلوا في انتظار رفع الحجب، وتقدر تفتح الرصد للطلاب المتاحين دلوقتي." : "Students on hold will wait for clearance. You can open entry for eligible students now."}</span>
+            </p>
+          )}
+          <div className="space-y-2">
+            <Label htmlFor="control-partial-open-reason" className="text-xs font-bold">
               {isAr
-                ? "سبب فتح دورة الرصد الجزئي (اختياري — يُسجل في Audit Log):"
-                : "Reason for opening partial entry (optional — logged to Audit Log):"}
+                ? "سبب فتح الرصد (اختياري)"
+                : "Reason for opening entry (optional)"}
             </Label>
             <Input
+              id="control-partial-open-reason"
               value={openReason}
               onChange={(e) => setOpenReason(e.target.value)}
               maxLength={500}
@@ -397,12 +419,9 @@ export function ControlPartialOpenDialog({
         </DialogBody>
 
         <DialogFooter className="gap-2 rtl:sm:justify-start">
-          {deferredCount > 0 && <span className="text-xs text-muted-foreground">
-            {isAr ? `${deferredCount} طالب في انتظار رفع الحجب` : `${deferredCount} students awaiting hold clearance`}
-          </span>}
           <Button
             type="button"
-            disabled={(selectedIds.length === 0 && deferredCount === 0) || mutation.isPending}
+            disabled={(selectedIds.length === 0 && deferredCount === 0) || candidatesQuery.isFetching || candidatesQuery.isError || mutation.isPending}
             onClick={() => mutation.mutate()}
             className="rounded-squircle gap-1.5"
           >
@@ -411,7 +430,7 @@ export function ControlPartialOpenDialog({
             )}
             <span>
               {isAr
-                ? `فتح دورة الأعذار`
+                ? "فتح دورة الرصد"
                 : `Open partial entry`}
             </span>
           </Button>

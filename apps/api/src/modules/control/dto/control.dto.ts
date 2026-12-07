@@ -334,6 +334,10 @@ export class CarryIcDto {
 }
 export class ReviewSheetDto {
   @IsOptional()
+  @IsIn(['IN_REVIEW', 'RETURNED'])
+  returnTo?: 'IN_REVIEW' | 'RETURNED';
+
+  @IsOptional()
   @IsBoolean()
   allowMissing?: boolean;
   @IsOptional()

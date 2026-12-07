@@ -36,7 +36,10 @@ import {
 import { normalizeSearchTerm } from '../../common/utils/search.util';
 import { AppLoggerService } from '../../core/logger/logger.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { getComplaintIntakeStatus } from '@student-portal/shared';
+import {
+  formatStaffDisplayName,
+  getComplaintIntakeStatus,
+} from '@student-portal/shared';
 import { defaultPasswordHasher } from '../../security/password-hasher';
 import { randomUUID } from 'node:crypto';
 import { isEmail } from 'class-validator';
@@ -520,7 +523,12 @@ export class ComplaintsService {
       });
     }
 
-    return createPaginatedResult(items, total, page, limit);
+    return createPaginatedResult(
+      await this.withStaffNames(items),
+      total,
+      page,
+      limit,
+    );
   }
 
   async getStats() {
@@ -621,7 +629,69 @@ export class ComplaintsService {
         .lean(),
       this.complaintModel.countDocuments(filter),
     ]);
-    return createPaginatedResult(items, total, page, limit);
+    return createPaginatedResult(
+      await this.withStaffNames(items),
+      total,
+      page,
+      limit,
+    );
+  }
+
+  private async withStaffNames<
+    T extends Pick<Complaint, 'assignedStaffId' | 'replies'>,
+  >(tickets: T[]) {
+    const ids = new Set<string>();
+    for (const ticket of tickets) {
+      if (ticket.assignedStaffId) ids.add(String(ticket.assignedStaffId));
+      for (const reply of ticket.replies ?? []) {
+        if (reply.senderRole !== 'student' && reply.senderId)
+          ids.add(String(reply.senderId));
+      }
+    }
+    const validIds = [...ids].filter((id) => Types.ObjectId.isValid(id));
+    const staff = validIds.length
+      ? await this.userModel
+          .find({ _id: { $in: validIds }, role: { $in: ['admin', 'staff'] } })
+          .select('name nameAr role staffType titlePrefix')
+          .lean()
+      : [];
+    const staffById = new Map(
+      staff.map((person) => [String(person._id), person]),
+    );
+
+    return tickets.map(({ replies, ...ticket }) => {
+      const assignee = staffById.get(String(ticket.assignedStaffId));
+      return {
+        ...ticket,
+        assignedStaffNameAr: assignee
+          ? formatStaffDisplayName(assignee, 'ar')
+          : undefined,
+        assignedStaffNameEn: assignee
+          ? formatStaffDisplayName(assignee, 'en')
+          : undefined,
+        replies: replies?.map((reply) => {
+          const sender =
+            reply.senderRole === 'student'
+              ? undefined
+              : staffById.get(String(reply.senderId));
+          return {
+            ...reply,
+            senderNameAr: sender
+              ? formatStaffDisplayName(sender, 'ar')
+              : undefined,
+            senderNameEn: sender
+              ? formatStaffDisplayName(sender, 'en')
+              : undefined,
+          };
+        }),
+      };
+    });
+  }
+
+  async getAdminDetail(id: string) {
+    const ticket = await this.findOne(id);
+    const [detail] = await this.withStaffNames([ticket.toObject()]);
+    return detail;
   }
 
   async findAssignableStaff() {
@@ -630,7 +700,7 @@ export class ComplaintsService {
         role: { $in: ['admin', 'staff'] },
         isActive: true,
       })
-      .select('_id name email role permissions')
+      .select('_id name nameAr email role staffType titlePrefix permissions')
       .sort({ role: 1, name: 1 })
       .lean();
   }
@@ -996,7 +1066,8 @@ export class ComplaintsService {
       );
     }
 
-    const mapDetail = (ticket: (typeof tickets)[0]) => ({
+    const [selectedTicket] = await this.withStaffNames([tickets[0]]);
+    const mapDetail = (ticket: typeof selectedTicket) => ({
       _id: ticket._id,
       ticketNumber: ticket.ticketNumber,
       title: ticket.title,
@@ -1009,11 +1080,15 @@ export class ComplaintsService {
       studentName: ticket.requesterName || ticket.studentName,
       assignedGroup: ticket.assignedGroup,
       assignedStaffName: ticket.assignedStaffName,
+      assignedStaffNameAr: ticket.assignedStaffNameAr,
+      assignedStaffNameEn: ticket.assignedStaffNameEn,
       screenshotUrl: ticket.screenshotUrl,
       createdAt: ticket.createdAt,
       updatedAt: ticket.updatedAt,
       replies: (ticket.replies || []).map((r) => ({
         senderName: r.senderName,
+        senderNameAr: r.senderNameAr,
+        senderNameEn: r.senderNameEn,
         senderRole: r.senderRole,
         message: r.message,
         createdAt: r.createdAt,
@@ -1021,7 +1096,7 @@ export class ComplaintsService {
     });
 
     return {
-      selectedTicket: mapDetail(tickets[0]),
+      selectedTicket: mapDetail(selectedTicket),
       allTickets: tickets.map((t) => ({
         _id: t._id,
         ticketNumber: t.ticketNumber,

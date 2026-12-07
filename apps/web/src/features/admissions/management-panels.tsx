@@ -1,6 +1,7 @@
 "use client";
 import { useHydrated } from "@/hooks/use-hydrated";
 import NextImage from "next/image";
+import { AdminActionGroup } from "@/components/admin/action-group";
 import { AdmissionSection } from "./admission-section";
 import { AcademicYearChoice } from "./academic-year-choice";
 import { getAdmissionErrorMessage } from "./admission-error";
@@ -31,7 +32,7 @@ import { getApiErrorDetails, getApiErrorMessage } from "@/lib/api";
 import { cairoDateTimeToIso, toCairoDateTimeLocal } from "@/lib/cairo-time";
 import { exportElementToPng } from "@/lib/export-utils";
 import { cn } from "@/lib/cn";
-import { Ban, Edit2, Loader2, QrCode, Trash2, Users } from "lucide-react";
+import { Ban, Edit2, Loader2, Plus, QrCode, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 
 import { listAdmissionPeriods } from "./api";
@@ -96,7 +97,7 @@ function selectionColumn<T extends { _id: string }>(
   };
 }
 export function AdmissionAccessPanel() {
-  const { t, date, userId, isAdmin } = useAdmissionUI(),
+  const { t, date, userId, isAdmin, locale } = useAdmissionUI(),
     client = useQueryClient(),
     state = useTableState({ defaultFilters: {} });
   const [creating, setCreating] = useState(false),
@@ -267,10 +268,15 @@ export function AdmissionAccessPanel() {
         title={t("tabs.access")}
         description={t("accessDescription")}
         icon={<QrCode className="h-5 w-5" />}
-        actions={
-          <Button onClick={() => setCreating(true)}>{t("createAccess")}</Button>
-        }
       />
+      <AdminActionGroup rtl={locale === "ar"} actions={[{
+        id: "create",
+        label: t("createAccess"),
+        icon: <Plus />,
+        size: "default",
+        variant: "default",
+        onSelect: () => setCreating(true),
+      }]} />
       <div className="flex gap-3">
         {state.selectedKeys.length > 0 && (
           <Button
@@ -902,12 +908,15 @@ export function AdmissionGroupsPanel() {
         title={t("tabs.groups")}
         description={t("groupsDescription")}
         icon={<Users className="h-5 w-5" />}
-        actions={
-          <Button onClick={() => setEditing("create")}>
-            {t("createGroup")}
-          </Button>
-        }
       />
+      <AdminActionGroup rtl={locale === "ar"} actions={[{
+        id: "create",
+        label: t("createGroup"),
+        icon: <Plus />,
+        size: "default",
+        variant: "default",
+        onSelect: () => setEditing("create"),
+      }]} />
       <div className="flex flex-wrap gap-3">
         <div className="w-full sm:w-60">
           <AcademicYearChoice

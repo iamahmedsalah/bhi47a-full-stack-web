@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { AdminActionGroup } from "@/components/admin/action-group";
 import { Button } from "@/components/ui/button";
 import {
   attendanceApi,
@@ -14,11 +15,13 @@ export function AttendanceExportButton({
   sessionId,
   filters = {},
   disabled,
+  pageAction = false,
 }: {
   isArabic: boolean;
   sessionId?: string;
   filters?: AttendanceSessionQuery;
   disabled?: boolean;
+  pageAction?: boolean;
 }) {
   const [downloading, setDownloading] = useState(false);
   const download = async () => {
@@ -50,32 +53,29 @@ export function AttendanceExportButton({
       setDownloading(false);
     }
   };
+  const label = downloading
+    ? (isArabic ? "جاري تجهيز التقرير…" : "Preparing report…")
+    : (isArabic ? "تنزيل Excel" : "Download Excel");
+  const title = isArabic
+    ? "تنزيل كل السجلات المطابقة، وليس الصفحة الحالية فقط"
+    : "Download all matching records, across every page";
+  const icon = downloading ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Download aria-hidden="true" />;
+
+  if (pageAction) {
+    return <AdminActionGroup rtl={isArabic} actions={[{
+      id: "export",
+      icon,
+      label,
+      title,
+      busy: downloading,
+      disabled: disabled || downloading,
+      onSelect: download,
+    }]} />;
+  }
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      disabled={disabled || downloading}
-      onClick={download}
-      className="gap-2"
-      title={
-        isArabic
-          ? "تنزيل كل السجلات المطابقة، وليس الصفحة الحالية فقط"
-          : "Download all matching records, across every page"
-      }
-    >
-      {downloading ? (
-        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-      ) : (
-        <Download className="h-4 w-4" aria-hidden="true" />
-      )}
-      {downloading
-        ? isArabic
-          ? "جاري تجهيز التقرير…"
-          : "Preparing report…"
-        : isArabic
-          ? "تنزيل Excel"
-          : "Download Excel"}
+    <Button type="button" variant="outline" size="sm" disabled={disabled || downloading} onClick={download} title={title}>
+      {icon}
+      {label}
     </Button>
   );
 }

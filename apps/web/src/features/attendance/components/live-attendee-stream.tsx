@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
-import { ATTENDANCE_RECORD_DELETE_LIMIT } from "@student-portal/shared";
+import { ATTENDANCE_RECORD_DELETE_LIMIT, getLocalizedStaffRawName } from "@student-portal/shared";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   Users,
@@ -661,10 +661,14 @@ export function LiveAttendeeStream({
                           }
                         >
                           <time dateTime={record.checkedInAt}>{dateLabel}</time>
-                          {record.markedByName && (
+                          {(record.markedByName || record.markedByNameAr || record.markedByNameEn) && (
                             <p className="mt-1">
                               {isArabic ? "سجله:" : "Recorded by:"}{" "}
-                              <bdi>{(isArabic ? record.markedByNameAr : record.markedByNameEn) || record.markedByName}</bdi>
+                              <bdi>{getLocalizedStaffRawName({
+                                name: record.markedByName,
+                                nameAr: record.markedByNameAr,
+                                nameEn: record.markedByNameEn,
+                              }, isArabic ? 'ar' : 'en')}</bdi>
                             </p>
                           )}
                           {record.note && (

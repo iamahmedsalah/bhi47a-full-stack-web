@@ -1,4 +1,5 @@
 "use client";
+import { AdminActionGroup } from "@/components/admin/action-group";
 import { AdmissionSection } from "./admission-section";
 import { getAdmissionErrorMessage } from "./admission-error";
 import { useEffect, useMemo, useState } from "react";
@@ -438,28 +439,21 @@ export function AdmissionRequests({ queue = 'all' }: { queue?: AdmissionQueue | 
         title={t("tabs.requests")}
         description={t("requestDescription")}
         icon={<GraduationCap className="h-5 w-5" />}
-        actions={
-          <>
-            {" "}
-            {can(PERMISSIONS.ADMISSIONS_EXPORT) && (
-              <Button
-                variant="outline"
-                className="h-10 gap-1.5 rounded-squircle shrink-0"
-                onClick={async () => {
-                  try {
-                    await admissionDownload("export", params);
-                  } catch (e) {
-                    setError(getAdmissionErrorMessage(e, t));
-                  }
-                }}
-              >
-                <Download className="h-4 w-4" />
-                <span>{t("export")}</span>
-              </Button>
-            )}
-          </>
-        }
       />
+      <AdminActionGroup rtl={locale === "ar"} actions={[can(PERMISSIONS.ADMISSIONS_EXPORT) && {
+        id: "export",
+        label: t("export"),
+        icon: <Download />,
+        size: "default",
+        className: "gap-1.5",
+        onSelect: async () => {
+          try {
+            await admissionDownload("export", params);
+          } catch (e) {
+            setError(getAdmissionErrorMessage(e, t));
+          }
+        },
+      }]} />
       <ConfirmDialog
         open={Boolean(deleting)}
         onOpenChange={(open) => {

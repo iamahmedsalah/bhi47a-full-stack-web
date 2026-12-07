@@ -376,6 +376,8 @@ export interface ControlAuditRow {
   reason: string | null;
   at: string;
   actorName: string | null;
+  actorNameAr?: string;
+  actorNameEn?: string;
   studentCode: string | null;
   studentName: string | null;
 }

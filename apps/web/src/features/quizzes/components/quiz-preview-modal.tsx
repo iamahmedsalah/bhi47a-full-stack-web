@@ -24,6 +24,7 @@ import {
   ShieldCheck,
   Check,
 } from 'lucide-react';
+import { getLocalizedStaffRawName } from '@student-portal/shared';
 import type { QuizItem } from '../api';
 
 export interface QuizPreviewModalProps {
@@ -45,9 +46,14 @@ export function QuizPreviewModal({
 }: QuizPreviewModalProps) {
   if (!quiz) return null;
 
+  const creatorName = getLocalizedStaffRawName({
+    name: quiz.creatorName,
+    nameAr: quiz.creatorNameAr,
+    nameEn: quiz.creatorNameEn,
+  }, isAr ? 'ar' : 'en');
   const questions = quiz.questions || [];
   const totalQuestions = questions.length;
-  const courseDisplay = `${quiz.courseCode} - ${isAr ? quiz.courseNameAr || quiz.courseName : quiz.courseName}`;
+  const courseDisplay = `${quiz.courseCode} - ${(isAr ? quiz.courseNameAr : quiz.courseNameEn) || quiz.courseName}`;
 
   const formatDateTime = (dateStr?: string) => {
     if (!dateStr) return null;
@@ -97,11 +103,11 @@ export function QuizPreviewModal({
                     <BookOpen className="h-3.5 w-3.5 text-primary" />
                     <span>{courseDisplay}</span>
                   </span>
-                  {quiz.creatorName && (
+                  {creatorName && (
                     <>
                       <span>•</span>
                       <span>
-                        {isAr ? 'بواسطة:' : 'By:'} {quiz.creatorName}
+                        {isAr ? 'بواسطة:' : 'By:'} <bdi>{creatorName}</bdi>
                       </span>
                     </>
                   )}

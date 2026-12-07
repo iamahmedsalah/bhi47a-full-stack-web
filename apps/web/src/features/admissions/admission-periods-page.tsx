@@ -11,6 +11,7 @@ import { PERMISSIONS, type AdmissionPeriodItem } from "@student-portal/shared";
 import { useAuth } from "@/providers/auth-provider";
 import { useTableState } from "@/hooks/use-table-state";
 import { RestrictedFeature } from "@/components/admin/restricted-feature";
+import { AdminActionGroup } from "@/components/admin/action-group";
 import { PageTitleBanner } from "@/components/ui/page-title-banner";
 import {
   DataTableShell,
@@ -321,32 +322,23 @@ export default function AdmissionPeriodsPage({
           title={t("title")}
           description={t("description")}
           icon={<CalendarDays className="h-5 w-5" />}
-          actions={
-            <>
-              {canManage && (
-                <Button disabled={pending} onClick={() => setForm("create")}>
-                  <Plus className="h-4 w-4" />
-                  {t("create")}
-                </Button>
-              )}
-            </>
-          }
         />
       ) : (
-        <>
-          <PageTitleBanner
-            title={t("title")}
-            subtitle={t("description")}
-            icon={<CalendarDays className="h-5 w-5" />}
-          />
-          {canManage && (
-            <Button disabled={pending} onClick={() => setForm("create")}>
-              <Plus className="h-4 w-4" />
-              {t("create")}
-            </Button>
-          )}
-        </>
+        <PageTitleBanner
+          title={t("title")}
+          subtitle={t("description")}
+          icon={<CalendarDays className="h-5 w-5" />}
+        />
       )}
+      <AdminActionGroup rtl={locale === "ar"} actions={[canManage && {
+        id: "create",
+        label: t("create"),
+        icon: <Plus />,
+        size: "default",
+        variant: "default",
+        disabled: pending,
+        onSelect: () => setForm("create"),
+      }]} />
       <div className="flex flex-wrap items-center gap-3">
         <Input
           className="max-w-md rounded-squircle"

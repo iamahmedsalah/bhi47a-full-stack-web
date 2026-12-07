@@ -335,6 +335,7 @@ describe('performance remediation: real JWT, isolated MongoDB, HTTP concurrency'
       courses as never,
       registrations as never,
       profiles as never,
+      users as never,
       notificationService,
       {} as never,
       metrics,

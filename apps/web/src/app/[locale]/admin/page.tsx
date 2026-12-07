@@ -58,6 +58,7 @@ import {
   YAxis,
 } from "recharts";
 import api, { getApiErrorMessage, PaginatedResponse } from "@/lib/api";
+import { AdminActionGroup } from '@/components/admin/action-group';
 import { PageTitleBanner } from "@/components/ui/page-title-banner";
 import { CourseEnrolledStudentsDialog } from "@/features/courses/components/course-enrolled-students-dialog";
 import { QuickAction, StudentLoginShortcut } from "@/components/dashboard/quick-actions";
@@ -691,27 +692,19 @@ export default function AdminDashboard() {
             ? "لوحة المتابعة التشغيلية والإحصاءات الأكاديمية للمعهد."
             : "Quick operational view for portal activity."
         }
-      >
-        <div
-          data-no-export="true"
-          className="flex flex-wrap items-center gap-2"
-        >
-          {hasPerm("analytics.export") && (
-            <button
-              type="button"
-              onClick={() => setIsAnalyticsExportModalOpen(true)}
-              className="flex items-center gap-2 px-4 py-2 rounded-squircle text-xs sm:text-sm font-semibold transition-all cursor-pointer bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/30 hover:bg-teal-500/20 shadow-sm"
-            >
-              <FileSpreadsheet className="h-4 w-4 text-teal-500" />
-              <span>
-                {isAr
-                  ? "تصدير التحليلات الشاملة (Excel)"
-                  : "Export Full Analytics (Excel)"}
-              </span>
-            </button>
-          )}
+      />
+      {hasPerm("analytics.export") && (
+        <div data-no-export="true">
+          <AdminActionGroup rtl={isAr} actions={[{
+            id: "export",
+            label: isAr ? "تصدير التحليلات الشاملة (Excel)" : "Export Full Analytics (Excel)",
+            icon: <FileSpreadsheet className="text-teal-500" />,
+            size: "default",
+            className: "border-teal-500/30 bg-teal-500/10 text-xs font-semibold text-teal-600 shadow-sm hover:bg-teal-500/20 sm:text-sm dark:text-teal-400",
+            onSelect: () => setIsAnalyticsExportModalOpen(true),
+          }]} />
         </div>
-      </PageTitleBanner>
+      )}
 
       <div
         ref={dashboardContainerRef}

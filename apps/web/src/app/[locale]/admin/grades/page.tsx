@@ -33,6 +33,7 @@ import {
 import { DataUploadDialog } from "@/components/ui/data-upload-dialog";
 import { FilterBar } from "@/components/ui/filter-bar";
 import { PageSkeletonLoader } from "@/components/ui/page-suspense-fallback";
+import { AdminActionGroup } from '@/components/admin/action-group';
 import { PageTitleBanner } from "@/components/ui/page-title-banner";
 import { PermissionGuard } from "@/components/ui/permission-guard";
 import {
@@ -380,85 +381,7 @@ function GradesPageContent() {
             ? "إدارة درجات الاختبارات والنتائج الأكاديمية للطلاب."
             : "Manage exam grades, results, and student academic progress."
         }
-      >
-        {canUploadGrades && !isControlComponent && (
-          <Button
-            variant="outline"
-            onClick={() => setIsUploadOpen(true)}
-            className="rounded-squircle"
-          >
-            <UploadCloud className="h-4 w-4" />
-            {isAr ? "رفع الدرجات" : "Upload Grades"}
-          </Button>
-        )}
-        <Button
-          variant="outline"
-          onClick={() => void handleExport()}
-          disabled={isExporting}
-          className="rounded-squircle"
-        >
-          {isExporting ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Download className="h-4 w-4" />
-          )}
-          {isAr ? "تصدير" : "Export"}
-        </Button>
-        {canPublishHistorical && (
-          <Button
-            variant="outline"
-            className="rounded-squircle"
-            onClick={() => setIsHistoricalPublishOpen(true)}
-          >
-            <UploadCloud className="h-4 w-4" />
-            {isAr ? "نشر الدرجات التاريخية" : "Publish historical grades"}
-          </Button>
-        )}
-        {canManageVisibility && (
-          <Button variant="outline" onClick={() => setIsPublishModalOpen(true)}>
-            <CalendarClock className="h-4 w-4" />
-            {isAr
-              ? "إتاحة النتائج وجدولتها"
-              : "Results visibility and schedule"}
-          </Button>
-        )}
-        {canManageAcademicProgress && (
-          <>
-            <Button
-              variant="outline"
-              onClick={() => setIsRecalculateOpen(true)}
-              className="rounded-squircle border-sky-500/30 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20"
-            >
-              <RefreshCw className="h-4 w-4 text-sky-400" />
-              {isAr
-                ? "إعادة حساب المعدل والمستويات"
-                : "Recalculate GPA and levels"}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => setIsAuditWarningsOpen(true)}
-              className="rounded-squircle border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
-            >
-              <AlertTriangle className="h-4 w-4 text-amber-400" />
-              {isAr ? "تدقيق إنذارات الـ CGPA" : "Audit CGPA Warnings"}
-            </Button>
-          </>
-        )}
-      </PageTitleBanner>
-      {canPublishHistorical && (
-        <HistoricalPublicationModal
-          open={isHistoricalPublishOpen}
-          onOpenChange={setIsHistoricalPublishOpen}
-          isAr={isAr}
-        />
-      )}
-      <ControlReleasePanel locale={locale} />
-      <HelpNote
-        title={isAr ? "ملاحظات إتاحة النتائج" : "Result visibility notes"}
-      >
-        {tControl("visibilityNote")}
-      </HelpNote>
-
+      />
       <div data-admin-tab-strip="" role="group" aria-label={isAr ? "مكوّنات الدرجات" : "Grade components"}>
         {[
           {
@@ -496,6 +419,68 @@ function GradesPageContent() {
           </button>
         ))}
       </div>
+
+      <AdminActionGroup rtl={isAr} actions={[
+        canUploadGrades && !isControlComponent && {
+          id: "upload",
+          label: isAr ? "رفع الدرجات" : "Upload Grades",
+          icon: <UploadCloud />,
+          shortcut: true,
+          size: "default",
+          onSelect: () => setIsUploadOpen(true),
+        },
+        {
+          id: "export",
+          label: isAr ? "تصدير" : "Export",
+          icon: isExporting ? <Loader2 className="animate-spin" /> : <Download />,
+          size: "default",
+          disabled: isExporting,
+          onSelect: handleExport,
+        },
+        canPublishHistorical && {
+          id: "publish-history",
+          label: isAr ? "نشر الدرجات التاريخية" : "Publish historical grades",
+          icon: <UploadCloud />,
+          size: "default",
+          onSelect: () => setIsHistoricalPublishOpen(true),
+        },
+        canManageVisibility && {
+          id: "visibility",
+          label: isAr ? "إتاحة النتائج وجدولتها" : "Results visibility and schedule",
+          icon: <CalendarClock />,
+          size: "default",
+          onSelect: () => setIsPublishModalOpen(true),
+        },
+        canManageAcademicProgress && {
+          id: "recalculate",
+          label: isAr ? "إعادة حساب المعدل والمستويات" : "Recalculate GPA and levels",
+          icon: <RefreshCw className="text-sky-400" />,
+          size: "default",
+          className: "border-sky-500/30 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20",
+          onSelect: () => setIsRecalculateOpen(true),
+        },
+        canManageAcademicProgress && {
+          id: "audit",
+          label: isAr ? "تدقيق إنذارات الـ CGPA" : "Audit CGPA Warnings",
+          icon: <AlertTriangle className="text-amber-400" />,
+          size: "default",
+          className: "border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20",
+          onSelect: () => setIsAuditWarningsOpen(true),
+        },
+      ]} />
+      {canPublishHistorical && (
+        <HistoricalPublicationModal
+          open={isHistoricalPublishOpen}
+          onOpenChange={setIsHistoricalPublishOpen}
+          isAr={isAr}
+        />
+      )}
+      <ControlReleasePanel locale={locale} />
+      <HelpNote
+        title={isAr ? "ملاحظات إتاحة النتائج" : "Result visibility notes"}
+      >
+        {tControl("visibilityNote")}
+      </HelpNote>
 
       <FilterBar
         compact

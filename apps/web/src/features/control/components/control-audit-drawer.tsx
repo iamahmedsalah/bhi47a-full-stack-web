@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { useTranslations } from "next-intl";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, History, Loader2, Eye } from "lucide-react";
+import { getLocalizedStaffRawName } from "@student-portal/shared";
 import { Button } from "@/components/ui/button";
 import { getApiErrorMessage } from "@/lib/api";
 import {
@@ -32,6 +33,10 @@ interface ControlAuditDrawerProps {
   studentId?: string | null;
   studentLabel?: string | null;
   locale: string;
+}
+
+function auditActorName(item: ControlAuditRow, locale: string) {
+  return getLocalizedStaffRawName({ name: item.actorName, nameAr: item.actorNameAr, nameEn: item.actorNameEn }, locale) || "—";
 }
 
 function formatCairoTimestamp(value: string, locale: string): string {
@@ -274,7 +279,7 @@ export function ControlAuditDrawer({
                   <span>
                     {isAr ? "بواسطة: " : "By: "}
                     <span className="font-medium text-foreground">
-                      {item.actorName ?? "—"}
+                      <bdi>{auditActorName(item, locale)}</bdi>
                     </span>
                   </span>
                   <span>{t(`auditSources.${item.source}`)}</span>
@@ -325,7 +330,7 @@ export function ControlAuditDrawer({
             {preview && (
               <div className="space-y-3">
                 <p>
-                  {preview.actorName} · {actionLabel(preview.action)} ·{" "}
+                  <bdi>{auditActorName(preview, locale)}</bdi> · {actionLabel(preview.action)} ·{" "}
                   {t(`auditSources.${preview.source}`)}
                 </p>
                 <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">

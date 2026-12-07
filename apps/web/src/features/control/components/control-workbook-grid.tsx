@@ -251,6 +251,7 @@ function getBulkMarkChanges({
 
 interface Props {
   canPublish?: boolean;
+  backAction?: AdminAction;
   principalId?: string;
   requestSheetId?: string;
   sheetDetails: ControlSheetDetails;
@@ -267,6 +268,7 @@ interface Props {
 /** All component columns stay visible; the selected component owns editing/review. */
 export function ControlWorkbookGrid({
   canPublish = false,
+  backAction,
   principalId,
   requestSheetId,
   sheetDetails: detail,
@@ -292,6 +294,7 @@ export function ControlWorkbookGrid({
   >(null);
   const [partialReason, setPartialReason] = useState("");
   const [partialAllowMissing, setPartialAllowMissing] = useState(false);
+  const [returnDirectlyToTeacher, setReturnDirectlyToTeacher] = useState(false);
   const [petitionCreateOpen, setPetitionCreateOpen] = useState(false);
   const [activePetitionReview, setActivePetitionReview] =
     useState<ControlPetition | null>(null);
@@ -712,9 +715,30 @@ export function ControlWorkbookGrid({
     return { total: ids.size, entered, held };
   }, [byId, key, partialAllowedSet, partialCycle]);
   const partialMissing = partialReadiness.total - partialReadiness.entered;
+  const pendingReturnPhase = (isPartialOpen ? partialCycle?.phase : sheet.workflowState) === "PENDING_APPROVAL";
+  const canChooseReturnDestination = pendingReturnPhase && caps.canReopen;
+  const returnTo = pendingReturnPhase && !(canChooseReturnDestination && returnDirectlyToTeacher)
+    ? "IN_REVIEW"
+    : "RETURNED";
+  const returnDescription = t(returnTo === "IN_REVIEW" ? "returnToControlDescription" : "returnToTeacherDescription");
+  const returnDestinationOptions = canChooseReturnDestination && (
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label={t("returnDestination")}>
+      <Button type="button" variant={returnTo === "IN_REVIEW" ? "default" : "outline"}
+        aria-pressed={returnTo === "IN_REVIEW"} disabled={busy}
+        onClick={() => setReturnDirectlyToTeacher(false)}>
+        {t("returnToControl")}
+      </Button>
+      <Button type="button" variant={returnTo === "RETURNED" ? "default" : "outline"}
+        aria-pressed={returnTo === "RETURNED"} disabled={busy}
+        onClick={() => setReturnDirectlyToTeacher(true)}>
+        {t("returnToTeacher")}
+      </Button>
+    </div>
+  );
   function openPartialAction(action: NonNullable<typeof partialAction>) {
     setPartialAllowMissing(false);
     setPartialReason("");
+    setReturnDirectlyToTeacher(false);
     setPartialAction(action);
   }
   const canEditRow = useCallback(
@@ -1501,12 +1525,20 @@ export function ControlWorkbookGrid({
           }
         }
         const latest = await getControlSheet(sheet.id);
+        if (transitionAction === "RETURN" && latest.sheet.workflowState !== sheet.workflowState) {
+          setAction(null);
+          await refresh();
+          throw new Error(t("returnStageChanged"));
+        }
         const updated = await reviewControlSheet(sheet.id, {
           action: transitionAction,
           ...attemptReview,
           expectedRevision: latest.sheet.revision,
           allowMissing: readiness.total > readiness.entered,
+          ...(transitionAction === "RETURN" && { returnTo }),
         });
+        if (transitionAction === "RETURN")
+          toast.success(t(returnTo === "IN_REVIEW" ? "returnedToControl" : "returnedToTeacher"));
         const excluded = updated.reviewSummary?.excludedCount ?? 0;
         if (excluded > 0)
           toast.warning(t("reviewExcludedNotice", { count: excluded }));
@@ -1567,12 +1599,9 @@ export function ControlWorkbookGrid({
         await returnControlPartialEntry(sheet.id, {
           expectedPartialRevision: partialCycle.revision,
           reason: partialReason.trim(),
+          returnTo,
         });
-        toast.success(
-          rtl
-            ? "تمت إعادة الرصد الجزئي للمراجعة للطلاب المحددين فقط"
-            : "Partial entry returned for selected students only",
-        );
+        toast.success(t(returnTo === "IN_REVIEW" ? "returnedToControl" : "returnedToTeacher"));
       } else {
         await approveControlPartialEntry(sheet.id, {
           expectedPartialRevision: partialCycle.revision,
@@ -1783,7 +1812,12 @@ export function ControlWorkbookGrid({
   );
 
   if (accessLost) {
-    return <p role="alert" className="text-sm text-danger">{getApiErrorMessage(live.error)}</p>;
+    return (
+      <div className="space-y-3">
+        <AdminActionGroup actions={[backAction]} rtl={rtl} />
+        <p role="alert" className="text-sm text-danger">{getApiErrorMessage(live.error)}</p>
+      </div>
+    );
   }
   if (workbook.isLoading || (workbook.isError && !workbook.data)) {
     const content = workbook.isLoading ? (
@@ -1795,7 +1829,8 @@ export function ControlWorkbookGrid({
       </div>
     );
     return (
-      <div dir={rtl ? "rtl" : "ltr"}>
+      <div dir={rtl ? "rtl" : "ltr"} className="space-y-3">
+        <AdminActionGroup actions={[backAction]} rtl={rtl} />
         {renderGradeSurface(content)}
       </div>
     );
@@ -2248,38 +2283,245 @@ export function ControlWorkbookGrid({
             </Button>
           ))}
         </div>
-        <span
-          className="inline-flex items-center gap-1.5 px-1 text-sm md:ms-auto md:text-xs"
-          role="status"
-          aria-live="polite"
-        >
-          <SaveStateIcon
-            className={cn(
-              "size-4 shrink-0",
-              saveState === "saving" && "text-primary motion-safe:animate-spin",
-              saveState === "saveFailed" && "text-danger",
-              saveState === "unsaved" && "text-warning",
-              saveState === "saved" && "text-emerald-500",
-            )}
-            aria-hidden="true"
-          />
-          {t(`workflow.${sheet.workflowState}`)} ·{" "}
-          {t(saveState)}
-        </span>
-        {(failed || pending) && (
-          <Button
-            variant="outline"
-            disabled={saving || !canEdit || !hasSavableDraft || needsSchemeRefresh}
-            onClick={() => {
-              setFailed(false);
-              setResumeRequired(false);
-              void save();
-            }}
-          >
-            {t("retrySave")}
-          </Button>
-        )}
       </div>
+      <AdminActionGroup actions={sheet.locked ? [backAction] : [backAction, ...sheetTools]} rtl={rtl} />
+      {/* Primary Governance & Workflow Actions Strip */}
+      <div
+        inert={sheet.locked}
+        className="grid gap-3 rounded-2xl border border-border/80 bg-card/75 p-3.5 md:flex md:flex-wrap md:items-center md:justify-between"
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <div role="status" aria-live="polite" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+            <div
+              className={cn(
+                "inline-flex items-center gap-1.5 px-3 py-1 rounded-squircle text-xs font-bold border",
+                sheet.workflowState === "APPROVED"
+                  ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+                  : sheet.workflowState === "PARTIAL_OPEN"
+                    ? "bg-amber-500/12 text-amber-300 border-amber-500/35"
+                    : ["IN_REVIEW", "PENDING_APPROVAL"].includes(
+                          sheet.workflowState,
+                        )
+                      ? "bg-blue-500/10 text-blue-400 border-blue-500/30"
+                      : sheet.workflowState === "RETURNED"
+                        ? "bg-rose-500/10 text-rose-400 border-rose-500/30"
+                        : "bg-surface text-muted-foreground border-border/70",
+              )}
+            >
+              <span className="size-2 rounded-full animate-pulse bg-current" />
+              <span>
+                {t(`workflow.${sheet.workflowState}`)}
+                {isPartialOpen && partialCycle && (
+                  <>
+                    {" · "}
+                    {t(`partial.phase.${partialCycle.phase}`)}
+                  </>
+                )}
+              </span>
+            </div>
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <SaveStateIcon
+                aria-hidden="true"
+                className={cn(
+                  "size-4 shrink-0",
+                  saveState === "saving" && "text-primary motion-safe:animate-spin",
+                  saveState === "saveFailed" && "text-danger",
+                  saveState === "unsaved" && "text-warning",
+                  saveState === "saved" && "text-emerald-500",
+                )}
+              />
+              {t(saveState)}
+            </span>
+          </div>
+          {(failed || pending) && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="max-md:min-h-11"
+              disabled={saving || !canEdit || !hasSavableDraft || needsSchemeRefresh}
+              onClick={() => {
+                setFailed(false);
+                setResumeRequired(false);
+                void save();
+              }}
+            >
+              {t("retrySave")}
+            </Button>
+          )}
+        </div>
+
+        <div className="flex min-w-0 flex-wrap items-center gap-2 empty:hidden max-md:[&>button]:h-auto max-md:[&>button]:min-h-11 max-md:[&>button]:max-w-full max-md:[&>button]:whitespace-normal max-md:[&>button]:py-2 max-md:[&>[data-control-primary]]:w-full">
+          {caps.canSubmit &&
+            ["DRAFT", "RETURNED"].includes(sheet.workflowState) && (
+              <Button
+                type="button"
+                size="sm"
+                className="rounded-squircle text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm gap-1.5 h-8 px-4"
+                disabled={pending || sheet.locked}
+                data-control-primary=""
+                onClick={() => setAction("SUBMIT")}
+              >
+                <Send className="size-3.5" />
+                <span>{t("SUBMIT")}</span>
+              </Button>
+            )}
+
+          {caps.canSubmitApproval && sheet.workflowState === "IN_REVIEW" && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={pending || sheet.locked}
+              data-control-primary=""
+              onClick={() => setAction("SUBMIT_APPROVAL")}
+            >
+              <Send className="size-3.5 me-1.5" />
+              {t("SUBMIT_APPROVAL")}
+            </Button>
+          )}
+          {(caps.canReturn || caps.canApprove) &&
+            ["IN_REVIEW", "PENDING_APPROVAL"].includes(sheet.workflowState) && (
+              <>
+                {caps.canApprove &&
+                  sheet.workflowState === "PENDING_APPROVAL" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="rounded-squircle text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm gap-1.5 h-8 px-4"
+                      disabled={pending || sheet.locked}
+                      data-control-primary=""
+                      onClick={() => setAction("APPROVE")}
+                    >
+                      <CheckCircle2 className="size-3.5" />
+                      <span>{t("APPROVE")}</span>
+                    </Button>
+                  )}
+                {caps.canReturn && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="rounded-squircle text-xs font-semibold border-rose-500/30 text-rose-400 hover:bg-rose-500/10 gap-1.5 h-8 px-3"
+                    disabled={pending || sheet.locked}
+                    onClick={() => {
+                      setReturnDirectlyToTeacher(false);
+                      setAction("RETURN");
+                    }}
+                  >
+                    <RotateCcw className="size-3.5" />
+                    <span>{pendingReturnPhase ? t("RETURN") : t("returnToTeacher")}</span>
+                  </Button>
+                )}
+              </>
+            )}
+
+          {caps.canOpenPartial &&
+            sheet.workflowState === "APPROVED" &&
+            !sheet.locked && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="rounded-squircle text-xs font-semibold border-primary/40 bg-primary/10 text-primary hover:bg-primary/15 gap-1.5 h-8 px-3"
+                disabled={pending || busy}
+                onClick={() => setPartialOpenDialog(true)}
+              >
+                <UserCheck className="size-3.5" />
+                <span>
+                  {rtl
+                    ? "فتح الرصد لطلاب الأعذار"
+                    : "Open Selective Entry"}
+                </span>
+              </Button>
+            )}
+
+          {caps.canReopen &&
+            sheet.workflowState === "APPROVED" &&
+            !sheet.locked && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="rounded-squircle text-xs font-semibold gap-1.5 h-8 px-3"
+                disabled={pending}
+                onClick={() => setAction("REOPEN")}
+              >
+                <RotateCcw className="size-3.5" />
+                <span>{t("REOPEN")}</span>
+              </Button>
+            )}
+
+          {isPartialOpen && (
+            <>
+              {caps.canSubmitPartial && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="rounded-squircle text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm gap-1.5 h-8 px-3.5"
+                  disabled={pending || busy || workflowChanged}
+                  data-control-primary=""
+                  onClick={() => openPartialAction("PARTIAL_SUBMIT")}
+                >
+                  <Send className="size-3.5" />
+                  <span>{t("partial.PARTIAL_SUBMIT.title")}</span>
+                </Button>
+              )}
+              {caps.canSubmitPartialApproval && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="rounded-squircle gap-1.5"
+                  disabled={pending || busy || workflowChanged}
+                  data-control-primary=""
+                  onClick={() => openPartialAction("PARTIAL_SUBMIT_APPROVAL")}
+                >
+                  <ClipboardList className="size-3.5" />
+                  <span>{t("partial.PARTIAL_SUBMIT_APPROVAL.title")}</span>
+                </Button>
+              )}
+              {caps.canApprovePartial && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="rounded-squircle text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm gap-1.5 h-8 px-3.5"
+                  disabled={pending || busy || workflowChanged}
+                  data-control-primary=""
+                  onClick={() => openPartialAction("PARTIAL_APPROVE")}
+                >
+                  <CheckCircle2 className="size-3.5" />
+                  <span>{t("partial.PARTIAL_APPROVE.title")}</span>
+                </Button>
+              )}
+              {caps.canReturnPartial && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="rounded-squircle text-xs font-semibold border-rose-500/30 text-rose-400 hover:bg-rose-500/10 gap-1.5 h-8 px-3"
+                  disabled={pending || busy || workflowChanged}
+                  onClick={() => openPartialAction("PARTIAL_RETURN")}
+                >
+                  <RotateCcw className="size-3.5" />
+                  <span>{pendingReturnPhase ? t("RETURN") : t("returnToTeacher")}</span>
+                </Button>
+              )}
+            </>
+          )}
+          {!sheet.locked && caps.canLock && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pending}
+              onClick={onLockToggleRequest}
+              className="h-8 rounded-squircle border-border/80 text-xs font-semibold text-muted-foreground hover:bg-surface hover:text-foreground"
+            >
+              <Lock className="me-1.5 size-3.5" />
+              <span>{t("lock")}</span>
+            </Button>
+          )}
+        </div>
+      </div>
+
       {(live.isError || live.fetchStatus === "paused" || workbook.isRefetchError) && !accessLost && (
         <p className="text-sm text-warning" role="status">{t("statusDelayed")}</p>
       )}
@@ -2359,212 +2601,6 @@ export function ControlWorkbookGrid({
           {t("reviewNote")}: {sheet.reviewReason}
         </p>
       )}
-      {/* Primary Governance & Workflow Actions Strip */}
-      <div
-        inert={sheet.locked}
-        className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl border border-border/80 bg-card/75 backdrop-blur-sm shadow-sm"
-      >
-        {/* Status chip & Sheet lock control */}
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground font-medium">
-              {t("status")}:
-            </span>
-            <div
-              className={cn(
-                "inline-flex items-center gap-1.5 px-3 py-1 rounded-squircle text-xs font-bold border",
-                sheet.workflowState === "APPROVED"
-                  ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
-                  : sheet.workflowState === "PARTIAL_OPEN"
-                    ? "bg-amber-500/12 text-amber-300 border-amber-500/35"
-                    : ["IN_REVIEW", "PENDING_APPROVAL"].includes(
-                          sheet.workflowState,
-                        )
-                      ? "bg-blue-500/10 text-blue-400 border-blue-500/30"
-                      : sheet.workflowState === "RETURNED"
-                        ? "bg-rose-500/10 text-rose-400 border-rose-500/30"
-                        : "bg-surface text-muted-foreground border-border/70",
-              )}
-            >
-              <span className="size-2 rounded-full animate-pulse bg-current" />
-              <span>
-                {t(`workflow.${sheet.workflowState}`)}
-                {isPartialOpen && partialCycle && (
-                  <>
-                    {" · "}
-                    {t(`partial.phase.${partialCycle.phase}`)}
-                  </>
-                )}
-              </span>
-            </div>
-          </div>
-
-          {!sheet.locked && caps.canLock && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={pending}
-              onClick={onLockToggleRequest}
-              className="h-8 rounded-squircle border-border/80 text-xs font-semibold text-muted-foreground hover:bg-surface hover:text-foreground"
-            >
-              <Lock className="me-1.5 size-3.5" />
-              <span>{t("lock")}</span>
-            </Button>
-          )}
-        </div>
-
-        {/* Workflow submission & review actions */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {caps.canSubmit &&
-            ["DRAFT", "RETURNED"].includes(sheet.workflowState) && (
-              <Button
-                type="button"
-                size="sm"
-                className="rounded-squircle text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm gap-1.5 h-8 px-4"
-                disabled={pending || sheet.locked}
-                onClick={() => setAction("SUBMIT")}
-              >
-                <Send className="size-3.5" />
-                <span>{t("SUBMIT")}</span>
-              </Button>
-            )}
-
-          {caps.canSubmitApproval && sheet.workflowState === "IN_REVIEW" && (
-            <Button
-              type="button"
-              size="sm"
-              disabled={pending || sheet.locked}
-              onClick={() => setAction("SUBMIT_APPROVAL")}
-            >
-              <Send className="size-3.5 me-1.5" />
-              {t("SUBMIT_APPROVAL")}
-            </Button>
-          )}
-          {(caps.canReturn || caps.canApprove) &&
-            ["IN_REVIEW", "PENDING_APPROVAL"].includes(sheet.workflowState) && (
-              <>
-                {caps.canApprove &&
-                  sheet.workflowState === "PENDING_APPROVAL" && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      className="rounded-squircle text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm gap-1.5 h-8 px-4"
-                      disabled={pending || sheet.locked}
-                      onClick={() => setAction("APPROVE")}
-                    >
-                      <CheckCircle2 className="size-3.5" />
-                      <span>{t("APPROVE")}</span>
-                    </Button>
-                  )}
-                {caps.canReturn && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="rounded-squircle text-xs font-semibold border-rose-500/30 text-rose-400 hover:bg-rose-500/10 gap-1.5 h-8 px-3"
-                    disabled={pending || sheet.locked}
-                    onClick={() => setAction("RETURN")}
-                  >
-                    <RotateCcw className="size-3.5" />
-                    <span>{t("RETURN")}</span>
-                  </Button>
-                )}
-              </>
-            )}
-
-          {caps.canOpenPartial &&
-            sheet.workflowState === "APPROVED" &&
-            !sheet.locked && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="rounded-squircle text-xs font-semibold border-primary/40 bg-primary/10 text-primary hover:bg-primary/15 gap-1.5 h-8 px-3"
-                disabled={pending || busy}
-                onClick={() => setPartialOpenDialog(true)}
-              >
-                <UserCheck className="size-3.5" />
-                <span>
-                  {rtl
-                    ? "فتح الرصد لطلاب الأعذار"
-                    : "Open Selective Entry"}
-                </span>
-              </Button>
-            )}
-
-          {caps.canReopen &&
-            sheet.workflowState === "APPROVED" &&
-            !sheet.locked && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="rounded-squircle text-xs font-semibold gap-1.5 h-8 px-3"
-                disabled={pending}
-                onClick={() => setAction("REOPEN")}
-              >
-                <RotateCcw className="size-3.5" />
-                <span>{t("REOPEN")}</span>
-              </Button>
-            )}
-
-          {isPartialOpen && (
-            <>
-              {caps.canSubmitPartial && (
-                <Button
-                  type="button"
-                  size="sm"
-                  className="rounded-squircle text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm gap-1.5 h-8 px-3.5"
-                  disabled={pending || busy || workflowChanged}
-                  onClick={() => openPartialAction("PARTIAL_SUBMIT")}
-                >
-                  <Send className="size-3.5" />
-                  <span>{t("partial.PARTIAL_SUBMIT.title")}</span>
-                </Button>
-              )}
-              {caps.canSubmitPartialApproval && (
-                <Button
-                  type="button"
-                  size="sm"
-                  className="rounded-squircle gap-1.5"
-                  disabled={pending || busy || workflowChanged}
-                  onClick={() => openPartialAction("PARTIAL_SUBMIT_APPROVAL")}
-                >
-                  <ClipboardList className="size-3.5" />
-                  <span>{t("partial.PARTIAL_SUBMIT_APPROVAL.title")}</span>
-                </Button>
-              )}
-              {caps.canApprovePartial && (
-                <Button
-                  type="button"
-                  size="sm"
-                  className="rounded-squircle text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm gap-1.5 h-8 px-3.5"
-                  disabled={pending || busy || workflowChanged}
-                  onClick={() => openPartialAction("PARTIAL_APPROVE")}
-                >
-                  <CheckCircle2 className="size-3.5" />
-                  <span>{t("partial.PARTIAL_APPROVE.title")}</span>
-                </Button>
-              )}
-              {caps.canReturnPartial && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="rounded-squircle text-xs font-semibold border-rose-500/30 text-rose-400 hover:bg-rose-500/10 gap-1.5 h-8 px-3"
-                  disabled={pending || busy || workflowChanged}
-                  onClick={() => openPartialAction("PARTIAL_RETURN")}
-                >
-                  <RotateCcw className="size-3.5" />
-                  <span>{t("partial.PARTIAL_RETURN.title")}</span>
-                </Button>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-
       {isPartialOpen && partialCycle && (
         <div className="rounded-2xl border border-amber-500/35 bg-amber-500/[0.07] p-3.5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between text-xs">
           <div className="space-y-1 min-w-0">
@@ -2814,9 +2850,8 @@ export function ControlWorkbookGrid({
         )}
       </div>
 
-      {/* Sheet Tools & Live Pass Rate / Average Strip */}
+      {/* Live Pass Rate / Average Strip */}
       <div inert={sheet.locked} className="flex flex-wrap items-center gap-2">
-        <AdminActionGroup actions={sheetTools} rtl={rtl} />
         {(passRate || scoreMetrics.mean !== null) &&
           workbook.data &&
           !workbook.isError && (
@@ -3668,12 +3703,15 @@ export function ControlWorkbookGrid({
                   {partialAction && t(`partial.${partialAction}.title`)}
                 </DialogTitle>
                 <DialogDescription className="text-start text-xs">
-                  {partialAction && t(`partial.${partialAction}.description`)}
+                  {partialAction === "PARTIAL_RETURN"
+                    ? returnDescription
+                    : partialAction && t(`partial.${partialAction}.description`)}
                 </DialogDescription>
               </div>
             </div>
           </DialogHeader>
           <DialogBody>
+            {partialAction === "PARTIAL_RETURN" && returnDestinationOptions}
             {partialAction !== "PARTIAL_RETURN" && (
               <div className={cn(
                 "space-y-2 rounded-xl border p-3 text-sm",
@@ -3767,14 +3805,12 @@ export function ControlWorkbookGrid({
               {action ? t(action) : ""}
             </DialogTitle>
             <DialogDescription className="text-start">
-              {t(
+              {action === "RETURN" ? returnDescription : t(
                 action === "SUBMIT_APPROVAL"
                   ? "sendApprovalExplanation"
                   : action === "APPROVE"
                     ? "approvalExplanation"
-                    : action === "RETURN"
-                      ? "returnExplanation"
-                      : action === "REOPEN"
+                    : action === "REOPEN"
                         ? "reopenExplanation"
                         : action === "CLEAR"
                           ? "clearExplanation"
@@ -3782,6 +3818,7 @@ export function ControlWorkbookGrid({
               )}
             </DialogDescription>
           </DialogHeader>
+          {action === "RETURN" && returnDestinationOptions}
           {(action === "SUBMIT" ||
             action === "SUBMIT_APPROVAL" ||
             action === "APPROVE") && (

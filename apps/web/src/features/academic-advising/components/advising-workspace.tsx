@@ -45,6 +45,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useLocale } from "next-intl";
+import { AdminActionGroup } from "@/components/admin/action-group";
+import { PageTitleBanner } from "@/components/ui/page-title-banner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -53,7 +55,6 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -610,25 +611,56 @@ export function AdvisingWorkspace() {
 
   return (
     <div className="space-y-4">
-      {/* Top Academic Context & Action Bar */}
-      <div className="rounded-squircle border border-white/10 bg-card/85 p-4 shadow-sm backdrop-blur space-y-3">
-        {/* Title & Description */}
-        <div>
-          <div className="flex items-center gap-2">
-            <GraduationCap className="h-5 w-5 text-sky-400" />
-            <h1 className="text-lg font-bold tracking-tight">
-              {isArabic ? "الإرشاد والتسجيل الأكاديمي" : "Academic Advising"}
-            </h1>
-          </div>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            {isArabic
-              ? "إدارة الخطط الدراسية، التوصيات الآلية، واعتماد تسجيل المقررات"
-              : "Manage student advising cases, automated recommendations, and registrations"}
-          </p>
-        </div>
-
-        {/* Row 2: Current Period in LEFT and 3 Action Buttons in RIGHT */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+      <PageTitleBanner
+        title={isArabic ? "الإرشاد والتسجيل الأكاديمي" : "Academic Advising"}
+        subtitle={isArabic
+          ? "إدارة الخطط الدراسية، التوصيات الآلية، واعتماد تسجيل المقررات"
+          : "Manage student advising cases, automated recommendations, and registrations"}
+        icon={<GraduationCap className="size-5 text-sky-400" />}
+      />
+      <AdminActionGroup rtl={isArabic} actions={[
+        {
+          id: "students",
+          label: isStudentSidebarOpen
+            ? (isArabic ? "لوحة كاملة" : "Full Canvas")
+            : (isArabic ? "عرض الطلاب" : "Show Students"),
+          icon: isStudentSidebarOpen ? <PanelLeftClose className="rtl:rotate-180" /> : <PanelLeftOpen className="rtl:rotate-180" />,
+          shortcut: true,
+          detail: !isStudentSidebarOpen && (
+            <span className="rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
+              {students.data?.items.length ?? 0}
+            </span>
+          ),
+          className: cn(
+            "text-xs font-semibold",
+            isStudentSidebarOpen
+              ? "border-white/10 bg-secondary/20 hover:bg-secondary/40 text-muted-foreground hover:text-foreground"
+              : "border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25 shadow-sm",
+          ),
+          onSelect: () => setIsStudentSidebarOpen((prev) => !prev),
+        },
+        user?.role === "admin" && {
+          id: "assign",
+          label: isArabic ? "تعيين المرشد الأكاديمي" : "Assign Academic Advisor",
+          icon: <UserPlus className="text-sky-400" />,
+          className: "border-sky-500/30 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 text-xs font-semibold shadow-sm",
+          onSelect: () => {
+            setAssignTargetStudent(active);
+            setSelectedStudentIds(active ? [active.id] : []);
+            setIsAssignAdvisorModalOpen(true);
+          },
+        },
+        user?.role === "admin" && {
+          id: "settings",
+          label: isArabic ? "إعدادات الفترات والسنوات" : "Period & Term Settings",
+          icon: <Settings2 className="text-sky-400" />,
+          size: "default",
+          className: "border-white/10 bg-secondary/20 hover:bg-secondary/40 text-xs",
+          onSelect: () => setIsPeriodSettingsOpen(true),
+        },
+      ]} />
+      <div className="rounded-2xl border border-white/10 bg-card/85 p-4 shadow-sm backdrop-blur">
+        <div className="flex flex-wrap items-center gap-3">
           {/* Academic Period Quick Switcher Bar (LEFT) */}
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-secondary/30 p-1.5">
               <div className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-sky-300">
@@ -757,90 +789,8 @@ export function AdvisingWorkspace() {
               )}
             </div>
 
-            {/* Header 3 Action Buttons: Toggle Full Canvas, Assign Advisor & Settings */}
-            <div className="flex items-center gap-2">
-            {/* Toggle Student Sidebar Button */}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setIsStudentSidebarOpen((prev) => !prev)}
-              className={cn(
-                "gap-2 rounded-squircle text-xs font-semibold transition-all cursor-pointer",
-                isStudentSidebarOpen
-                  ? "border-white/10 bg-secondary/20 hover:bg-secondary/40 text-muted-foreground hover:text-foreground"
-                  : "border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25 shadow-sm"
-              )}
-              title={
-                isStudentSidebarOpen
-                  ? isArabic
-                    ? "إخفاء قائمة الطلاب لتوسيع لوحة التسجيل (شاشة كاملة)"
-                    : "Collapse student sidebar for full canvas"
-                  : isArabic
-                    ? "إظهار قائمة الطلاب"
-                    : "Show student list"
-              }
-            >
-              {isStudentSidebarOpen ? (
-                <>
-                  <PanelLeftClose className="h-4 w-4 rtl:rotate-180" />
-                  <span className="hidden sm:inline">
-                    {isArabic ? "لوحة كاملة" : "Full Canvas"}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <PanelLeftOpen className="h-4 w-4 rtl:rotate-180" />
-                  <span>{isArabic ? "عرض الطلاب" : "Show Students"}</span>
-                  <span className="rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
-                    {students.data?.items.length ?? 0}
-                  </span>
-                </>
-              )}
-            </Button>
-
             {user?.role === "admin" && (
-              <Button
-                size="sm"
-                onClick={() => {
-                  if (active) {
-                    setAssignTargetStudent(active);
-                    setSelectedStudentIds([active.id]);
-                  } else {
-                    setAssignTargetStudent(undefined);
-                    setSelectedStudentIds([]);
-                  }
-                  setIsAssignAdvisorModalOpen(true);
-                }}
-                className="gap-2 rounded-squircle border border-sky-500/30 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 text-xs font-semibold shadow-sm transition-all cursor-pointer"
-                title={isArabic ? "تعيين المرشد الأكاديمي للطلاب" : "Assign Academic Advisor"}
-              >
-                <UserPlus className="h-4 w-4 text-sky-400" />
-                <span>
-                  {isArabic ? "تعيين المرشد الأكاديمي" : "Assign Academic Advisor"}
-                </span>
-              </Button>
-            )}
-
-            {/* Settings Trigger for Academic Period Management */}
-            {user?.role === "admin" && (
-              <Dialog
-                open={isPeriodSettingsOpen}
-                onOpenChange={setIsPeriodSettingsOpen}
-              >
-                <DialogTrigger asChild>
-                  <Button
-                    variant="outline"
-                    className="gap-2 rounded-squircle border-white/10 bg-secondary/20 hover:bg-secondary/40 text-xs"
-                  >
-                  <Settings2 className="h-4 w-4 text-sky-400" />
-                  <span>
-                    {isArabic
-                      ? "إعدادات الفترات والسنوات"
-                      : "Period & Term Settings"}
-                  </span>
-                </Button>
-              </DialogTrigger>
+              <Dialog open={isPeriodSettingsOpen} onOpenChange={setIsPeriodSettingsOpen}>
               <DialogContent className="max-w-md rounded-2xl bg-card border border-white/15 p-6">
                 <DialogHeader>
                   <DialogTitle className="flex items-center gap-2 text-base font-bold">
@@ -1031,9 +981,8 @@ export function AdvisingWorkspace() {
                   </div>
                 </div>
               </DialogContent>
-            </Dialog>
-          )}
-          </div>
+              </Dialog>
+            )}
         </div>
       </div>
 

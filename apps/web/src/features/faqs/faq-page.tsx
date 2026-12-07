@@ -29,6 +29,7 @@ import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
+import { AdminActionGroup } from '@/components/admin/action-group';
 import { PageTitleBanner } from '@/components/ui/page-title-banner';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -625,34 +626,27 @@ function AdminFaqManagementPage({ ar }: { ar: boolean }) {
             : 'Create, edit, and publish approved answers shown in the student Help Center and used by the AI assistant.'
         }
         icon={<BookOpen className="size-5" />}
-      >
-        {canEdit && (
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={seedDefaultsMutation.isPending}
-              onClick={() => seedDefaultsMutation.mutate()}
-              className="rounded-squircle gap-2"
-            >
-              {seedDefaultsMutation.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Sparkles className="h-4 w-4 text-primary" />
-              )}
-              {ar ? 'تحميل الأسئلة الافتراضية' : 'Load Starter FAQs'}
-            </Button>
-            <Button
-              type="button"
-              onClick={openCreateDialog}
-              className="rounded-squircle gap-2 shadow-sm"
-            >
-              <Plus className="h-4 w-4" />
-              {ar ? 'إضافة سؤال جديد' : 'Add New FAQ'}
-            </Button>
-          </>
-        )}
-      </PageTitleBanner>
+      />
+      <AdminActionGroup rtl={ar} actions={[
+        canEdit && {
+          id: 'seed',
+          label: ar ? 'تحميل الأسئلة الافتراضية' : 'Load Starter FAQs',
+          icon: seedDefaultsMutation.isPending ? <Loader2 className="animate-spin" /> : <Sparkles className="text-primary" />,
+          size: 'default',
+          disabled: seedDefaultsMutation.isPending,
+          onSelect: () => seedDefaultsMutation.mutate(),
+        },
+        canEdit && {
+          id: 'add',
+          label: ar ? 'إضافة سؤال جديد' : 'Add New FAQ',
+          icon: <Plus />,
+          shortcut: true,
+          size: 'default',
+          variant: 'default',
+          className: 'shadow-sm',
+          onSelect: openCreateDialog,
+        },
+      ]} />
 
       {/* KPI Summary Strip */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

@@ -379,6 +379,7 @@ describe('API authentication and session boundaries (isolated MongoDB)', () => {
         app!.get(getModelToken('Course')),
         app!.get(getModelToken('CourseRegistration')),
         app!.get(getModelToken('StudentProfile')),
+        app!.get(getModelToken(User.name)),
         app!.get(NotificationsService),
         app!.get(QuizQuestionExcelService),
       );

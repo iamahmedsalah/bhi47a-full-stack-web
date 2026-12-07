@@ -27,7 +27,7 @@ const bulkCourses = [
   courseId, code, name, nameAr,
   components: [{ key: 'midterm', sheetId: 'bulk-' + courseId, workflowState }],
 }));
-await write('entry.tsx', `import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {NextIntlClientProvider} from 'next-intl';import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';import {Toaster} from 'sonner';import {ControlBulkSubmitDialog} from '${path.join(web, 'src/features/control/components/control-bulk-submit-dialog.tsx').replaceAll('\\','/')}';import {ControlWorkbookGrid} from '${path.join(web, 'src/features/control/components/control-workbook-grid.tsx').replaceAll('\\','/')}';import {controlKeys,controlSheetOptions,lockControlSheet,unlockControlSheet} from '${path.join(web,'src/features/control/api.ts').replaceAll('\\','/')}';import ar from '${path.join(web,'src/messages/ar.json').replaceAll('\\','/')}';import en from '${path.join(web,'src/messages/en.json').replaceAll('\\','/')}';const locale=location.pathname.split('/')[1];const id=location.pathname.split('/').at(-1);const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});function App(){const [search,setSearch]=useState('');const [show,setShow]=useState(true);const {data,refetch}=useQuery(controlSheetOptions(id,'fixture-user',client));const isUnlocker=new URLSearchParams(location.search).has('unlocker');async function toggleLock(){if(data.sheet.locked){await unlockControlSheet(id);await refetch();}else{client.setQueryData(controlKeys.sheet(id),await lockControlSheet(id));}}return data?<main className="p-6"><h1 className="text-2xl mb-5">{locale==='ar'?'دفتر درجات الكنترول':'Control grade workbook'}</h1><button onClick={()=>setShow(!show)}>Toggle fixture editor</button>{show&&<ControlWorkbookGrid principalId="fixture-user" sheetDetails={{...data,capabilities:{...data.capabilities,canUnlock:isUnlocker&&data.sheet.locked}}} locale={locale} search={search} onSearchChange={setSearch} onOpenScheme={()=>{}} onOpenSheetAudit={()=>{}} onOpenRowAudit={()=>{}} onLockToggleRequest={toggleLock}/>}</main>:null}document.documentElement.dir=locale==='ar'?'rtl':'ltr';createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}>{id==='bulk-fixture'?<ControlBulkSubmitDialog locale={locale} action="SUBMIT_APPROVAL" component="midterm" courses={${JSON.stringify(bulkCourses)}} onClose={()=>{}}/>:<App/>}<Toaster/></QueryClientProvider></NextIntlClientProvider>);`);
+await write('entry.tsx', `import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {NextIntlClientProvider} from 'next-intl';import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';import {Toaster} from 'sonner';import {ControlBulkSubmitDialog} from '${path.join(web, 'src/features/control/components/control-bulk-submit-dialog.tsx').replaceAll('\\','/')}';import {ControlWorkbookGrid} from '${path.join(web, 'src/features/control/components/control-workbook-grid.tsx').replaceAll('\\','/')}';import {controlKeys,controlSheetOptions,lockControlSheet,unlockControlSheet} from '${path.join(web,'src/features/control/api.ts').replaceAll('\\','/')}';import ar from '${path.join(web,'src/messages/ar.json').replaceAll('\\','/')}';import en from '${path.join(web,'src/messages/en.json').replaceAll('\\','/')}';const locale=location.pathname.split('/')[1];const id=location.pathname.split('/').at(-1);const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});function App(){const [search,setSearch]=useState('');const [show,setShow]=useState(true);const {data,refetch}=useQuery(controlSheetOptions(id,'fixture-user',client));const isUnlocker=new URLSearchParams(location.search).has('unlocker');async function toggleLock(){if(data.sheet.locked){await unlockControlSheet(id);await refetch();}else{client.setQueryData(controlKeys.sheet(id),await lockControlSheet(id));}}return data?<main className="p-6"><h1 className="text-2xl mb-5">{locale==='ar'?'دفتر درجات الكنترول':'Control grade workbook'}</h1><button onClick={()=>setShow(!show)}>Toggle fixture editor</button>{show&&<ControlWorkbookGrid backAction={{id:'back',label:locale==='ar'?'العودة لقائمة الكشوف':'Back to Sheets',icon:<span>←</span>,shortcut:true,onSelect:()=>{}}} principalId="fixture-user" sheetDetails={{...data,capabilities:{...data.capabilities,canUnlock:isUnlocker&&data.sheet.locked}}} locale={locale} search={search} onSearchChange={setSearch} onOpenScheme={()=>{}} onOpenSheetAudit={()=>{}} onOpenRowAudit={()=>{}} onLockToggleRequest={toggleLock}/>}</main>:null}document.documentElement.dir=locale==='ar'?'rtl':'ltr';createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}>{id==='bulk-fixture'?<ControlBulkSubmitDialog locale={locale} action="SUBMIT_APPROVAL" component="midterm" courses={${JSON.stringify(bulkCourses)}} onClose={()=>{}}/>:<App/>}<Toaster/></QueryClientProvider></NextIntlClientProvider>);`);
 await new Promise((resolve, reject) => webpack({ mode: 'development', devtool: false, context: web,
   entry: path.join(output, 'entry.tsx'), output: { path: output, filename: 'app.js', publicPath: '/' },
   module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: path.join(output, 'loader.cjs') }] },
@@ -55,6 +55,7 @@ const detail = key => {
       canEdit:!state.locked&&(state.workflowState==='DRAFT'||(state.workflowState==='IN_REVIEW'&&reviewEditor)||partialPhase==='EDITING'),
       canEditReview:reviewEditor,canApprove:true,canSubmit:true,canReview:true,canImport:true,canExport:true,
       canManageSchemes:true,canViewAudit:true,canManageStates:bulkSpecialStatesAllowed,canLock:true,canUnlock:true,
+      canReopen:state.directReturn===true,
       canOpenPartial:partialFixture&&state.workflowState==='APPROVED',
       canSubmitPartial:partialPhase==='EDITING',
       canSubmitPartialApproval:partialPhase==='IN_REVIEW',
@@ -110,9 +111,9 @@ const server = http.createServer(async (req,res)=>{
       if(url.pathname.endsWith('/grace/status') && req.method==='GET') return res.end(JSON.stringify({revision:states[key].revision,locked:false,workflowState:states[key].workflowState,activeGrace:graceReceipt,gracedCount:graceReceipt?3:0,eligibleNewCount:0,manuallyModifiedCount:0,legacyGrace:false}));
       if(url.pathname.endsWith('/status')) return res.end(JSON.stringify({ components: versions() }));
       if(partialFixture && url.pathname.endsWith('/partial/candidates')) {
-        const candidates = [rows[0], rows[1]].map((row, index) => ({
+        const candidates = rows.slice(0, 4).map((row, index) => ({
           studentId:row.studentId,studentCode:row.studentCode,name:row.name,nameAr:row.nameAr,
-          currentStatus:index===0?null:'absent',reasonKind:index===0?'unentered':'absent',
+          currentStatus:index===1?'absent':null,reasonKind:index===1?'absent':'unentered',
           tuitionBlocked:index===0,
         }));
         return res.end(JSON.stringify({sheetId:ids[key],revision:states[key].revision,component:key,candidates}));
@@ -122,7 +123,7 @@ const server = http.createServer(async (req,res)=>{
       if(partialFixture && url.pathname.endsWith('/partial/sync-eligibility'))
         return res.end(JSON.stringify({changed:false,sheetRevision:states[key].revision}));
       if(partialFixture && url.pathname.endsWith('/partial/open')) {
-        assert.deepEqual(body.studentIds,[rows[1].studentId]);
+        assert.deepEqual(body.studentIds,rows.slice(1, 4).map((row) => row.studentId));
         states[key] = {workflowState:'PARTIAL_OPEN',revision:states[key].revision+1,partialCycle:{
           cycleId:'partial-fixture',phase:'EDITING',revision:0,
           allowedStudentIds:body.studentIds,deferredStudentIds:[rows[0].studentId],
@@ -187,7 +188,18 @@ const server = http.createServer(async (req,res)=>{
         if(ok) states[key].revision++;
         return res.end(JSON.stringify({results,summary:{ok,invalid:0,conflict:results.length-ok,forbidden:0},previousRevision,revision:states[key].revision}));
       }
-      if(url.pathname.endsWith('/review')) {assert.equal(body.reason,undefined,'workflow does not send a reason');assert.equal(body.allowMissing,true,'blank entries require explicit confirmation');assert.equal(body.expectedRevision,states[key].revision,'workflow must use the current sheet revision after autosave');states[key].revision++;states[key].workflowState=body.action==='SUBMIT'?'IN_REVIEW':body.action==='SUBMIT_APPROVAL'?'PENDING_APPROVAL':body.action==='APPROVE'?'APPROVED':'DRAFT';return res.end(JSON.stringify(detail(key)));}
+      if(url.pathname.endsWith('/review')) {
+        assert.equal(body.reason,undefined,'workflow does not send a reason');
+        assert.equal(body.allowMissing,true,'blank entries require explicit confirmation');
+        const state = states[key];
+        assert.equal(body.expectedRevision,state.revision,'workflow must use the current sheet revision after autosave');
+        state.revision++;
+        state.workflowState = {
+          SUBMIT:'IN_REVIEW', SUBMIT_APPROVAL:'PENDING_APPROVAL', APPROVE:'APPROVED',
+          RETURN:body.returnTo, REOPEN:'DRAFT',
+        }[body.action];
+        return res.end(JSON.stringify(detail(key)));
+      }
       if(url.pathname.endsWith('/pass-threshold') && req.method==='PATCH') {states[key].passThreshold=body.passThreshold;return res.end(JSON.stringify(detail(key)));}
       if(url.pathname==='/admin/control/sheets') return res.end(JSON.stringify(detail(body.component)));
     }
@@ -244,6 +256,49 @@ async function assertPassRateLayout(page, rate) {
   assert.ok(Math.abs(card.x - toolbar.x) <= 1, `Pass rate must start at the physical left of the toolbar (card x=${card.x}, toolbar x=${toolbar.x})`);
   assert.ok(card.width < 350, `Pass rate card must stay compact (width=${card.width})`);
 }
+async function assertResponsiveSheetActions(browser) {
+  for (const locale of ['ar', 'en']) {
+    const ar = locale === 'ar';
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    try {
+      await page.goto(`${base}/${locale}/admin/control/${ids.midterm}`);
+      const actions = page.locator('[data-admin-action-group]');
+      const tools = actions.getByRole('button', { name: ar ? 'أدوات الصفحة' : 'Page tools', exact: true });
+      const back = actions.getByRole('button', { name: ar ? 'العودة لقائمة الكشوف' : 'Back to Sheets', exact: true });
+      const report = ar ? 'تقرير الكنترول' : 'Control reports';
+      await tools.waitFor();
+      assert.equal((await back.boundingBox()).width, 44);
+      const [tabs, toolbar] = await Promise.all([
+        page.locator('[data-admin-tab-strip]').boundingBox(),
+        actions.boundingBox(),
+      ]);
+      assert.ok(tabs.y + tabs.height <= toolbar.y, 'Sheet tools follow the component tabs');
+      const primary = page.locator('button[data-control-primary]');
+      const lock = page.getByRole('button', { name: ar ? 'قفل الكشف' : 'Lock sheet', exact: true });
+      for (const width of [320, 360, 390, 430]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+        const [primaryBox, lockBox] = await Promise.all([primary.boundingBox(), lock.boundingBox()]);
+        assert.ok(primaryBox?.width >= width - 100 && primaryBox.height >= 44);
+        assert.ok(lockBox?.height >= 44 && lockBox.y >= primaryBox.y + primaryBox.height);
+      }
+      await tools.press('Enter');
+      const item = page.getByRole('menuitem', { name: report, exact: true });
+      await item.waitFor();
+      await item.press('Enter');
+      await page.getByRole('dialog').waitFor();
+      await page.keyboard.press('Escape');
+      await page.getByRole('dialog').waitFor({ state: 'hidden' });
+      await page.setViewportSize({ width: 1280, height: 900 });
+      assert.equal(await back.locator('span').last().innerText(), ar ? 'العودة لقائمة الكشوف' : 'Back to Sheets');
+      assert.equal(await tools.isVisible(), false);
+      await actions.getByRole('button', { name: report, exact: true }).waitFor();
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 async function assertAdministrativeLock(browser) {
   const reviewer = await browser.newPage({viewport:{width:1200,height:850}});
   const registrar = await browser.newPage({viewport:{width:1200,height:850}});
@@ -319,6 +374,10 @@ async function assertPartialWorkflow(browser) {
     const selection = page.getByRole('dialog',{name:'Open Partial Entry'});
     await selection.getByText('Absent',{exact:true}).waitFor();
     await selection.getByRole('checkbox',{name:/260002/}).check();
+    const selectResults = selection.getByRole('checkbox',{name:'Select eligible search results (3)'});
+    assert.equal(await selectResults.getAttribute('aria-checked'),'mixed');
+    await selectResults.check();
+    assert.equal(await selection.locator('dd[aria-live=polite]').innerText(),'3');
     await selection.getByRole('button',{name:'Open partial entry',exact:true}).click();
     await selection.waitFor({state:'hidden'});
     const absentStatus = page.getByRole('button',{name:'260002 Component status',exact:true});
@@ -330,7 +389,7 @@ async function assertPartialWorkflow(browser) {
         await page.getByText('Partial entry open · Awaiting Approval',{exact:true}).waitFor();
       await page.getByRole('button',{name:title,exact:true}).click();
       const dialog = page.getByRole('dialog',{name:title,exact:true});
-      await dialog.getByText('New marks entered for 0 of 2 students. Without a new mark: 2.',{exact:true}).waitFor();
+      await dialog.getByText('New marks entered for 0 of 4 students. Without a new mark: 4.',{exact:true}).waitFor();
       await dialog.getByText('1 of these students have a tuition hold. Entry stays locked until the hold is lifted.',{exact:true}).waitFor();
       const confirm = dialog.getByRole('button',{name:'Confirm',exact:true});
       assert.equal(await confirm.isEnabled(),false);
@@ -345,6 +404,40 @@ async function assertPartialWorkflow(browser) {
     if (originalMark) rows[1].components.midterm = originalMark;
     else delete rows[1].components.midterm;
     partialFixture = false;
+  }
+}
+
+async function assertReturnDestination(browser) {
+  const page = await browser.newPage();
+  const originalState = states.midterm;
+  const url = base + '/en/admin/control/' + ids.midterm;
+  try {
+    states.midterm = { revision: 2, workflowState: 'PENDING_APPROVAL' };
+    await page.goto(url);
+    await page.getByRole('button', { name: 'Return for correction', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Return for correction', exact: true });
+    await dialog.getByText(/goes back one step to the Control reviewer/).waitFor();
+    assert.equal(await dialog.getByRole('group', { name: 'Return destination' }).count(), 0);
+    await dialog.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await page.getByRole('button', { name: 'Return to instructor', exact: true }).click();
+    await dialog.getByText(/goes back to the instructor/).waitFor();
+    await dialog.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await page.getByRole('button', { name: 'Submit for review', exact: true }).waitFor();
+    assert.equal(states.midterm.workflowState, 'RETURNED');
+
+    states.midterm = { revision: 5, workflowState: 'PENDING_APPROVAL', directReturn: true };
+    await page.reload();
+    await page.getByRole('button', { name: 'Return for correction', exact: true }).click();
+    const destinations = dialog.getByRole('group', { name: 'Return destination' });
+    assert.equal(await destinations.getByRole('button', { name: 'Return to Control' }).getAttribute('aria-pressed'), 'true');
+    await destinations.getByRole('button', { name: 'Return to instructor' }).click();
+    await dialog.getByText(/goes back to the instructor/).waitFor();
+    await dialog.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await page.getByRole('button', { name: 'Submit for review', exact: true }).waitFor();
+    assert.equal(states.midterm.workflowState, 'RETURNED');
+  } finally {
+    await page.close();
+    states.midterm = originalState;
   }
 }
 
@@ -445,10 +538,16 @@ async function assertLiveWorkbook(browser) {
 let browser,page;
 try {
   browser=await chromium.launch({headless:true});
+  if (!process.argv.includes('--lock-only')) {
+    await assertResponsiveSheetActions(browser);
+    console.log('Control worksheet actions passed in Arabic and English at mobile and desktop widths.');
+  }
+  if (!process.argv.includes('--toolbar-only')) {
   await assertAdministrativeLock(browser);
   console.log('Control lock passed: separate sessions, inert blurred grades, scoped unlock, rejected draft restored.');
   if (!process.argv.includes('--lock-only')) {
     await assertPartialWorkflow(browser);
+    await assertReturnDestination(browser);
     await assertLiveWorkbook(browser);
     console.log('Live Control status passed: independent edits, shared-cell conflict, sibling revision, and a draft during approval.');
   }
@@ -850,6 +949,7 @@ try {
   await page.getByRole('menuitem', {name:'غائب', exact:true}).waitFor();
   await assertBulkSheetSubmission(browser);
   console.log('Control browser acceptance passed: 3001-student paginated/searchable bilingual real grid, all grade columns, autosave/retry, keyboard navigation, coursework 5/15, desktop/mobile screenshots. API persistence is covered separately.');
+  }
   }
 } catch(error) { if(page) await page.screenshot({path:path.join(output,'failure.png'),fullPage:true});throw error; }
 finally {await browser?.close();await new Promise(resolve=>server.close(resolve));}

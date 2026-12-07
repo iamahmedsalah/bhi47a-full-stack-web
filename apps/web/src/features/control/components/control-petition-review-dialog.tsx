@@ -1,5 +1,6 @@
 "use client";
 
+import { formatStaffDisplayName } from "@student-portal/shared";
 import React, { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -240,13 +241,7 @@ function ControlPetitionReview({
               {isAr ? "مقدّم الطلب:" : "Requested by:"}
             </span>{" "}
             <strong className="text-foreground">
-              {isAr
-                ? petition.requestedBy.nameAr ||
-                  petition.requestedBy.name ||
-                  "—"
-                : petition.requestedBy.name ||
-                  petition.requestedBy.nameAr ||
-                  "—"}
+              <bdi>{formatStaffDisplayName(petition.requestedBy, locale) || "—"}</bdi>
             </strong>
           </div>
           <div className="text-muted-foreground">
@@ -270,13 +265,7 @@ function ControlPetitionReview({
                 {isAr ? "تمت المراجعة بواسطة:" : "Reviewed by:"}
               </span>{" "}
               <strong className="text-foreground">
-                {isAr
-                  ? petition.reviewedBy.nameAr ||
-                    petition.reviewedBy.name ||
-                    "—"
-                  : petition.reviewedBy.name ||
-                    petition.reviewedBy.nameAr ||
-                    "—"}
+                <bdi>{formatStaffDisplayName(petition.reviewedBy, locale) || "—"}</bdi>
               </strong>
               {petition.reviewNote && (
                 <span className="ms-2 text-muted-foreground">

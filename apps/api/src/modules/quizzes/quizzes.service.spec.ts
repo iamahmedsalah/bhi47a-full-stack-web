@@ -18,6 +18,7 @@ describe('QuizzesService Unit Tests', () => {
   const mockCourseModel: any = {};
   const mockRegistrationModel: any = {};
   const mockStudentProfileModel: any = {};
+  const mockUserModel = { find: jest.fn() };
   const mockNotificationsService: any = {
     sendNotification: jest.fn().mockResolvedValue({}),
   };
@@ -118,6 +119,12 @@ describe('QuizzesService Unit Tests', () => {
       lean: jest.fn().mockResolvedValue(null),
     });
 
+    mockUserModel.find.mockReturnValue({
+      select: jest
+        .fn()
+        .mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }),
+    });
+
     service = new QuizzesService(
       mockQuizModel,
       mockSubmissionModel,
@@ -125,6 +132,7 @@ describe('QuizzesService Unit Tests', () => {
       mockCourseModel,
       mockRegistrationModel,
       mockStudentProfileModel,
+      mockUserModel as never,
       mockNotificationsService,
       mockExcelService,
     );
@@ -511,9 +519,31 @@ describe('QuizzesService Unit Tests', () => {
     mockCourseModel.findById.mockReturnValue({
       select: () => ({ lean: () => Promise.resolve(course) }),
     });
+    mockUserModel.find.mockReturnValueOnce({
+      select: () => ({
+        lean: () =>
+          Promise.resolve([
+            {
+              _id: creatorId,
+              name: 'Sami',
+              nameAr: 'سامي',
+              staffType: 'doctor',
+            },
+          ]),
+      }),
+    });
     await expect(
       service.getManagementQuiz(quizId, staff),
-    ).resolves.toMatchObject({ canEdit: false, canDelete: false });
+    ).resolves.toMatchObject({
+      canEdit: false,
+      canDelete: false,
+      creatorNameAr: 'د. سامي',
+      creatorNameEn: 'Dr. Sami',
+    });
+    expect(mockUserModel.find).toHaveBeenCalledWith({
+      _id: { $in: [String(creatorId)] },
+      role: { $in: ['staff', 'admin'] },
+    });
     await expect(
       service.update(quizId, staff, { publishResults: true }),
     ).rejects.toThrow(ForbiddenException);

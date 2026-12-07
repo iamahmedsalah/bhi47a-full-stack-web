@@ -787,7 +787,21 @@ describe('ControlPartialEntryService & Coexistence', () => {
       }),
     ).rejects.toBeInstanceOf(ConflictException);
 
-    // 8. Return for review -> reopens editing ONLY for allowed student
+    // Return one step at a time. Skipping the reviewer requires reopening permission.
+    await expect(
+      h.partialService.returnPartial(controlHead, String(sheetId), {
+        expectedPartialRevision: h.sheet.partialCycle.revision,
+        reason: 'Correction requested',
+        returnTo: 'RETURNED',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await h.partialService.returnPartial(controlHead, String(sheetId), {
+      expectedPartialRevision: h.sheet.partialCycle.revision,
+      reason: 'Control review requested',
+    });
+    expect(h.sheet.partialCycle.phase).toBe('IN_REVIEW');
+    expect(h.sheet.partialCycle.submissionDigest).toBeUndefined();
+
     await h.partialService.returnPartial(controlHead, String(sheetId), {
       expectedPartialRevision: h.sheet.partialCycle.revision,
       reason: 'مراجعة درجة السكشن',

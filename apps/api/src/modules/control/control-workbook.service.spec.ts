@@ -1416,6 +1416,13 @@ describe('Control workbook import and review', () => {
         PERMISSIONS.CONTROL_SHEETS_RETURN,
       ],
     };
+    await expect(
+      ctx.service.review(returner, ctx.sheetId, {
+        action: 'RETURN',
+        expectedRevision: 2,
+        returnTo: 'RETURNED',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
     await ctx.service.review(returner, ctx.sheetId, {
       action: 'RETURN',
       expectedRevision: 2,
@@ -1425,6 +1432,20 @@ describe('Control workbook import and review', () => {
     await ctx.service.review(returner, ctx.sheetId, {
       action: 'RETURN',
       expectedRevision: 3,
+    });
+    expect(ctx.sheet.workflowState).toBe('RETURNED');
+    await ctx.service.review(ctx.user, ctx.sheetId, {
+      action: 'SUBMIT',
+      expectedRevision: 4,
+    });
+    await ctx.service.review(ctx.user, ctx.sheetId, {
+      action: 'SUBMIT_APPROVAL',
+      expectedRevision: 5,
+    });
+    await ctx.service.review(ctx.user, ctx.sheetId, {
+      action: 'RETURN',
+      expectedRevision: 6,
+      returnTo: 'RETURNED',
     });
     expect(ctx.sheet.workflowState).toBe('RETURNED');
   });

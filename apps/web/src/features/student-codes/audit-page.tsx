@@ -31,6 +31,7 @@ import {
   CheckCircle2,
   Info,
   BookOpenCheck,
+  Download,
 } from "lucide-react";
 import { getStudent } from "@/features/students/api";
 import { CopyButton } from "@/components/ui/copy-button";
@@ -45,6 +46,7 @@ import {
 } from "@student-portal/shared";
 import { useAuth } from "@/providers/auth-provider";
 import { useTableState } from "@/hooks/use-table-state";
+import { AdminActionGroup } from '@/components/admin/action-group';
 import { PageTitleBanner } from "@/components/ui/page-title-banner";
 import { RestrictedFeature } from "@/components/admin/restricted-feature";
 import {
@@ -624,69 +626,31 @@ export default function StudentCodesPage({
   return (
     <div className={embedded ? "space-y-5" : "space-y-5 p-2 md:p-6"}>
       {embedded ? (
-        <AdmissionSection
-          title={t("title")}
-          description={t("description")}
-          icon={<ShieldCheck className="h-5 w-5" />}
-          actions={
-            <>
-              {" "}
-              {(isAdmin ||
-                user?.permissions?.includes(
-                  PERMISSIONS.STUDENT_CODES_EXPORT,
-                )) && (
-                <Button
-                  variant="outline"
-                  disabled={!validScope || query.isFetching}
-                  onClick={async () => {
-                    try {
-                      await exportCodeAudit({
-                        academicYear,
-                        yearPrefix,
-                        ...(status !== "all" ? { status } : {}),
-                        ...(search ? { search } : {}),
-                      });
-                    } catch {
-                      toast.error(t("exportFailed"));
-                    }
-                  }}
-                >
-                  {t("export")}
-                </Button>
-              )}
-            </>
-          }
-        />
+        <AdmissionSection title={t("title")} description={t("description")} icon={<ShieldCheck className="size-5" />} />
       ) : (
-        <PageTitleBanner
-          title={t("title")}
-          subtitle={t("description")}
-          icon={<ShieldCheck className="h-5 w-5" />}
-        >
-          {" "}
-          {(isAdmin ||
-            user?.permissions?.includes(PERMISSIONS.STUDENT_CODES_EXPORT)) && (
-            <Button
-              variant="outline"
-              disabled={!validScope || query.isFetching}
-              onClick={async () => {
-                try {
-                  await exportCodeAudit({
-                    academicYear,
-                    yearPrefix,
-                    ...(status !== "all" ? { status } : {}),
-                    ...(search ? { search } : {}),
-                  });
-                } catch {
-                  toast.error(t("exportFailed"));
-                }
-              }}
-            >
-              {t("export")}
-            </Button>
-          )}
-        </PageTitleBanner>
+        <PageTitleBanner title={t("title")} subtitle={t("description")} icon={<ShieldCheck className="size-5" />} />
       )}
+      <AdminActionGroup rtl={dir === "rtl"} actions={[
+        (isAdmin || user?.permissions?.includes(PERMISSIONS.STUDENT_CODES_EXPORT)) && {
+          id: "export",
+          label: t("export"),
+          icon: <Download />,
+          size: "default",
+          disabled: !validScope || query.isFetching,
+          onSelect: async () => {
+            try {
+              await exportCodeAudit({
+                academicYear,
+                yearPrefix,
+                ...(status !== "all" ? { status } : {}),
+                ...(search ? { search } : {}),
+              });
+            } catch {
+              toast.error(t("exportFailed"));
+            }
+          },
+        },
+      ]} />
       <HelpNote title={t("auditGuide")} icon={<BookOpenCheck className="size-4 shrink-0 text-primary" />}>
         <p className="text-xs text-muted-foreground">
           {t("workflowHelp")}

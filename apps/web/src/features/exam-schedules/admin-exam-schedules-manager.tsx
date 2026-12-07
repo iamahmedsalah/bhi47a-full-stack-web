@@ -274,7 +274,11 @@ function AdminExamSchedulesManagerContent() {
         subtitle={locale === 'ar' ? 'رفع وتحديث صورة جداول نهاية الفصل وعرضها في بوابة الطالب' : 'Upload and update final and midterm exam schedule images'}
       />
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div
+        className="flex min-w-0 gap-2 overflow-x-auto border-b border-border pb-3 md:grid md:grid-cols-2 md:gap-4 md:overflow-visible md:border-0 md:pb-0"
+        role="group"
+        aria-label={locale === 'ar' ? 'أنواع جداول الامتحانات' : 'Exam schedule types'}
+      >
         {typeOptions.map((type) => {
           const meta = TYPE_META[type];
           const isActive = selectedType === type;
@@ -285,19 +289,21 @@ function AdminExamSchedulesManagerContent() {
               key={type}
               type="button"
               onClick={() => setSelectedType(type)}
-              className={`flex items-center justify-between rounded-2xl border px-5 py-4 text-start transition-all duration-200 ${isActive
+              aria-pressed={isActive}
+              className={`flex min-h-11 shrink-0 items-center justify-between gap-2 rounded-squircle border px-3 text-start transition-all duration-200 md:rounded-2xl md:px-5 md:py-4 ${isActive
                   ? 'border-primary/70 bg-primary/10 shadow-md shadow-primary/10'
                   : 'border-border bg-surface/40 hover:border-primary/40 hover:bg-primary/5'
                 }`}
             >
-              <div className="space-y-1">
+              <Calendar aria-hidden="true" className={`size-4 shrink-0 md:hidden ${isActive ? 'text-primary' : 'text-muted-foreground'}`} />
+              <div className="md:space-y-1">
                 <p className="text-sm font-bold text-foreground">
                   {locale === 'ar' ? meta.labelAr : meta.labelEn}
                 </p>
-                <p className="text-xs text-muted-foreground">
+                <p className="hidden text-xs text-muted-foreground md:block">
                   {locale === 'ar' ? meta.descriptionAr : meta.descriptionEn}
                 </p>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="sr-only text-[11px] text-muted-foreground md:not-sr-only">
                   {hasSchedule
                     ? locale === 'ar'
                       ? 'يوجد جدول متاح'
@@ -307,7 +313,7 @@ function AdminExamSchedulesManagerContent() {
                       : 'No schedule yet'}
                 </p>
               </div>
-              <div className={`rounded-2xl border p-3 ${isActive ? 'border-primary/50 bg-primary/15' : 'border-border bg-surface/50'}`}>
+              <div aria-hidden="true" className={`hidden rounded-2xl border p-3 md:block ${isActive ? 'border-primary/50 bg-primary/15' : 'border-border bg-surface/50'}`}>
                 <Calendar className={`h-6 w-6 ${isActive ? 'text-primary' : 'text-muted-foreground'}`} />
               </div>
             </button>

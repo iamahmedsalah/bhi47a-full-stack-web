@@ -668,7 +668,8 @@
     position: relative;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: .375rem .75rem;
+    align-items: start;
+    gap: .5rem .75rem;
     min-inline-size: 0;
     padding: .75rem;
     border: 1px solid var(--border);
@@ -679,18 +680,6 @@
   .admin-record-table > tbody > tr[data-record-selected] {
     border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
     background-color: color-mix(in srgb, var(--primary) 8%, var(--card));
-  }
-
-  .admin-record-table > tbody > tr:has(> :is([data-record-cell="actions"]:has([aria-haspopup="menu"]), [data-record-cell="details"])) {
-    padding-inline-end: 3.5rem;
-  }
-
-  .admin-record-table > tbody > tr:has(> [data-record-cell="details"]):has(> [data-record-cell="actions"] [aria-haspopup="menu"]) {
-    min-block-size: 6.25rem;
-  }
-
-  .admin-record-table > tbody > tr:has(> [data-record-cell="selection"]) {
-    padding-inline-start: 3.25rem;
   }
 
   .admin-record-table > tbody > tr:has(> [data-record-cell]) > td {
@@ -710,9 +699,30 @@
   }
 
   .admin-record-table > tbody > tr > [data-record-cell="identity"] {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
     grid-column: 1 / -1;
     grid-row: 1;
     font-weight: 600;
+  }
+
+  .admin-record-table > tbody > tr:has(> [data-record-cell="selection"]) > [data-record-cell="identity"] {
+    min-block-size: 2.75rem;
+    padding-inline-start: 2.75rem;
+  }
+
+  .admin-record-table > tbody > tr:has(> :is([data-record-cell="actions"]:has([aria-haspopup="menu"]), [data-record-cell="details"])) > [data-record-cell="identity"] {
+    min-block-size: 2.75rem;
+    padding-inline-end: 2.75rem;
+  }
+
+  .admin-record-table > tbody > tr:has(> [data-record-cell="details"]):has(> [data-record-cell="actions"] [aria-haspopup="menu"]) > [data-record-cell="identity"] {
+    padding-inline-end: 5.75rem;
+  }
+
+  .admin-record-table > tbody > tr:has(> :is([data-record-cell="selection"], [data-record-cell="actions"]:has([aria-haspopup="menu"]), [data-record-cell="details"])):not(:has(> [data-record-cell="identity"])) {
+    padding-block-start: 3.5rem;
   }
 
   .admin-record-table [data-record-wide] {
@@ -740,26 +750,21 @@
   }
 
   .admin-record-table [data-record-cell="selection"] {
-    inset-block-start: .375rem;
-    inset-inline-start: .25rem;
+    inset-block-start: .75rem;
+    inset-inline-start: .625rem;
   }
 
-  .admin-record-table [data-record-cell="actions"] {
-    inset-block-start: .375rem;
-    inset-inline-end: .375rem;
+  .admin-record-table :is([data-record-cell="actions"]:has([aria-haspopup="menu"]), [data-record-cell="details"]) {
+    inset-block-start: .75rem;
+    inset-inline-end: .75rem;
   }
 
   .admin-record-table [data-record-cell="actions"]:not(:has([aria-haspopup="menu"])) {
     grid-column: 1 / -1;
   }
 
-  .admin-record-table [data-record-cell="details"] {
-    inset-block-start: .375rem;
-    inset-inline-end: .375rem;
-  }
-
   .admin-record-table tr:has(> [data-record-cell="actions"] [aria-haspopup="menu"]) > [data-record-cell="details"] {
-    inset-block-start: 3.25rem;
+    inset-inline-end: 3.75rem;
   }
 
   .admin-record-table :is([data-record-cell="actions"], [data-record-cell="details"]) :where(button, a[role="button"]) {

@@ -6,15 +6,13 @@ export function AdmissionSection({
   title,
   description,
   icon,
-  actions,
 }: {
   title: string;
   description: string;
   icon: ReactNode;
-  actions?: ReactNode;
 }) {
   return (
-    <header className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card/80 p-5 sm:flex-row sm:items-center sm:justify-between">
+    <header className="rounded-2xl border border-border/70 bg-card/80 p-4 sm:p-5">
       <div className="flex min-w-0 items-start gap-3">
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary">
           {icon}
@@ -26,11 +24,6 @@ export function AdmissionSection({
           </p>
         </div>
       </div>
-      {actions && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {actions}
-        </div>
-      )}
     </header>
   );
 }

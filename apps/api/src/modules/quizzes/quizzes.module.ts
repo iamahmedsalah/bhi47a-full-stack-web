@@ -16,6 +16,7 @@ import {
   StudentProfileSchema,
 } from '../students/schemas/student-profile.schema';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { User, UserSchema } from '../users/schemas/user.schema';
 import { QuizzesController } from './quizzes.controller';
 import { QuizzesService } from './quizzes.service';
 import { QuizQuestionExcelService } from './services/quiz-question-excel.service';
@@ -29,6 +30,7 @@ import { QuizQuestionExcelService } from './services/quiz-question-excel.service
       { name: Course.name, schema: CourseSchema },
       { name: CourseRegistration.name, schema: CourseRegistrationSchema },
       { name: StudentProfile.name, schema: StudentProfileSchema },
+      { name: User.name, schema: UserSchema },
     ]),
     NotificationsModule,
   ],

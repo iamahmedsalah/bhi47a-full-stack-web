@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { formatStaffDisplayName } from '../../../packages/shared/src/constants/staff.ts';
 import { staffProfilePayload } from '../src/features/staff/profile-payload.ts';
 import { staffFormError } from '../src/features/staff/form-errors.ts';
+
+test('staff names use the stored spelling and localize the title once', () => {
+  const doctor = { name: 'د. سامي', nameAr: 'د. سامي', nameEn: 'Dr. Sami', staffType: 'doctor' };
+  assert.equal(formatStaffDisplayName(doctor, 'en-GB'), 'Dr. Sami');
+  assert.equal(formatStaffDisplayName(doctor, 'ar-EG'), 'د. سامي');
+  assert.equal(formatStaffDisplayName({ nameAr: 'سامي', staffType: 'doctor' }, 'en'), 'Dr. سامي');
+  assert.equal(formatStaffDisplayName({ name: 'Office manager', role: 'admin' }, 'en'), 'Office manager');
+});
 
 test('profile updates whitelist fields, retain Arabic names and explicit optional-field clearing', () => {
   const payload = staffProfilePayload({

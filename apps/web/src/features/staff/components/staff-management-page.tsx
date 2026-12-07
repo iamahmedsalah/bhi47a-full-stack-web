@@ -42,6 +42,7 @@ import {
   type ColumnDef,
 } from "@/components/ui/data-table-shell";
 import { Input } from "@/components/ui/input";
+import { AdminActionGroup } from '@/components/admin/action-group';
 import { PageTitleBanner } from "@/components/ui/page-title-banner";
 import {
   Select,
@@ -506,6 +507,22 @@ export function StaffManagementPage() {
         icon={<Users className="h-5 w-5" />}
       />
 
+      <AdminActionGroup rtl={isAr} actions={[{
+        id: "add",
+        label: roleFilter === "admin"
+          ? (isAr ? "إضافة حساب مدير" : "Add Administrator")
+          : (isAr ? "إضافة موظف" : "Add Staff"),
+        icon: <Plus />,
+        size: "default",
+        variant: "default",
+        className: "gap-1.5 text-xs font-bold text-white hover:bg-primary-hover shadow-sm",
+        disabled: !canManageStaff,
+        onSelect: () => {
+          setEditing(null);
+          setFormOpen(true);
+        },
+      }]} />
+
       {/* Filter and View Mode Toolbar (Responsive 2-Tier Layout) */}
       <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-card/60 p-3.5 md:p-4 shadow-sm backdrop-blur-md">
         {/* Top Tier: Search Bar + Action Controls */}
@@ -550,25 +567,7 @@ export function StaffManagementPage() {
               </Button>
             </div>
 
-            <Button
-              disabled={!canManageStaff}
-              onClick={() => {
-                setEditing(null);
-                setFormOpen(true);
-              }}
-              className="h-10 rounded-squircle px-4 text-xs font-bold gap-1.5 bg-primary text-white hover:bg-primary-hover shadow-sm shrink-0 cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              <span>
-                {isAr
-                  ? roleFilter === "admin"
-                    ? "إضافة حساب مدير"
-                    : "إضافة موظف"
-                  : roleFilter === "admin"
-                    ? "Add Administrator"
-                    : "Add Staff"}
-              </span>
-            </Button>
+
           </div>
         </div>
 

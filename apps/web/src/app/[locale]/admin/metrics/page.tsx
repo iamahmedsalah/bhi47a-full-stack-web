@@ -8,6 +8,8 @@ import { toast } from 'sonner';
 import { Activity, ArrowRight, ArrowUpDown, Cpu, Database, Server, ShieldAlert, Clock, RefreshCw, Copy, Check, AlertTriangle, GraduationCap, TrendingUp, Layers, Radio, SlidersHorizontal, Download, Terminal, Link2 } from 'lucide-react';
 
 import { Card } from '@/components/ui/card';
+import { AdminActionGroup } from '@/components/admin/action-group';
+import { PageTitleBanner } from '@/components/ui/page-title-banner';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -200,28 +202,23 @@ export default function AdminMetricsPage() {
 
   return (
     <div className="space-y-6" dir={dir}>
-      {/* ─── Top Header Banner ─── */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-500/15 border border-teal-500/30 text-teal-400">
-              <Activity className="h-5 w-5 animate-pulse" />
-            </div>
-            <div>
-              <h1 className="text-xl font-black text-foreground">
-                {isAr ? 'مؤشرات الأداء والخادم (APM & Metrics)' : 'Server & System Metrics (APM)'}
-              </h1>
-              <p className="text-xs text-muted-foreground">
-                {isAr
-                  ? 'مراقبة حية لاستهلاك المعالج، الذاكرة، استعلامات MongoDB، ومعدل الطلبات في الثانية'
-                  : 'Real-time telemetry for CPU, Memory, MongoDB slow queries, and HTTP RPS'}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-squircle bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1 text-xs font-semibold text-emerald-400">
+      <PageTitleBanner
+        title={isAr ? 'مؤشرات الأداء والخادم (APM & Metrics)' : 'Server & System Metrics (APM)'}
+        subtitle={isAr
+          ? 'مراقبة حية لاستهلاك المعالج، الذاكرة، استعلامات MongoDB، ومعدل الطلبات في الثانية'
+          : 'Real-time telemetry for CPU, Memory, MongoDB slow queries, and HTTP RPS'}
+        icon={<Activity className="size-5 animate-pulse" />}
+      />
+      <AdminActionGroup rtl={isAr} actions={[{
+        id: 'refresh',
+        label: isAr ? 'تحديث فوري' : 'Refresh',
+        icon: <RefreshCw className={isFetching ? 'animate-spin' : undefined} />,
+        className: 'gap-1.5 text-xs font-semibold border-border/70',
+        disabled: isFetching,
+        onSelect: () => void refetch(),
+      }]} />
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 rounded-squircle bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1 text-xs font-semibold text-emerald-400">
             <span className="relative flex h-2 w-2">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
@@ -262,18 +259,6 @@ export default function AdminMetricsPage() {
             ))}
           </div>
 
-          <Button
-            id="metrics-refresh-now"
-            variant="outline"
-            size="sm"
-            onClick={() => refetch()}
-            disabled={isFetching}
-            className="rounded-squircle gap-1.5 text-xs font-semibold border-border/70"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} />
-            <span>{isAr ? 'تحديث فوري' : 'Refresh'}</span>
-          </Button>
-        </div>
       </div>
 
       {isLoading ? (

@@ -1,3 +1,4 @@
+import { PageTitleBanner } from "@/components/ui/page-title-banner";
 import { PasskeyManager } from "@/components/auth/passkey-manager";
 import { SessionManager } from "@/components/auth/session-manager";
 import { PasskeySettings } from "@/components/auth/passkey-settings";
@@ -8,17 +9,7 @@ export default async function AccountSecurityPage() {
   const t = await getTranslations("authSecurity");
   return (
     <div className="space-y-6">
-      <div className="flex items-start gap-3">
-        <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary">
-          <ShieldCheck className="size-6" aria-hidden="true" />
-        </div>
-        <div>
-          <h1 className="text-2xl font-bold">{t("title")}</h1>
-          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-            {t("overview")}
-          </p>
-        </div>
-      </div>
+      <PageTitleBanner title={t("title")} subtitle={t("overview")} icon={<ShieldCheck className="size-5" />} />
       <PasskeySettings />
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <SessionManager />

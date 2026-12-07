@@ -60,6 +60,7 @@ export const DOCTOR_PREFIX_VALUES: DoctorPrefix[] =
 export interface StaffDisplayLike {
   name?: string | null;
   nameAr?: string | null;
+  nameEn?: string | null;
   staffType?: string | null;
   titlePrefix?: string | null;
   role?: string | null;
@@ -140,6 +141,7 @@ export function getStaffPrefix(
       titlePrefix =
         inferDoctorPrefix(staffOrType.nameAr) ||
         inferDoctorPrefix(staffOrType.name) ||
+        inferDoctorPrefix(staffOrType.nameEn) ||
         null;
     }
   } else {
@@ -196,10 +198,10 @@ export function getLocalizedStaffRawName(
   locale: string = 'ar',
 ): string {
   if (!staff) return '';
-  const isAr = locale === 'ar' || locale.startsWith('ar');
   const ar = staff.nameAr?.trim();
-  const en = staff.name?.trim();
-  return (isAr ? ar || en : en || ar) || '';
+  const en = staff.nameEn?.trim();
+  const stored = staff.name?.trim();
+  return (locale.startsWith('ar') ? ar || stored || en : en || stored || ar) || '';
 }
 
 /**

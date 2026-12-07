@@ -114,8 +114,10 @@ interface Followup {
 
 export function AdmissionFollowupsPanel({
   kind,
+  showTitle = true,
 }: {
   kind: "contact" | "settlement";
+  showTitle?: boolean;
 }) {
   const { t, can, userId } = useAdmissionUI();
   const client = useQueryClient();
@@ -136,7 +138,7 @@ export function AdmissionFollowupsPanel({
   });
   return (
     <section className="space-y-3 rounded-xl border bg-card p-4">
-      <h2 className="text-lg font-semibold">{t(`lifecycle.${kind}`)}</h2>
+      {showTitle && <h2 className="text-lg font-semibold">{t(`lifecycle.${kind}`)}</h2>}
       {query.isLoading && <p role="status">{t("loading")}</p>}
       {query.isError && (
         <Button

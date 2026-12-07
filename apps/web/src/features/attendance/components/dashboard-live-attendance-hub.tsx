@@ -1,5 +1,6 @@
 "use client";
 
+import { getLocalizedStaffRawName } from "@student-portal/shared";
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
@@ -325,9 +326,11 @@ export function DashboardLiveAttendanceHub({
           );
           const isUrgent =
             !session.alreadyCheckedIn && session.liveRemainingSeconds <= 300;
-          const instructorName = isAr
-            ? session.createdByNameAr || session.createdByName
-            : session.createdByNameEn || session.createdByName;
+          const instructorName = getLocalizedStaffRawName({
+            name: session.createdByName,
+            nameAr: session.createdByNameAr,
+            nameEn: session.createdByNameEn,
+          }, locale);
 
           const groupSectionParts: string[] = [];
           if (session.group) {

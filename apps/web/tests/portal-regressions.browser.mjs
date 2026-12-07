@@ -95,7 +95,8 @@ let requiredCodes = ['20260001', '20260002'];
 const studentUpdates = [];
 const attendanceSession = {
   _id: 'session-fixture', courseCode: 'TEST', courseName: 'Synthetic course', level: '3',
-  sessionType: 'section', academicPosition: 'instructor', createdByName: 'Synthetic instructor',
+  sessionType: 'section', academicPosition: 'instructor', createdByName: 'مختار زاهر',
+  createdByNameAr: 'م. مختار زاهر', createdByNameEn: 'TA. Mokhtar Zaher',
   startsAt: '2026-10-02T19:40:00Z', status: 'CLOSED',
 };
 const attendanceRecord = {
@@ -291,6 +292,7 @@ try {
     const trigger = page.getByRole('button', { name: t.title, exact: true });
     if (account === 'staff') {
       assert.equal(await trigger.count(), 0);
+      assert.equal(await page.locator('[data-admin-action-group]').count(), 0, 'Read-only staff have no registry action bar');
     } else {
       if (locale === 'ar') {
         await page.getByRole('button', { name: messages.common.copy, exact: true }).first().waitFor();
@@ -334,6 +336,33 @@ try {
     await row.waitFor();
     assert.equal(await row.evaluate((node) => getComputedStyle(node).display), 'grid');
     assert.ok(await fits(), `The ${locale} student registry fits at 320px`);
+    const actions = page.locator('[data-admin-action-group]');
+    const add = actions.getByRole('button', { name: messages.students.addStudent, exact: true });
+    const upload = actions.getByRole('button', { name: isAr ? 'رفع الطلاب' : 'Upload Students', exact: true });
+    const pageTools = actions.getByRole('button', { name: isAr ? 'أدوات الصفحة' : 'Page tools', exact: true });
+    const exportName = isAr ? 'تصدير Excel' : 'Export Excel';
+    for (const shortcut of [add, upload]) {
+      const { width, height } = await shortcut.boundingBox();
+      assert.equal(width, 44);
+      assert.ok(height >= 44);
+      assert.equal(await shortcut.locator('span').last().evaluate((node) => getComputedStyle(node).position), 'absolute');
+    }
+    await add.tap();
+    await page.getByRole('dialog').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    await upload.tap();
+    await page.getByRole('dialog', { name: isAr ? 'رفع ملف بيانات الطلاب' : 'Bulk Upload Students' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    assert.equal(await actions.getByRole('button', { name: exportName, exact: true }).count(), 0);
+    await pageTools.press('Enter');
+    const toolsMenu = page.getByRole('menu');
+    assert.equal(await toolsMenu.getAttribute('dir'), isAr ? 'rtl' : 'ltr');
+    await toolsMenu.getByRole('menuitem', { name: exportName, exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await toolsMenu.waitFor({ state: 'hidden' });
+    await page.waitForFunction((label) => document.activeElement?.textContent?.trim() === label, isAr ? 'أدوات الصفحة' : 'Page tools');
     const details = row.getByRole('button', { name: isAr ? /تفاصيل الطالب/ : /Details for student/ });
     assert.equal(await row.getByText('4122', { exact: true }).isVisible(), false);
     await details.press('Enter');
@@ -344,6 +373,14 @@ try {
     const menu = row.getByRole('button', { name: `${messages.common.actions} · ${levelOneStudent.studentCode}` });
     const menuBox = await menu.boundingBox();
     assert.ok(menuBox?.width >= 44 && menuBox?.height >= 44, 'The student row menu has a 44px touch target');
+    const detailsBox = await details.boundingBox();
+    assert.ok(detailsBox?.width >= 44 && detailsBox?.height >= 44, 'The details toggle has a 44px touch target');
+    assert.equal(menuBox.y, detailsBox.y, 'The row controls share the same header line');
+    const [cardBox, wideBox] = await Promise.all([
+      row.boundingBox(),
+      row.locator('[data-record-wide]').boundingBox(),
+    ]);
+    assert.ok(wideBox?.width >= cardBox.width - 28, 'Expanded details use the full card width');
     await menu.click();
     await page.getByRole('menuitem', { name: isAr ? 'عرض الملف الكامل' : 'View Full Profile' }).waitFor();
     await page.keyboard.press('Escape');
@@ -357,6 +394,10 @@ try {
       assert.equal(await search.inputValue(), levelOneStudent.studentCode);
     }
     assert.equal(await row.evaluate((node) => getComputedStyle(node).display), 'table-row');
+    assert.equal(await add.innerText(), messages.students.addStudent);
+    assert.equal(await upload.innerText(), isAr ? 'رفع الطلاب' : 'Upload Students');
+    assert.equal(await pageTools.isVisible(), false);
+    await actions.getByRole('button', { name: exportName, exact: true }).waitFor();
 
     await page.setViewportSize({ width: 390, height: 844 });
     for (const theme of ['light', 'dark']) {
@@ -494,6 +535,23 @@ try {
     assert.equal(attendanceQrReads, status === 'OPEN' ? 1 : 0);
     await page.close();
   }
+  for (const [locale, englishName, expected] of [
+    ['ar', 'TA. Mokhtar Zaher', 'م. مختار زاهر'],
+    ['en', 'TA. Mokhtar Zaher', 'TA. Mokhtar Zaher'],
+    ['en', undefined, 'مختار زاهر'],
+  ]) {
+    attendanceSession.createdByNameEn = englishName;
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.goto(`http://127.0.0.1:${server.address().port}/${locale}/admin/attendance?role=admin`);
+    await page.getByRole('button', {
+      name: locale === 'ar' ? 'الرقابة وإدارة الحضور العامة' : 'System Overview & Sessions',
+    }).click();
+    await page.getByRole('row').filter({ hasText: attendanceSession.courseName })
+      .locator('[data-record-cell="details"] button').click();
+    await page.getByText(expected, { exact: true }).waitFor();
+    await page.close();
+  }
+  console.log('Attendance staff names and legacy fallback verified in Arabic and English.');
   console.log('Course-name actions verified for closed, expired, active and just-closed sessions.');
   console.log('Direct session deletion verified for admins and staff, including empty sessions, cancellation and permission checks.');
   for (const locale of ['ar', 'en']) {

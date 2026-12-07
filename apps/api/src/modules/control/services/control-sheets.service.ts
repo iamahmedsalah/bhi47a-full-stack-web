@@ -14,6 +14,7 @@ import {
   DEFAULT_CONTROL_COMPONENTS,
   PERMISSIONS,
   approvedCourseCurricula,
+  formatStaffDisplayName,
   type ControlComponentKey,
   type Semester,
 } from '@student-portal/shared';
@@ -1072,7 +1073,7 @@ export class ControlSheetsService {
           .find({
             _id: { $in: [...userIds].map((i) => new Types.ObjectId(i)) },
           })
-          .select('name nameAr studentCode')
+          .select('name nameAr role staffType titlePrefix studentCode')
           .lean()
       : [];
     const byId = new Map(users.map((u) => [String(u._id), u]));
@@ -1091,6 +1092,8 @@ export class ControlSheetsService {
           reason: r.reason ?? null,
           at: r.at,
           actorName: actor ? (actor.nameAr ?? actor.name) : null,
+          actorNameAr: actor ? formatStaffDisplayName(actor, 'ar') : undefined,
+          actorNameEn: actor ? formatStaffDisplayName(actor, 'en') : undefined,
           studentCode: student?.studentCode ?? null,
           studentName: student ? (student.nameAr ?? student.name) : null,
         };

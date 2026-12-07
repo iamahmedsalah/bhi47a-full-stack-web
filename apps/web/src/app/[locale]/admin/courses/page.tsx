@@ -54,6 +54,7 @@ import { downloadFileBlob, EXCEL_MIME_TYPE } from '@/lib/export-utils';
 
 
 // Reusable components
+import { AdminActionGroup } from '@/components/admin/action-group';
 import { PageTitleBanner } from '@/components/ui/page-title-banner';
 import { DataTableShell, type ColumnDef } from '@/components/ui/data-table-shell';
 import { FilterBar } from '@/components/ui/filter-bar';
@@ -1780,52 +1781,7 @@ function CoursesPageContent() {
             ? (locale === 'ar' ? 'المقررات الدراسية المسندة إليك لإدارة المناهج والكتب والكويزات' : 'Your assigned courses for syllabus, books, and quizzes')
             : (locale === 'ar' ? 'إدارة وتوزيع المقررات الدراسية، الساعات المعتمدة، وتعيين أساتذة المادة' : 'Manage course curricula, credit hours, and assign course doctors')
         }
-      >
-        {canUploadCourses && !isDoctor && (
-          <Button variant="outline" onClick={() => setIsUploadOpen(true)}>
-            <UploadCloud className="h-4 w-4" />
-            {locale === 'ar' ? 'رفع المقررات' : 'Upload Courses'}
-          </Button>
-        )}
-        {isAdmin && (
-          <Button
-            variant="outline"
-            onClick={() => {
-              setEnrollmentCourseId(null);
-              setIsEnrollmentDialogOpen(true);
-            }}
-            className="flex items-center gap-2 rounded-squircle border-teal-500/30 text-teal-700 hover:bg-teal-500/10 dark:text-teal-300"
-          >
-            <UserCheck className="h-4 w-4" />
-            <span>{locale === 'ar' ? 'تسجيل طلاب بمقرر (Excel)' : 'Enroll Students (Excel)'}</span>
-          </Button>
-        )}
-        {isAdmin && canManageStudentEnrollment && (
-          <Button variant="outline" className="text-danger" onClick={() => setIsWithdrawalDialogOpen(true)}>
-            <UserMinus className="h-4 w-4" />
-            {locale === 'ar' ? 'سحب طلاب من مقرر (Excel)' : 'Withdraw Students (Excel)'}
-          </Button>
-        )}
-        {canManageStudentEnrollment && (
-          <Button variant="outline" onClick={() => setIsStudentEnrollmentOpen(true)}>
-            <UserCheck className="h-4 w-4" />
-            {locale === 'ar' ? 'إدارة تسجيل مواد طالب' : 'Manage student enrollment'}
-          </Button>
-        )}
-        <Button variant="outline" onClick={exportCourses} disabled={isExporting}>
-          {isExporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-          {locale === 'ar' ? 'تصدير' : 'Export'}
-        </Button>
-        {isAdmin && (
-          <Button
-            onClick={() => setIsAddOpen(true)}
-            className="font-semibold shadow-lg active:scale-[0.98]"
-          >
-            <Plus className="h-5 w-5" />
-            <span>{t('addCourse')}</span>
-          </Button>
-        )}
-      </PageTitleBanner>
+      />
 
       {/* Main Tabs: Courses vs Lectures & Sections */}
       <div data-admin-tab-strip="" role="group" aria-label={t('title')}>
@@ -1847,6 +1803,61 @@ function CoursesPageContent() {
           <span>{locale === 'ar' ? 'المحاضرات والسكاشن التعليمية' : 'Lectures & Sections'}</span>
         </button>
       </div>
+
+      <AdminActionGroup rtl={locale === 'ar'} actions={[
+        canUploadCourses && !isDoctor && {
+          id: 'upload',
+          label: locale === 'ar' ? 'رفع المقررات' : 'Upload Courses',
+          icon: <UploadCloud />,
+          shortcut: true,
+          size: 'default',
+          onSelect: () => setIsUploadOpen(true),
+        },
+        isAdmin && {
+          id: 'enroll',
+          label: locale === 'ar' ? 'تسجيل طلاب بمقرر (Excel)' : 'Enroll Students (Excel)',
+          icon: <UserCheck />,
+          size: 'default',
+          className: 'border-teal-500/30 text-teal-700 hover:bg-teal-500/10 dark:text-teal-300',
+          onSelect: () => {
+            setEnrollmentCourseId(null);
+            setIsEnrollmentDialogOpen(true);
+          },
+        },
+        isAdmin && canManageStudentEnrollment && {
+          id: 'withdraw',
+          label: locale === 'ar' ? 'سحب طلاب من مقرر (Excel)' : 'Withdraw Students (Excel)',
+          icon: <UserMinus />,
+          size: 'default',
+          className: 'text-danger',
+          onSelect: () => setIsWithdrawalDialogOpen(true),
+        },
+        canManageStudentEnrollment && {
+          id: 'manage-enrollment',
+          label: locale === 'ar' ? 'إدارة تسجيل مواد طالب' : 'Manage student enrollment',
+          icon: <UserCheck />,
+          size: 'default',
+          onSelect: () => setIsStudentEnrollmentOpen(true),
+        },
+        {
+          id: 'export',
+          label: locale === 'ar' ? 'تصدير' : 'Export',
+          icon: isExporting ? <Loader2 className="animate-spin" /> : <Download />,
+          size: 'default',
+          disabled: isExporting,
+          onSelect: exportCourses,
+        },
+        isAdmin && {
+          id: 'add',
+          label: t('addCourse'),
+          icon: <Plus />,
+          shortcut: true,
+          size: 'default',
+          variant: 'default',
+          className: 'font-semibold shadow-lg active:scale-[0.98]',
+          onSelect: () => setIsAddOpen(true),
+        },
+      ]} />
 
       {/* Level Filter Dropdown */}
       <FilterBar

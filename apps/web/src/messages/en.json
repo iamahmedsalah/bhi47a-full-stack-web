@@ -451,7 +451,7 @@
     "admissions": "Admissions and enrollment",
     "studentCodes": "Student codes",
     "financialSettlements": "Financial settlements",
-    "control": "Control (Grade Entry)"
+    "control": "Control"
   },
   "common": {
     "clearSearch": "Clear search",
@@ -2199,7 +2199,14 @@
     "reviewExplanation": "Sending the sheet stops your grade entry and editing and passes it to Control for review. This does not publish results to students.",
     "sendApprovalExplanation": "Sending for approval stops editing until the approval decision.",
     "approvalExplanation": "Approval confirms that the sheet has been reviewed. It does not publish results to students.",
-    "returnExplanation": "Return the sheet so the responsible user can correct its marks.",
+    "returnDestination": "Return destination",
+    "returnToControl": "Return to Control",
+    "returnToTeacher": "Return to instructor",
+    "returnToControlDescription": "The sheet goes back one step to the Control reviewer, who can correct the marks and send it for approval again.",
+    "returnToTeacherDescription": "The sheet goes back to the instructor responsible for entering marks. The instructor can make corrections and send it for review again.",
+    "returnedToControl": "Sheet returned to Control for review",
+    "returnedToTeacher": "Sheet returned to the instructor",
+    "returnStageChanged": "The sheet stage changed. Open the return dialog again to choose a destination.",
     "reopenExplanation": "Reopen the sheet to correct its marks and review it again.",
     "clearExplanation": "Clear the selected students' marks for this component only.",
     "readinessTitle": "Check sheet before continuing",

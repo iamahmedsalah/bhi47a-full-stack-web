@@ -2,7 +2,7 @@ import { formatStaffDisplayName, type StaffDisplayLike } from '@student-portal/s
 
 /** Resolve the account name in the active language, preserving academic titles. */
 export function getUserDisplayName(
-  user: (StaffDisplayLike & { nameEn?: string | null }) | null | undefined,
+  user: StaffDisplayLike | null | undefined,
   locale: string,
 ): string {
   if (!user) return '';
