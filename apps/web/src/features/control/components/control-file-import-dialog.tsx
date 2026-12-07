@@ -32,14 +32,16 @@ import {
   commitControlImport,
   exportControlImportErrors,
 } from "../api";
-import type { ControlImportPreview, WorkbookRow } from "../types";
+import type { ApplyChangesResponse, ControlImportPreview, WorkbookRow } from "../types";
 
 type Batch = {
   preview: ControlImportPreview;
   batchId?: string;
   receipt?: string;
   saved?: number;
-  failures?: string[];
+  failures?: ApplyChangesResponse["results"];
+  confirmedBy?: string;
+  confirmedAt?: string;
 };
 // Operation IDs change on re-preview; identity, values and expected revisions must not.
 const signature = (preview: ControlImportPreview) =>
@@ -150,7 +152,7 @@ export function ControlFileImportDialog({
         setIndex(batchIndex);
         setPage(1);
         if (!plan.receipt) {
-          if (plan.batchId) {
+          if (plan.batchId && !plan.preview.rowRevalidation) {
             const fresh = await previewControlFileBatch(sheetId, plan.batchId);
             if (signature(fresh) !== signature(plan.preview))
               throw new Error(t("batchChanged"));
@@ -159,16 +161,14 @@ export function ControlFileImportDialog({
           plan.receipt = plan.preview.previewId;
         }
         const result = await commitControlImport(sheetId, plan.receipt);
-        plan.saved = result.summary.ok;
-        plan.failures = result.results
-          .filter((row) => row.result !== "ok")
-          .map(
-            (row) =>
-              `${byId.get(row.studentId)?.studentCode ?? row.studentId}: ${row.message ?? row.code ?? row.result}`,
-          );
+        plans.current[batchIndex] = {
+          ...plan,
+          saved: result.summary.ok,
+          failures: result.results.filter((row) => row.result !== "ok"),
+          confirmedBy: result.confirmedBy,
+          confirmedAt: result.confirmedAt,
+        };
         setBatches([...plans.current]);
-        if (result.summary.ok !== plan.preview.valid)
-          throw new Error(t("partialFailure"));
       }
     } catch (cause) {
       setError(
@@ -193,17 +193,32 @@ export function ControlFileImportDialog({
     }
   }
   const current = batches[index];
-  const reviewRows = useMemo(
-    () =>
-      current?.preview.reviewRows?.filter(
-        (row) =>
-          (!issuesOnly || row.status === "invalid") &&
-          normalizeSearchText(
-            `${row.studentCode} ${row.name} ${row.nameAr} ${row.sourceRow} ${row.issues.join(" ")}`,
-          ).includes(normalizeSearchText(search)),
-      ),
-    [current, issuesOnly, search],
-  );
+  const formatDate = (date: string) =>
+    new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-GB", {
+      dateStyle: "short",
+      timeStyle: "short",
+      timeZone: "Africa/Cairo",
+    }).format(new Date(date));
+  const examStatus = (status?: string | null) =>
+    status && t.has(`states.${status}`) ? t(`states.${status}`) : status || "—";
+  const reviewRows = useMemo(() => {
+    const failed = new Map(current?.failures?.map((row) => [row.studentId, row]));
+    return current?.preview.reviewRows?.map((row) => {
+      const failure = row.status === "valid" ? failed.get(row.studentId) : undefined;
+      return failure ? {
+        ...row,
+        status: "invalid" as const,
+        before: failure.current ? failure.current.score : row.before,
+        beforeStatus: failure.current ? failure.current.status : row.beforeStatus,
+        issues: [...row.issues, failure.message ?? failure.code ?? failure.result],
+      } : row;
+    }).filter((row) =>
+      (!issuesOnly || row.status === "invalid") &&
+      normalizeSearchText(
+        `${row.studentCode} ${row.name} ${row.nameAr} ${row.sourceRow} ${row.issues.join(" ")}`,
+      ).includes(normalizeSearchText(search)),
+    );
+  }, [current, issuesOnly, search]);
   const changes = current?.preview.changes ?? [];
   const filtered = changes.filter((change) => {
     const row = byId.get(change.studentId);
@@ -233,8 +248,18 @@ export function ControlFileImportDialog({
     batches.every((batch) => batch.saved !== undefined || !batch.preview.valid);
   const errors = [
     ...(current?.preview.errors ?? []),
-    ...(current?.failures ?? []),
+    ...(current?.failures ?? []).map(
+      (row) => `${byId.get(row.studentId)?.studentCode ?? row.studentId}: ${getApiErrorMessage({
+        response: { data: { message: row.message ?? row.code ?? row.result } },
+      })}`,
+    ),
   ];
+  const pendingValid = batches.reduce((count, batch) =>
+    count + (batch.saved === undefined ? batch.preview.valid : 0), 0);
+  const provenance = current?.preview.provenance;
+  const savedByUploader = Boolean(
+    provenance && current?.confirmedAt && current.confirmedBy === provenance.uploadedBy,
+  );
   return (
     <Dialog
       open
@@ -253,6 +278,28 @@ export function ControlFileImportDialog({
           </DialogTitle>
           <DialogDescription className="text-start">
             <bdi>{file.name}</bdi> · {t("batchHelp")}
+            {provenance && (
+              <span className="mt-1 block">
+                {savedByUploader && current?.confirmedAt
+                  ? t("importUploadedAndSavedBy", {
+                      name: provenance.uploadedBy,
+                      upload: formatDate(provenance.uploadedAt),
+                      save: formatDate(current.confirmedAt),
+                    })
+                  : t("importUploadedBy", {
+                      name: provenance.uploadedBy,
+                      date: formatDate(provenance.uploadedAt),
+                    })}
+              </span>
+            )}
+            {!savedByUploader && current?.confirmedBy && current.confirmedAt && (
+              <span className="mt-1 block">
+                {t("importConfirmedBy", {
+                  name: current.confirmedBy,
+                  date: formatDate(current.confirmedAt),
+                })}
+              </span>
+            )}
           </DialogDescription>
         </DialogHeader>
         {onChooseAnother && (
@@ -504,7 +551,16 @@ export function ControlFileImportDialog({
                         key: "before",
                         className: "w-20",
                         header: t("beforeValue"),
-                        cell: (row) => row.before ?? "—",
+                        cell: (row) => (
+                          <>
+                            <bdi>{row.before ?? "—"}</bdi>
+                            {"beforeStatus" in row && (
+                              <span className="block text-muted-foreground">
+                                {examStatus(row.beforeStatus)}
+                              </span>
+                            )}
+                          </>
+                        ),
                       },
                       {
                         key: "after",
@@ -546,18 +602,7 @@ export function ControlFileImportDialog({
                         key: "examStatus",
                         header: locale === "ar" ? "حالة الطالب" : "Exam status",
                         className: "w-20 whitespace-nowrap",
-                        cell: (row) =>
-                          row.examStatus &&
-                          [
-                            "present",
-                            "absent",
-                            "banned",
-                            "excused",
-                            "withheld",
-                            "incomplete",
-                          ].includes(row.examStatus)
-                            ? t(`states.${row.examStatus}`)
-                            : row.examStatus || "—",
+                        cell: (row) => examStatus(row.examStatus),
                       },
                       {
                         key: "issues",
@@ -666,7 +711,7 @@ export function ControlFileImportDialog({
                 </Button>
               </div>
               {!!errors.length &&
-                (!reviewRows || !!current?.failures?.length) && (
+                !reviewRows && (
                   <div
                     className="max-h-40 overflow-auto rounded-xl border border-destructive/30 p-3"
                     role="alert"
@@ -695,7 +740,7 @@ export function ControlFileImportDialog({
           <Button variant="outline" disabled={uploading} onClick={onClose}>
             {complete ? t("close") : t("cancel")}
           </Button>
-          {!!errors.length && (
+          {current && (!!errors.length || Boolean(provenance)) && (
             <Button
               variant="outline"
               disabled={uploading}
@@ -706,7 +751,7 @@ export function ControlFileImportDialog({
                 ).catch((cause) => setError(getApiErrorMessage(cause)))
               }
             >
-              {t("errorsExport")}
+              {t(provenance ? "importReportDownload" : "errorsExport")}
             </Button>
           )}
           <Button
@@ -714,7 +759,9 @@ export function ControlFileImportDialog({
             onClick={() => void upload()}
           >
             {uploading && <Loader2 className="me-2 size-4 animate-spin" />}
-            {error ? t("retry") : t("confirmImport")}
+            {error ? t("retry") : provenance && pendingValid
+              ? t("importConfirmCount", { count: pendingValid })
+              : t("confirmImport")}
           </Button>
         </DialogFooter>
       </DialogContent>

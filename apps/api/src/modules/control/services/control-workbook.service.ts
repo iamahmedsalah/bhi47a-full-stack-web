@@ -1,5 +1,4 @@
 import { ControlAttemptsService } from './control-attempts.service';
-import { IC_CARRIED_LOCKED_MESSAGE } from '../utils/attempt-errors.util';
 import {
   BadRequestException,
   ConflictException,
@@ -15,7 +14,6 @@ import ExcelJS from 'exceljs';
 import {
   CONTROL_COMPONENT_KEYS,
   CONTROL_SCORELESS_STATES,
-  CONTROL_RESTRICTED_STATES,
   GRADE_STATUS_VALUES,
   CONTROL_MIDTERM_STATES,
   PERMISSIONS,
@@ -23,6 +21,7 @@ import {
   computeCoursework,
   parseMarkInput,
   validateMark,
+  type GradeStatus,
 } from '@student-portal/shared';
 import type { AuthenticatedUser } from '../../auth/types/authenticated-request';
 import {
@@ -41,11 +40,16 @@ import {
 import {
   ControlImport,
   type ControlImportDocument,
+  type ControlImportProvenance,
+  type ControlImportRowReference,
 } from '../schemas/control-import.schema';
 import { ControlImportFileBatch } from '../schemas/control-import-file-batch.schema';
 import { ControlAccessService } from './control-access.service';
 import { ControlSheetsService } from './control-sheets.service';
-import { ControlGradesService } from './control-grades.service';
+import {
+  ControlGradesService,
+  planControlEntry,
+} from './control-grades.service';
 import { GradingSchemeService } from './grading-scheme.service';
 import { toControlEntry } from '../utils/control-entry.util';
 import type {
@@ -111,6 +115,17 @@ function normalizeStatusInput(raw: unknown): string {
   );
 }
 
+function importFileName(originalName?: string): string {
+  const baseName = originalName?.split(/[\\/]/).pop() || 'workbook.xlsx';
+  // Multer may deliver a UTF-8 multipart filename as Latin-1.
+  const decoded = Array.from(baseName).every(
+    (letter) => letter.charCodeAt(0) <= 255,
+  )
+    ? Buffer.from(baseName, 'latin1').toString('utf8')
+    : baseName;
+  return (decoded.includes('\uFFFD') ? baseName : decoded).slice(0, 250);
+}
+
 /** Office workflow over the existing grades collection; Grades owns publication. */
 @Injectable()
 export class ControlWorkbookService {
@@ -134,7 +149,7 @@ export class ControlWorkbookService {
     private readonly fileBatches: Model<ControlImportFileBatch>,
   ) {}
 
-  async workbook(user: AuthenticatedUser, sheetId: string) {
+  async workbook(user: AuthenticatedUser, sheetId: string, forImport = false) {
     this.access.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_VIEW);
     const { sheet } = await this.sheetService.requireSheetInScope(
       user,
@@ -162,10 +177,13 @@ export class ControlWorkbookService {
           courseId: sheet.courseId,
           academicYear: sheet.academicYear,
           semester: sheet.semester,
-          examType: { $in: CONTROL_COMPONENT_KEYS },
+          examType: forImport
+            ? sheet.component
+            : { $in: CONTROL_COMPONENT_KEYS },
         })
         .select(
-          'studentId examType grade status rev controlApprovedRev cleared isPublished updatedAt attendanceMark quizzesMark carriedFrom grace',
+          'studentId examType grade status rev controlApprovedRev cleared isPublished updatedAt attendanceMark quizzesMark carriedFrom grace' +
+            (forImport ? ' createdAt controlApprovedStatus' : ''),
         )
         .batchSize(500)
         .lean(),
@@ -214,6 +232,16 @@ export class ControlWorkbookService {
             doc.examType,
             {
               ...toControlEntry(doc)!,
+              ...(forImport
+                ? {
+                    approval: {
+                      createdAt: (doc as typeof doc & { createdAt?: Date })
+                        .createdAt,
+                      status: doc.controlApprovedStatus,
+                      revision: doc.controlApprovedRev,
+                    },
+                  }
+                : {}),
               attendanceMark:
                 doc.cleared ||
                 (CONTROL_SCORELESS_STATES as readonly string[]).includes(
@@ -285,7 +313,19 @@ export class ControlWorkbookService {
       'رقم المراجعة (expectedRev)',
       'السبب / الملاحظة (reason)',
     ]);
+    const partialStudents =
+      component === detail.sheet.component &&
+      detail.sheet.workflowState === 'PARTIAL_OPEN'
+        ? new Set(detail.sheet.partialCycle?.allowedStudentIds ?? [])
+        : null;
     for (const row of rows) {
+      if (
+        partialStudents &&
+        (!partialStudents.has(row.studentId) ||
+          row.notRegistered ||
+          row.tuition.isBlocked)
+      )
+        continue;
       const entry = row.components[component];
       if (mode === 'missing' && entry?.status) continue;
       if (
@@ -842,6 +882,7 @@ export class ControlWorkbookService {
                 $set: {
                   controlManaged: true,
                   controlApprovedRev: { $ifNull: ['$rev', 0] },
+                  controlApprovedStatus: { $ifNull: ['$status', 'present'] },
                 },
               },
             ],
@@ -856,6 +897,21 @@ export class ControlWorkbookService {
             throw new ConflictException(
               'Hide this sheet on the Grades page before reopening',
             );
+          await this.grades.updateMany(
+            {
+              _id: { $in: docs.map((d) => d._id) },
+              controlApprovedRev: { $type: 'number' },
+              controlApprovedStatus: { $exists: false },
+            },
+            [
+              {
+                $set: {
+                  controlApprovedStatus: { $ifNull: ['$status', 'present'] },
+                },
+              },
+            ],
+            { session },
+          );
           await this.grades.updateMany(
             { _id: { $in: docs.map((d) => d._id) } },
             {
@@ -1259,7 +1315,10 @@ export class ControlWorkbookService {
     for (const message of batch.errors) page.addRow([message]);
     const receipt = batch.result as
       | {
+          confirmedBy?: string;
+          confirmedAt?: string;
           results?: Array<{
+            opId: string;
             studentId: string;
             result: string;
             message?: string;
@@ -1267,11 +1326,66 @@ export class ControlWorkbookService {
           }>;
         }
       | undefined;
+    const references = new Map(batch.rows?.map((row) => [row.opId, row]));
     for (const row of receipt?.results ?? [])
       if (row.result !== 'ok')
         page.addRow([
-          `Commit ${row.studentId}: ${row.message ?? row.code ?? row.result}`,
+          `Commit ${references.get(row.opId)?.studentCode ?? row.studentId}: ${row.message ?? row.code ?? row.result}`,
         ]);
+
+    if (batch.provenance) {
+      const report = book.addWorksheet('Import review');
+      report.addRows([
+        ['الملف / File', batch.provenance.fileName],
+        ['رفع بواسطة / Uploaded by', batch.provenance.uploadedBy],
+        ['وقت الرفع / Uploaded at (UTC)', batch.provenance.uploadedAt],
+        ['الدفعة / Batch', batch.provenance.batchNumber],
+        ['أكّد الحفظ / Confirmed by', receipt?.confirmedBy ?? ''],
+        ['وقت الحفظ / Confirmed at (UTC)', receipt?.confirmedAt ?? ''],
+        ['الكشف / Sheet', detail.sheet.slug || resolvedSheetId],
+        [],
+        [
+          'صف الملف / Source row',
+          'كود الطالب / Student code',
+          'قبل / Before',
+          'الحالة السابقة / Previous status',
+          'الدرجة المقترحة / Proposed mark',
+          'الحالة المقترحة / Proposed status',
+          'نتيجة الحفظ / Save result',
+        ],
+      ]);
+      const results = new Map(receipt?.results?.map((row) => [row.opId, row]));
+      for (const change of batch.changes ?? []) {
+        const source = references.get(change.opId);
+        const outcome = results.get(change.opId);
+        report.addRow([
+          source?.sourceRow,
+          source?.studentCode,
+          source?.before,
+          source?.beforeStatus
+            ? (STATUS_ARABIC_LABELS[source.beforeStatus] ?? source.beforeStatus)
+            : '',
+          change.score,
+          change.status
+            ? (STATUS_ARABIC_LABELS[change.status] ?? change.status)
+            : '',
+          outcome?.result === 'ok'
+            ? 'تم الحفظ / Saved'
+            : outcome
+              ? (outcome.message ?? outcome.code ?? outcome.result)
+              : 'جاهز للحفظ / Ready to save',
+        ]);
+      }
+      report.columns = [28, 32, 24, 28, 32, 28, 54].map((width) => ({ width }));
+      report.getRow(9).eachCell((cell) => {
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FF0D9488' },
+        };
+        cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      });
+    }
     page.getRow(1).eachCell((cell) => {
       cell.fill = {
         type: 'pattern',
@@ -1289,6 +1403,7 @@ export class ControlWorkbookService {
     sheetId: string,
     buffer: Buffer,
     batch = 0,
+    fileName?: string,
   ) {
     const detail = await this.requireEditableImportSheet(user, sheetId);
     const book = new ExcelJS.Workbook();
@@ -1440,12 +1555,20 @@ export class ControlWorkbookService {
     const schemeVersion = Number(
       compact ? compact.getCell('K1').text : scope!.getCell('B5').text,
     );
+    const provenance = {
+      uploadId: randomUUID(),
+      fileName: importFileName(fileName),
+      uploadedBy: user.name ?? '',
+      uploadedAt: new Date().toISOString(),
+      batchNumber: batch + 1,
+    };
     const preview = await this.previewRows(
       user,
       sheetId,
       detail,
       rows.slice(batch * 500, (batch + 1) * 500),
       schemeVersion,
+      provenance,
     );
     const remaining = [];
     if (batch === 0) {
@@ -1458,6 +1581,7 @@ export class ControlWorkbookService {
           actorId,
           schemeVersion,
           rows: rows.slice(start, start + 500),
+          provenance: { ...provenance, batchNumber: start / 500 + 1 },
           expiresAt,
         });
       }
@@ -1499,6 +1623,7 @@ export class ControlWorkbookService {
       detail,
       batch.rows,
       batch.schemeVersion,
+      batch.provenance,
     );
   }
 
@@ -1519,20 +1644,26 @@ export class ControlWorkbookService {
     this.access.assertPermission(user, PERMISSIONS.CONTROL_IMPORT);
     const detail = await this.sheetService.getSheet(user, sheetId);
     await this.access.assertCourseGradeWrite(user, detail.course.id);
-    if (detail.sheet.workflowState === 'PARTIAL_OPEN') {
-      throw new ConflictException(
-        'لا يمكن استيراد ملف إكسيل أثناء دورة الرصد الجزئي؛ يرجى تعديل درجات الطلاب المحددين مباشرة في الجدول',
-      );
-    }
+    this.assertEditableImport(user, detail);
+    return detail;
+  }
+
+  private assertEditableImport(
+    user: AuthenticatedUser,
+    detail: Awaited<ReturnType<ControlSheetsService['getSheet']>>,
+  ) {
+    const inReview =
+      detail.sheet.workflowState === 'IN_REVIEW' ||
+      (detail.sheet.workflowState === 'PARTIAL_OPEN' &&
+        detail.sheet.partialCycle?.phase === 'IN_REVIEW');
     this.access.assertPermission(
       user,
-      detail.sheet.workflowState === 'IN_REVIEW'
+      inReview
         ? PERMISSIONS.CONTROL_GRADES_REVIEW_EDIT
         : PERMISSIONS.CONTROL_GRADES_ENTER,
     );
     if (!detail.capabilities.canEdit)
       throw new ConflictException('SHEET_NOT_EDITABLE');
-    return detail;
   }
 
   private async previewRows(
@@ -1541,8 +1672,9 @@ export class ControlWorkbookService {
     detail: Awaited<ReturnType<ControlSheetsService['getSheet']>>,
     rows: Record<string, unknown>[],
     expectedScheme?: number,
+    provenance?: ControlImportProvenance,
   ) {
-    const { rows: roster, scheme } = await this.workbook(user, sheetId);
+    const { rows: roster, scheme } = await this.workbook(user, sheetId, true);
     if (expectedScheme !== undefined && scheme.version !== expectedScheme)
       throw new ConflictException('SCHEME_CHANGED');
     const byId = new Map(roster.map((r) => [r.studentId, r]));
@@ -1555,7 +1687,17 @@ export class ControlWorkbookService {
       changes: GradeChangeDto[] = [],
       seen = new Set<string>();
     const changeByRow = new Map<number, GradeChangeDto>();
+    const proposedScoreByRow = new Map<number, number | null>();
     const errorByRow = new Map<number, string>();
+    const references: ControlImportRowReference[] = [];
+    const partialStudents =
+      detail.sheet.workflowState === 'PARTIAL_OPEN'
+        ? new Set(detail.sheet.partialCycle?.allowedStudentIds ?? [])
+        : null;
+    const caps = this.access.getCapabilities(user);
+    const rules = scheme.components.find(
+      (item) => item.key === detail.sheet.component,
+    )!;
     if (!rows.length || rows.length > 500)
       throw new BadRequestException('Import between 1 and 500 rows');
     for (const [index, row] of rows.entries()) {
@@ -1632,6 +1774,7 @@ export class ControlWorkbookService {
       ) {
         score.value = null;
       }
+      proposedScoreByRow.set(index, score.value);
       const attendance = parseMarkInput(row.attendanceMark),
         quizzes = parseMarkInput(row.quizzesMark);
       const unchangedBreakdown =
@@ -1648,74 +1791,10 @@ export class ControlWorkbookService {
         unchangedBreakdown
       )
         continue;
-      if (student.tuition?.isBlocked) {
-        fail('Grade entry is locked while the student has a tuition hold');
-        continue;
-      }
-      if (current?.carriedFrom) {
-        fail(IC_CARRIED_LOCKED_MESSAGE);
-        continue;
-      }
-      if (
-        detail.sheet.component === 'midterm' &&
-        !(CONTROL_MIDTERM_STATES as readonly string[]).includes(status)
-      ) {
-        fail(
-          'Midterm accepts present, absent or banned only / الميدترم يقبل حاضر أو غائب أو محروم فقط',
-        );
-        continue;
-      }
-      if (scoreless && score.value !== null) {
-        fail('Score must be blank for this status');
-        continue;
-      }
-      if (!scoreless && score.value === null) {
-        fail('A present status requires a numeric score');
-        continue;
-      }
-      if (!scoreless && score.value !== null) {
-        const issue = validateMark(score.value, detail.rules);
-        if (issue) {
-          fail(
-            `Mark rule: ${issue}; max=${detail.rules.max}; step=${detail.rules.step}`,
-          );
-          continue;
-        }
-      }
-      const rev = Number(row.expectedRev);
-      if (!Number.isInteger(rev) || rev !== (current?.rev ?? 0)) {
-        fail('Stale mark revision');
-        continue;
-      }
-      if (
-        ((CONTROL_RESTRICTED_STATES as readonly string[]).includes(status) ||
-          (CONTROL_RESTRICTED_STATES as readonly string[]).includes(
-            current?.status ?? '',
-          )) &&
-        !this.access.getCapabilities(user).canManageStates
-      ) {
-        fail('Special status requires state-management permission');
-        continue;
-      }
-      if (current?.isPublished) {
-        fail('Hide published marks before importing');
-        continue;
-      }
-      if (
-        detail.sheet.component === 'coursework' &&
-        !scoreless &&
-        (!attendance.ok ||
-          !quizzes.ok ||
-          computeCoursework(
-            attendance.value as number,
-            quizzes.value as number,
-          ) !== score.value ||
-          (attendance.value ?? 0) > scheme.courseworkAttendanceMax ||
-          (quizzes.value ?? 0) > scheme.courseworkQuizzesMax)
-      ) {
-        fail('Coursework must equal attendance + quizzes, max 20');
-        continue;
-      }
+      const rev =
+        row.expectedRev === '' || row.expectedRev == null
+          ? NaN
+          : Number(row.expectedRev);
       const change: GradeChangeDto = {
         studentId: id,
         score: score.value,
@@ -1725,14 +1804,65 @@ export class ControlWorkbookService {
         ...(detail.sheet.component === 'coursework' &&
         !scoreless &&
         attendance.ok &&
-        quizzes.ok
+        attendance.value !== null &&
+        quizzes.ok &&
+        quizzes.value !== null
           ? {
-              attendanceMark: attendance.value as number,
-              quizzesMark: quizzes.value as number,
+              attendanceMark: attendance.value,
+              quizzesMark: quizzes.value,
             }
           : {}),
         reason: typeof row.reason === 'string' ? row.reason : undefined,
       };
+      const plan = planControlEntry(change, undefined, {
+        rules,
+        caps,
+        existing: current
+          ? {
+              studentId: id,
+              status: (current.status ?? 'present') as GradeStatus,
+              grade: current.score ?? 0,
+              cleared: current.status === null,
+              rev: current.rev,
+              isPublished: current.isPublished ?? false,
+              carriedFrom: current.carriedFrom,
+              controlApprovedRev:
+                current.approval?.revision ??
+                (current.isApproved ? current.rev : undefined),
+              controlApprovedStatus: current.approval?.status,
+              createdAt: current.approval?.createdAt,
+              attendanceMark: current.attendanceMark ?? undefined,
+              quizzesMark: current.quizzesMark ?? undefined,
+            }
+          : undefined,
+        inRoster: true,
+        studentExists: true,
+        tuitionBlocked: student.tuition?.isBlocked ?? false,
+        partialAllowed: partialStudents?.has(id) ?? null,
+        courseworkScheme: scheme,
+        protectApproved: true,
+        previousApprovalAt: detail.sheet.approvedAt,
+      });
+      if (plan.kind === 'reject') {
+        const { code, message } = plan.result;
+        fail(
+          code === 'rev_mismatch'
+            ? 'Stale mark revision'
+            : message?.startsWith('Invalid mark:')
+              ? `Mark rule: ${code}; max=${rules.max}; step=${rules.step}`
+              : (message ?? 'Invalid score/status'),
+        );
+        continue;
+      }
+      if (plan.kind === 'noop') continue;
+      references.push({
+        opId: change.opId,
+        sourceRow:
+          typeof row.sourceRow === 'number' ? row.sourceRow : index + 2,
+        studentCode: rawCode,
+        before: current?.score ?? null,
+        beforeStatus: current?.status ?? null,
+      });
       changes.push(change);
       changeByRow.set(index, change);
     }
@@ -1741,13 +1871,18 @@ export class ControlWorkbookService {
       sheetId: new Types.ObjectId(resolvedSheetId),
       actorId: new Types.ObjectId(user._id),
       revision: detail.sheet.revision,
+      workflow: detail.sheet.importWorkflow,
       schemeVersion: scheme.version,
+      provenance,
+      rows: references,
       changes,
       errors,
       expiresAt: new Date(Date.now() + 30 * 60_000),
     });
     return {
       previewId: String(batch._id),
+      provenance,
+      rowRevalidation: Boolean(detail.sheet.importWorkflow),
       valid: changes.length,
       rules: {
         component: detail.sheet.component,
@@ -1768,6 +1903,7 @@ export class ControlWorkbookService {
         const student = byCode.get(code);
         const change = changeByRow.get(index);
         const issue = errorByRow.get(index);
+        const proposedScore = proposedScoreByRow.get(index);
         const inputScore = parseMarkInput(row.score);
         return {
           sourceRow,
@@ -1778,12 +1914,15 @@ export class ControlWorkbookService {
           examStatus:
             normalizeStatusInput(row.status) ||
             (inputScore.ok && inputScore.value !== null ? 'present' : ''),
+          beforeStatus:
+            student?.components[detail.sheet.component]?.status ?? null,
           before: student?.components[detail.sheet.component]?.score ?? null,
           after:
-            change?.score ??
-            (typeof row.score === 'string' || typeof row.score === 'number'
-              ? row.score
-              : null),
+            proposedScore !== undefined
+              ? proposedScore
+              : typeof row.score === 'string' || typeof row.score === 'number'
+                ? row.score
+                : null,
           status: issue ? 'invalid' : change ? 'valid' : 'unchanged',
           issues: issue ? [issue] : [],
         };
@@ -1795,17 +1934,6 @@ export class ControlWorkbookService {
     this.access.assertPermission(user, PERMISSIONS.CONTROL_IMPORT);
     const detail = await this.sheetService.getSheet(user, sheetId);
     await this.access.assertCourseGradeWrite(user, detail.course.id);
-    if (detail.sheet.workflowState === 'PARTIAL_OPEN') {
-      throw new ConflictException(
-        'لا يمكن استيراد ملف إكسيل أثناء دورة الرصد الجزئي؛ يرجى تعديل درجات الطلاب المحددين مباشرة في الجدول',
-      );
-    }
-    this.access.assertPermission(
-      user,
-      detail.sheet.workflowState === 'IN_REVIEW'
-        ? PERMISSIONS.CONTROL_GRADES_REVIEW_EDIT
-        : PERMISSIONS.CONTROL_GRADES_ENTER,
-    );
     const resolvedSheetId = detail.sheet.id || sheetId;
     const batch = await this.imports
       .findOne({
@@ -1818,6 +1946,7 @@ export class ControlWorkbookService {
     if (!batch)
       throw new BadRequestException('Preview expired or inaccessible');
     if (batch.result) return batch.result;
+    this.assertEditableImport(user, detail);
     const scheme = await this.schemes.getScheme(
       detail.course.id,
       detail.sheet.academicYear,
@@ -1825,7 +1954,9 @@ export class ControlWorkbookService {
     );
     if (
       scheme.version !== batch.schemeVersion ||
-      detail.sheet.revision !== batch.revision
+      (batch.workflow
+        ? detail.sheet.importWorkflow !== batch.workflow
+        : detail.sheet.revision !== batch.revision)
     )
       throw new ConflictException('Preview is stale; preview again');
     if (!batch.changes.length) throw new BadRequestException('No valid rows');
@@ -1838,6 +1969,9 @@ export class ControlWorkbookService {
         batchId: String(batch._id),
         revision: batch.revision,
         schemeVersion: batch.schemeVersion,
+        workflow: batch.workflow,
+        provenance: batch.provenance,
+        rows: batch.rows,
       },
     );
     return result;

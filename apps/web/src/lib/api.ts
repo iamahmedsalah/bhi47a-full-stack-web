@@ -686,6 +686,42 @@ Object.assign(ERROR_TRANSLATIONS, {
     ar: 'الرصد مقفل أثناء حجب المصروفات. ارفع الحجب ثم أعد تحميل الكشف. الدرجات الموجودة محفوظة.',
     en: 'Grade entry is locked during the tuition hold. Lift the hold and reload the sheet. Existing marks are preserved.',
   },
+  'This grade was approved. Submit a grade petition to change it': {
+    ar: 'الدرجة معتمدة. تعديلها يتطلب طلب التماس.',
+    en: 'This grade was approved. Submit a grade petition to change it.',
+  },
+  'This grade was previously approved. Submit a grade petition once the sheet is approved': {
+    ar: 'الدرجة سبق اعتمادها. قدّم طلب التماس بعد اعتماد الكشف المفتوح للتصحيح.',
+    en: 'This grade was previously approved. Submit a grade petition once the sheet is approved.',
+  },
+  'Student is not included in the active partial entry cycle': {
+    ar: 'الطالب غير مشمول في دورة الرصد الجزئي الحالية.',
+    en: 'This student is outside the active partial entry cycle.',
+  },
+  'Midterm accepts present, absent or banned only': {
+    ar: 'الميدترم يقبل الحالات حاضر وغائب ومحروم فقط.',
+    en: 'Midterm accepts present, absent or banned only.',
+  },
+  'This state carries no mark': {
+    ar: 'الحالة دي لا تقبل درجة رقمية. امسح الدرجة من الصف.',
+    en: 'Clear the numeric mark for this exam status.',
+  },
+  'A mark is required': {
+    ar: 'أدخل درجة رقمية للحالة المختارة. الصفر درجة صحيحة.',
+    en: 'Enter a numeric mark for the selected status. Zero is valid.',
+  },
+  'Setting this state requires control.states.manage': {
+    ar: 'تغيير الحالة دي يتطلب صلاحية إدارة الحالات الخاصة.',
+    en: 'Changing this status requires the special-status permission.',
+  },
+  'Attendance + quizzes must equal the coursework mark, at most 20': {
+    ar: 'درجة أعمال السنة لازم تساوي مجموع الحضور والاختبارات، داخل الحد المخصص لكل جزء وبحد أقصى ٢٠.',
+    en: 'Attendance plus quizzes must equal the coursework mark, within each allocation and at most 20.',
+  },
+  rev_mismatch: {
+    ar: 'اتغيّرت درجة الطالب بعد المعاينة. راجع القيمة الحالية قبل إعادة الرفع.',
+    en: 'This mark changed after preview. Review the current value before re-uploading.',
+  },
   'Hide published marks before importing': {
     ar: 'الدرجة منشورة. أخفِها من صفحة الدرجات واتبع إجراءات التصحيح قبل الاستيراد.',
     en: 'This mark is published. Hide it in Grades and follow the correction workflow before importing.',

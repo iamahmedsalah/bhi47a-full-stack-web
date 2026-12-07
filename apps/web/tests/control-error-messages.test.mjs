@@ -12,7 +12,7 @@ const { createTranslator } = requireWeb('next-intl');
 test('Control review dialogs render readable bilingual messages with real counts', () => {
   const keys = [
     'reviewExplanation', 'sendApprovalExplanation', 'approvalExplanation',
-    'returnExplanation', 'reopenExplanation', 'clearExplanation',
+    'returnToControlDescription', 'returnToTeacherDescription', 'reopenExplanation', 'clearExplanation',
     'readinessTitle', 'readinessStats', 'readinessWarning', 'readinessReady',
   ];
   for (const locale of ['ar', 'en']) {
@@ -50,6 +50,8 @@ test('Control row validation messages retain row numbers and give localized reco
   assert.match(en('Duplicate student in file at row 502'), /Duplicate.*502/);
   assert.match(ar('Preview is stale; preview again'), /أعد المعاينة/);
   assert.match(en('Coursework split is frozen after entry'), /frozen/);
+  assert.match(ar('Row 12: This grade was approved. Submit a grade petition to change it.'), /الصف 12.*معتمدة.*التماس/);
+  assert.match(en('Student is not included in the active partial entry cycle'), /outside the active partial entry cycle/);
 });
 test('Frozen schemes and busy resets provide bilingual actionable guidance from stable error codes', () => {
   const ar = messages('ar'), en = messages('en');

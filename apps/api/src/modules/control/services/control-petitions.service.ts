@@ -823,7 +823,9 @@ export class ControlPetitionsService {
               controlManaged: true,
               cleared: false,
               isPublished: existing?.isPublished ?? false,
-              ...(keepApproved ? { controlApprovedRev: newRev } : {}),
+              ...(keepApproved
+                ? { controlApprovedRev: newRev, controlApprovedStatus: status }
+                : {}),
               ...(petition.component === 'coursework' && score !== null
                 ? {
                     attendanceMark: item.proposedAttendanceMark,

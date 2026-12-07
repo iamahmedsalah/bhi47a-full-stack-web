@@ -1893,7 +1893,7 @@ export function ControlWorkbookGrid({
       disabled: pending || busy,
       onSelect: () => setDownloadKind("reports"),
     } : null,
-    (caps.canImport && caps.canEdit && !isPartialOpen) ? {
+    (caps.canImport && caps.canEdit) ? {
       id: "import",
       label: t("import"),
       icon: <Upload className="size-4" />,

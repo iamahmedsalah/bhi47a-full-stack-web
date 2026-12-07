@@ -258,6 +258,16 @@ export function ControlAuditDrawer({
                   </div>
                 )}
 
+                {item.importSource && (
+                  <p className="break-words text-muted-foreground">
+                    {t("importAuditSource", {
+                      file: item.importSource.fileName,
+                      batch: item.importSource.batchNumber,
+                      row: item.importSource.sourceRow ?? "—",
+                    })}
+                  </p>
+                )}
+
                 {item.reason && (
                   <div className="text-xs text-amber-300/90">
                     <span className="font-semibold">

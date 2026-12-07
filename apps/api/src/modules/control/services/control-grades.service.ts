@@ -1,3 +1,4 @@
+import { controlImportWorkflow } from '../utils/control-import-workflow.util';
 import { IC_CARRIED_LOCKED_MESSAGE } from '../utils/attempt-errors.util';
 import {
   StudentProfile,
@@ -38,6 +39,10 @@ import {
   type GradeAuditAction,
   type GradeAuditSnapshot,
 } from '../schemas/grade-audit-log.schema';
+import type {
+  ControlImportProvenance,
+  ControlImportRowReference,
+} from '../schemas/control-import.schema';
 import type { ApplyChangesDto, GradeChangeDto } from '../dto/control.dto';
 import { ControlAccessService } from './control-access.service';
 import { ControlSheetsService } from './control-sheets.service';
@@ -65,7 +70,38 @@ const RESTRICTED = CONTROL_RESTRICTED_STATES as readonly string[];
 const SCORELESS = CONTROL_SCORELESS_STATES as readonly string[];
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-type GradeLean = Grade & { _id: Types.ObjectId; updatedAt?: Date };
+type GradeLean = Grade & {
+  _id: Types.ObjectId;
+  createdAt?: Date;
+  updatedAt?: Date;
+};
+
+type ExistingMark = Pick<
+  GradeLean,
+  | 'grade'
+  | 'status'
+  | 'rev'
+  | 'cleared'
+  | 'isPublished'
+  | 'controlApprovedRev'
+  | 'controlApprovedStatus'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'attendanceMark'
+  | 'quizzesMark'
+> & {
+  studentId: Types.ObjectId | string;
+  carriedFrom?: ControlEntry['carriedFrom'];
+};
+
+interface ImportReceipt {
+  results: ChangeResult[];
+  summary: Record<ChangeResultCode, number>;
+  previousRevision: number;
+  revision: number;
+  confirmedBy: string;
+  confirmedAt: string;
+}
 
 @Injectable()
 export class ControlGradesService {
@@ -98,6 +134,9 @@ export class ControlGradesService {
       batchId: string;
       revision: number;
       schemeVersion: number;
+      workflow?: string;
+      provenance?: ControlImportProvenance;
+      rows?: ControlImportRowReference[];
     },
   ) {
     if (
@@ -111,6 +150,18 @@ export class ControlGradesService {
     try {
       return await session.withTransaction(async () => {
         if (importContext) {
+          const completed = await this.gradeModel.db
+            .collection<{ result?: ImportReceipt }>('control_import_batches')
+            .findOne(
+              {
+                _id: new Types.ObjectId(importContext.batchId),
+                sheetId: new Types.ObjectId(sheetId),
+                actorId: new Types.ObjectId(user._id),
+                result: { $exists: true },
+              },
+              { session, projection: { result: 1 } },
+            );
+          if (completed?.result) return completed.result;
           const sheet = await this.sheetModel
             .findById(sheetId)
             .session(session)
@@ -120,11 +171,14 @@ export class ControlGradesService {
                 String(sheet.courseId),
                 sheet.academicYear,
                 sheet.semester,
+                session,
               )
             : null;
           if (
             !sheet ||
-            (sheet.revision ?? 0) !== importContext.revision ||
+            (importContext.workflow
+              ? controlImportWorkflow(sheet) !== importContext.workflow
+              : (sheet.revision ?? 0) !== importContext.revision) ||
             scheme?.version !== importContext.schemeVersion
           )
             throw new ConflictException('PREVIEW_STALE');
@@ -135,15 +189,23 @@ export class ControlGradesService {
           dto,
           source,
           session,
+          importContext,
         );
-        if (importContext)
+        if (importContext) {
+          const receipt = {
+            ...result,
+            confirmedBy: user.name,
+            confirmedAt: new Date().toISOString(),
+          };
           await this.gradeModel.db
             .collection('control_import_batches')
             .updateOne(
               { _id: new Types.ObjectId(importContext.batchId) },
-              { $set: { result } },
+              { $set: { result: receipt } },
               { session },
             );
+          return receipt;
+        }
         return result;
       });
     } finally {
@@ -157,6 +219,10 @@ export class ControlGradesService {
     dto: ApplyChangesDto,
     source: 'GRID' | 'XLSX',
     session: ClientSession,
+    importContext?: {
+      provenance?: ControlImportProvenance;
+      rows?: ControlImportRowReference[];
+    },
   ) {
     const caps = this.access.getCapabilities(user);
 
@@ -287,6 +353,9 @@ export class ControlGradesService {
 
     const results: ChangeResult[] = [];
     const auditRows: Array<Record<string, unknown>> = [];
+    const importRowsByOperation = new Map(
+      importContext?.rows?.map((row) => [row.opId, row]),
+    );
 
     for (const change of dto.changes) {
       const base = { opId: change.opId, studentId: change.studentId };
@@ -354,102 +423,17 @@ export class ControlGradesService {
 
       const student = studentById.get(change.studentId);
       const existing = docByStudent.get(change.studentId);
-      if (partialAllowedSet) {
-        if (!partialAllowedSet.has(change.studentId)) {
-          results.push({
-            ...base,
-            result: 'forbidden',
-            code: 'not_in_partial_cycle',
-            message:
-              'Student is not included in the active partial entry cycle',
-          });
-          continue;
-        }
-        const isLockedApprovedMark = Boolean(
-          existing &&
-          !existing.cleared &&
-          typeof existing.controlApprovedRev === 'number' &&
-          existing.controlApprovedRev === (existing.rev ?? 0) &&
-          !CONTROL_PARTIAL_REENTRY_STATUSES.includes(existing.status),
-        );
-        if (isLockedApprovedMark) {
-          results.push({
-            ...base,
-            result: 'forbidden',
-            code: 'grade_already_approved',
-            message: 'Approved grades cannot be edited during partial entry',
-          });
-          continue;
-        }
-      }
-      if (heldIds.has(change.studentId)) {
-        results.push({
-          ...base,
-          result: 'forbidden',
-          code: 'tuition_blocked',
-          message: 'Grade entry is locked while the student has a tuition hold',
-        });
-        continue;
-      }
-      if ((existing?.rev ?? 0) !== change.expectedRev) {
-        results.push({
-          ...base,
-          result: 'conflict',
-          code: 'rev_mismatch',
-          current: toControlEntry(existing),
-        });
-        continue;
-      }
-      if (!student) {
-        results.push({
-          ...base,
-          result: 'invalid',
-          code: 'student_not_found',
-          message: 'Student not found',
-        });
-        continue;
-      }
-
-      if (
-        sheet.component === 'coursework' &&
-        (change.score != null ||
-          change.status === 'present' ||
-          change.status === 'withheld')
-      ) {
-        const total = computeCoursework(
-          change.attendanceMark as number,
-          change.quizzesMark as number,
-        );
-        if (
-          total === null ||
-          total !== change.score ||
-          (change.attendanceMark ?? 0) >
-            courseworkScheme!.courseworkAttendanceMax ||
-          (change.quizzesMark ?? 0) > courseworkScheme!.courseworkQuizzesMax
-        ) {
-          results.push({
-            ...base,
-            result: 'invalid',
-            code: 'coursework_breakdown',
-            message:
-              'Attendance + quizzes must equal the coursework mark, at most 20',
-          });
-          continue;
-        }
-      }
-      const allowPartialReentry = Boolean(
-        partialAllowedSet &&
-        partialAllowedSet.has(change.studentId) &&
-        existing &&
-        !existing.cleared &&
-        CONTROL_PARTIAL_REENTRY_STATUSES.includes(existing.status),
-      );
-      const plan = this.planChange(change, dto.reason, {
+      const plan = planControlEntry(change, dto.reason, {
         rules,
         caps,
         existing,
         inRoster: rosterIds.has(change.studentId),
-        allowPartialReentry,
+        studentExists: Boolean(student),
+        tuitionBlocked: heldIds.has(change.studentId),
+        partialAllowed: partialAllowedSet?.has(change.studentId) ?? null,
+        courseworkScheme,
+        protectApproved: source === 'XLSX',
+        previousApprovalAt: sheet.approvedAt,
       });
       if (plan.kind === 'reject') {
         results.push({ ...base, ...plan.result });
@@ -464,16 +448,21 @@ export class ControlGradesService {
         continue;
       }
 
-      const filter = { ...baseFilter, studentId: student._id };
+      const filter = { ...baseFilter, studentId: student!._id };
       const outcome = await this.persist({
         plan,
         change,
         filter,
-        studentCode: student.studentCode ?? '',
+        studentCode: student!.studentCode ?? '',
         course,
         rules,
         actorId: user._id,
         hasExisting: Boolean(existing),
+        approvedStatus:
+          existing?.controlApprovedStatus ??
+          (typeof existing?.controlApprovedRev === 'number'
+            ? existing.status
+            : undefined),
         session,
       });
 
@@ -498,7 +487,7 @@ export class ControlGradesService {
       auditRows.push({
         sheetId: sheet._id,
         gradeId: existing?._id ?? after?._id,
-        studentId: student._id,
+        studentId: student!._id,
         courseId: sheet.courseId,
         academicYear: sheet.academicYear,
         semester: sheet.semester,
@@ -511,6 +500,14 @@ export class ControlGradesService {
         reason: plan.reason,
         opId: change.opId,
         payloadHash,
+        ...(importContext?.provenance
+          ? {
+              importSource: {
+                ...importContext.provenance,
+                sourceRow: importRowsByOperation.get(change.opId)?.sourceRow,
+              },
+            }
+          : {}),
         at: new Date(),
       });
       results.push({ ...base, result: 'ok', entry: toControlEntry(after) });
@@ -579,124 +576,6 @@ export class ControlGradesService {
     };
   }
 
-  private planChange(
-    change: GradeChangeDto,
-    batchReason: string | undefined,
-    ctx: {
-      rules: ControlSchemeComponent;
-      caps: ReturnType<ControlAccessService['getCapabilities']>;
-      existing: GradeLean | undefined;
-      inRoster: boolean;
-      allowPartialReentry?: boolean;
-    },
-  ):
-    | { kind: 'reject'; result: Omit<ChangeResult, 'opId' | 'studentId'> }
-    | { kind: 'noop' }
-    | {
-        kind: 'write';
-        clear: boolean;
-        status: GradeStatus | null;
-        score: number | null;
-        reason: string | undefined;
-      } {
-    const reject = (
-      result: ChangeResultCode,
-      code: string,
-      message: string,
-    ) => ({
-      kind: 'reject' as const,
-      result: { result, code, message },
-    });
-    const { rules, caps, existing } = ctx;
-    if (existing?.carriedFrom && rules.key !== 'final')
-      return reject(
-        'forbidden',
-        'ic_carried_locked',
-        IC_CARRIED_LOCKED_MESSAGE,
-      );
-    const hasScore = change.score !== undefined && change.score !== null;
-    const status: GradeStatus | null =
-      change.status ?? (hasScore ? 'present' : null);
-    const reason = (change.reason ?? batchReason)?.trim() || undefined;
-
-    if (
-      rules.key === 'midterm' &&
-      status &&
-      !(CONTROL_MIDTERM_STATES as readonly string[]).includes(status)
-    ) {
-      return reject(
-        'invalid',
-        'midterm_status',
-        'Midterm accepts present, absent or banned only',
-      );
-    }
-
-    if (status === null) {
-      if (!existing) return { kind: 'noop' };
-    } else if (SCORELESS.includes(status)) {
-      if (hasScore) {
-        return reject(
-          'invalid',
-          'score_not_allowed',
-          'This state carries no mark',
-        );
-      }
-    } else {
-      // present / withheld need a valid mark.
-      if (!hasScore) {
-        return reject('invalid', 'score_required', 'A mark is required');
-      }
-      const error = validateMark(change.score as number, rules);
-      if (error) {
-        return reject('invalid', error, `Invalid mark: ${error}`);
-      }
-    }
-
-    if (
-      (status && RESTRICTED.includes(status)) ||
-      (existing?.status && RESTRICTED.includes(existing.status))
-    ) {
-      if (!caps.canManageStates) {
-        return reject(
-          'forbidden',
-          'states_permission',
-          'Setting this state requires control.states.manage',
-        );
-      }
-    }
-
-    if (existing?.isPublished && !ctx.allowPartialReentry) {
-      return reject(
-        'forbidden',
-        'unpublish_required',
-        'Hide results on the Grades page and reopen the sheet before editing published marks',
-      );
-    }
-    if (status !== null && !ctx.inRoster) {
-      return reject(
-        'invalid',
-        'not_in_roster',
-        'Student has no approved registration for this course and term',
-      );
-    }
-
-    const score =
-      status && !SCORELESS.includes(status)
-        ? round2(change.score as number)
-        : null;
-    if (
-      existing &&
-      !existing.cleared &&
-      status !== null &&
-      existing.status === status &&
-      (SCORELESS.includes(status) || existing.grade === score)
-    ) {
-      return { kind: 'noop' };
-    }
-
-    return { kind: 'write', clear: status === null, status, score, reason };
-  }
-
   private async persist(args: {
     plan: {
       clear: boolean;
@@ -717,6 +596,7 @@ export class ControlGradesService {
     rules: ControlSchemeComponent;
     actorId: string;
     hasExisting: boolean;
+    approvedStatus?: GradeStatus;
     session: ClientSession;
   }): Promise<{ kind: 'ok'; doc: GradeLean | null } | { kind: 'conflict' }> {
     const { plan, change, filter, rules } = args;
@@ -733,6 +613,9 @@ export class ControlGradesService {
             $set: {
               cleared: true,
               isPublished: false,
+              ...(args.approvedStatus
+                ? { controlApprovedStatus: args.approvedStatus }
+                : {}),
               controlManaged: true,
               updatedBy: new Types.ObjectId(args.actorId),
             },
@@ -778,6 +661,9 @@ export class ControlGradesService {
       controlManaged: true,
       cleared: false,
       isPublished: false,
+      ...(args.approvedStatus
+        ? { controlApprovedStatus: args.approvedStatus }
+        : {}),
       ...(rules.key === 'coursework'
         ? {
             attendanceMark: change.attendanceMark,
@@ -820,4 +706,231 @@ export class ControlGradesService {
       throw error;
     }
   }
+}
+
+export function planControlEntry(
+  change: GradeChangeDto,
+  batchReason: string | undefined,
+  ctx: {
+    rules: ControlSchemeComponent;
+    caps: ReturnType<ControlAccessService['getCapabilities']>;
+    existing: ExistingMark | undefined;
+    studentExists: boolean;
+    tuitionBlocked: boolean;
+    partialAllowed: boolean | null;
+    courseworkScheme: Pick<
+      Awaited<ReturnType<GradingSchemeService['getScheme']>>,
+      'courseworkAttendanceMax' | 'courseworkQuizzesMax'
+    > | null;
+    protectApproved: boolean;
+    previousApprovalAt?: Date | null;
+    inRoster: boolean;
+  },
+):
+  | { kind: 'reject'; result: Omit<ChangeResult, 'opId' | 'studentId'> }
+  | { kind: 'noop' }
+  | {
+      kind: 'write';
+      clear: boolean;
+      status: GradeStatus | null;
+      score: number | null;
+      reason: string | undefined;
+    } {
+  const reject = (result: ChangeResultCode, code: string, message: string) => ({
+    kind: 'reject' as const,
+    result: { result, code, message },
+  });
+  const { rules, caps, existing } = ctx;
+  const canReenter = Boolean(
+    ctx.partialAllowed &&
+    existing &&
+    !existing.cleared &&
+    CONTROL_PARTIAL_REENTRY_STATUSES.includes(existing.status),
+  );
+  if (ctx.protectApproved) {
+    if (ctx.tuitionBlocked)
+      return reject(
+        'forbidden',
+        'tuition_blocked',
+        'Grade entry is locked while the student has a tuition hold',
+      );
+    const approvedStatus =
+      existing?.controlApprovedStatus ??
+      (existing && typeof existing.controlApprovedRev === 'number'
+        ? existing.status
+        : undefined);
+    // Older reopened sheets can have an approval date but no approval revision on the mark.
+    const predatesApproval = Boolean(
+      existing &&
+      !existing.cleared &&
+      ctx.previousApprovalAt &&
+      (!existing.createdAt || existing.createdAt <= ctx.previousApprovalAt),
+    );
+    const partialException =
+      ctx.partialAllowed &&
+      (approvedStatus
+        ? CONTROL_PARTIAL_REENTRY_STATUSES.includes(approvedStatus)
+        : canReenter);
+    if (
+      (approvedStatus || predatesApproval || existing?.isPublished) &&
+      !partialException
+    )
+      return reject(
+        'forbidden',
+        'approved_mark_requires_petition',
+        existing?.controlApprovedRev === (existing?.rev ?? 0)
+          ? 'This grade was approved. Submit a grade petition to change it.'
+          : 'This grade was previously approved. Submit a grade petition once the sheet is approved.',
+      );
+  }
+
+  if (ctx.partialAllowed === false)
+    return reject(
+      'forbidden',
+      'not_in_partial_cycle',
+      'Student is not included in the active partial entry cycle',
+    );
+  if (
+    ctx.partialAllowed &&
+    existing &&
+    !existing.cleared &&
+    typeof existing.controlApprovedRev === 'number' &&
+    existing.controlApprovedRev === (existing.rev ?? 0) &&
+    !canReenter
+  )
+    return reject(
+      'forbidden',
+      'grade_already_approved',
+      'Approved grades cannot be edited during partial entry',
+    );
+  if (ctx.tuitionBlocked)
+    return reject(
+      'forbidden',
+      'tuition_blocked',
+      'Grade entry is locked while the student has a tuition hold',
+    );
+  if ((existing?.rev ?? 0) !== change.expectedRev)
+    return {
+      kind: 'reject',
+      result: {
+        result: 'conflict',
+        code: 'rev_mismatch',
+        current: toControlEntry(existing),
+      },
+    };
+  if (!ctx.studentExists)
+    return reject('invalid', 'student_not_found', 'Student not found');
+
+  if (
+    rules.key === 'coursework' &&
+    (change.score != null ||
+      change.status === 'present' ||
+      change.status === 'withheld')
+  ) {
+    const total = computeCoursework(
+      change.attendanceMark as number,
+      change.quizzesMark as number,
+    );
+    if (
+      total === null ||
+      total !== change.score ||
+      (change.attendanceMark ?? 0) >
+        ctx.courseworkScheme!.courseworkAttendanceMax ||
+      (change.quizzesMark ?? 0) > ctx.courseworkScheme!.courseworkQuizzesMax
+    )
+      return reject(
+        'invalid',
+        'coursework_breakdown',
+        'Attendance + quizzes must equal the coursework mark, at most 20',
+      );
+  }
+
+  if (existing?.carriedFrom && rules.key !== 'final')
+    return reject('forbidden', 'ic_carried_locked', IC_CARRIED_LOCKED_MESSAGE);
+  const hasScore = change.score !== undefined && change.score !== null;
+  const status: GradeStatus | null =
+    change.status ?? (hasScore ? 'present' : null);
+  const reason = (change.reason ?? batchReason)?.trim() || undefined;
+
+  if (
+    rules.key === 'midterm' &&
+    status &&
+    !(CONTROL_MIDTERM_STATES as readonly string[]).includes(status)
+  ) {
+    return reject(
+      'invalid',
+      'midterm_status',
+      'Midterm accepts present, absent or banned only',
+    );
+  }
+
+  if (status === null) {
+    if (!existing) return { kind: 'noop' };
+  } else if (SCORELESS.includes(status)) {
+    if (hasScore) {
+      return reject(
+        'invalid',
+        'score_not_allowed',
+        'This state carries no mark',
+      );
+    }
+  } else {
+    // present / withheld need a valid mark.
+    if (!hasScore) {
+      return reject('invalid', 'score_required', 'A mark is required');
+    }
+    const error = validateMark(change.score as number, rules);
+    if (error) {
+      return reject('invalid', error, `Invalid mark: ${error}`);
+    }
+  }
+
+  if (
+    (status && RESTRICTED.includes(status)) ||
+    (existing?.status && RESTRICTED.includes(existing.status))
+  ) {
+    if (!caps.canManageStates) {
+      return reject(
+        'forbidden',
+        'states_permission',
+        'Setting this state requires control.states.manage',
+      );
+    }
+  }
+
+  if (existing?.isPublished && !canReenter) {
+    return reject(
+      'forbidden',
+      'unpublish_required',
+      'Hide results on the Grades page and reopen the sheet before editing published marks',
+    );
+  }
+  if (status !== null && !ctx.inRoster) {
+    return reject(
+      'invalid',
+      'not_in_roster',
+      'Student has no approved registration for this course and term',
+    );
+  }
+
+  const score =
+    status && !SCORELESS.includes(status)
+      ? round2(change.score as number)
+      : null;
+  if (
+    existing &&
+    !existing.cleared &&
+    status !== null &&
+    existing.status === status &&
+    (SCORELESS.includes(status) ||
+      (existing.grade === score &&
+        (!ctx.protectApproved ||
+          rules.key !== 'coursework' ||
+          (existing.attendanceMark === change.attendanceMark &&
+            existing.quizzesMark === change.quizzesMark))))
+  ) {
+    return { kind: 'noop' };
+  }
+
+  return { kind: 'write', clear: status === null, status, score, reason };
 }

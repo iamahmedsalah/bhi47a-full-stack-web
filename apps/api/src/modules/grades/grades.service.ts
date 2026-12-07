@@ -1570,7 +1570,7 @@ export class GradesService implements OnModuleInit {
               updatedAt: now,
               controlManaged: true,
             },
-            $unset: { controlApprovedRev: '' },
+            $unset: { controlApprovedRev: '', controlApprovedStatus: '' },
             $inc: { rev: 1 },
           },
           { session },

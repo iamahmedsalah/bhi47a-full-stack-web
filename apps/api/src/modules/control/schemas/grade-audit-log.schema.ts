@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document, Types } from 'mongoose';
+import type { ControlImportProvenance } from './control-import.schema';
 
 export type GradeAuditLogDocument = GradeAuditLog & Document;
 
@@ -74,6 +75,9 @@ export class GradeAuditLog {
 
   @Prop({ type: String, required: true, enum: GRADE_AUDIT_SOURCES })
   source!: GradeAuditSource;
+
+  @Prop({ type: Object })
+  importSource?: ControlImportProvenance & { sourceRow?: number };
 
   @Prop({ type: Object })
   oldValue?: GradeAuditSnapshot | Record<string, unknown> | null;

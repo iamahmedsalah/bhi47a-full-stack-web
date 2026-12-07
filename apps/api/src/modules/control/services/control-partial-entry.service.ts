@@ -1031,6 +1031,7 @@ export class ControlPartialEntryService {
                 $set: {
                   controlManaged: true,
                   controlApprovedRev: { $ifNull: ['$rev', 0] },
+                  controlApprovedStatus: { $ifNull: ['$status', 'present'] },
                 },
               },
             ],

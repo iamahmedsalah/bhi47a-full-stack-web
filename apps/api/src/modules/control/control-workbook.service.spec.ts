@@ -12,6 +12,7 @@ import {
 } from '@student-portal/shared';
 import { ControlAccessService } from './services/control-access.service';
 import { ControlWorkbookService } from './services/control-workbook.service';
+import type { ControlSheetPartialCycle } from './schemas/control-sheet.schema';
 import type { AuthenticatedUser } from '../auth/types/authenticated-request';
 
 const chain = (value: unknown) => {
@@ -53,6 +54,7 @@ function build(component: 'midterm' | 'coursework' | 'final' = 'midterm') {
     revision: 0,
     submission: undefined as undefined | Record<string, unknown>,
     reviewSubmission: undefined as undefined | Record<string, unknown>,
+    partialCycle: undefined as ControlSheetPartialCycle | undefined,
     locked: false,
   };
   const doc = {
@@ -423,6 +425,93 @@ describe('Control workbook import and review', () => {
     ]);
     expect(increment.errors[0]).toContain(
       'Mark rule: off_step; max=20; step=0.5',
+    );
+  });
+
+  it('blocks a previously approved mark after reopening, but skips its unchanged value', async () => {
+    const ctx = build();
+    ctx.rows[0].components = {
+      midterm: {
+        score: 15,
+        status: 'present',
+        rev: 1,
+        approval: { status: 'present' },
+      },
+    };
+    const edited = await ctx.service.preview(ctx.user, ctx.sheetId, [
+      { ...ctx.row, score: 16 },
+    ]);
+    expect(edited.reviewRows[0]).toMatchObject({
+      before: 15,
+      after: 16,
+      beforeStatus: 'present',
+      status: 'invalid',
+    });
+    expect(edited.errors[0]).toContain('Submit a grade petition');
+    const same = await ctx.service.preview(ctx.user, ctx.sheetId, [
+      { ...ctx.row, score: 15 },
+    ]);
+    expect(same).toMatchObject({ valid: 0, skipped: 1, errors: [] });
+  });
+
+  it('previews only eligible partial-entry changes and reports a financial hold for a deferred student', async () => {
+    const ctx = build();
+    const outsideId = String(new Types.ObjectId());
+    const heldId = String(new Types.ObjectId());
+    ctx.sheet.workflowState = 'PARTIAL_OPEN';
+    ctx.sheet.partialCycle = {
+      cycleId: 'partial-test',
+      phase: 'IN_REVIEW',
+      revision: 0,
+      allowedStudentIds: [ctx.row.studentId],
+      deferredStudentIds: [heldId],
+      openedBy: ctx.user._id,
+      openedAt: new Date(),
+    };
+    ctx.rows[0].components = {
+      midterm: {
+        score: null,
+        status: 'absent',
+        rev: 1,
+        isApproved: true,
+        isPublished: true,
+      },
+    };
+    ctx.rows.push(
+      {
+        ...ctx.rows[0],
+        studentId: outsideId,
+        studentCode: '260002',
+        components: {},
+      },
+      {
+        ...ctx.rows[0],
+        studentId: heldId,
+        studentCode: '260003',
+        components: {},
+        tuition: { isBlocked: true, status: 'unpaid' },
+      },
+    );
+    const preview = await ctx.service.preview(ctx.user, ctx.sheetId, [
+      { ...ctx.row, score: 16, expectedRev: 1 },
+      {
+        studentId: outsideId,
+        studentCode: '260002',
+        score: 16,
+        expectedRev: 0,
+      },
+      { studentId: heldId, studentCode: '260003', score: 16, expectedRev: 0 },
+    ]);
+    expect(preview.changes).toMatchObject([
+      { studentId: ctx.row.studentId, score: 16 },
+    ]);
+    expect(preview.errors).toEqual([
+      'Row 3: Student is not included in the active partial entry cycle',
+      'Row 4: Grade entry is locked while the student has a tuition hold',
+    ]);
+    expect(ctx.access.assertPermission).toHaveBeenCalledWith(
+      ctx.user,
+      PERMISSIONS.CONTROL_GRADES_REVIEW_EDIT,
     );
   });
   it('skips unchanged IC copies but marks an Excel edit invalid before commit', async () => {

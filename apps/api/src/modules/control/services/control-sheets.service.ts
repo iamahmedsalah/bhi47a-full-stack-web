@@ -1,3 +1,4 @@
+import { controlImportWorkflow } from '../utils/control-import-workflow.util';
 import {
   BadRequestException,
   ConflictException,
@@ -587,6 +588,8 @@ export class ControlSheetsService {
         workflowState,
         revision: sheet.revision ?? 0,
         reviewReason: sheet.reviewReason ?? null,
+        approvedAt: sheet.approvedAt ?? null,
+        importWorkflow: controlImportWorkflow(sheet),
         partialCycle: sheet.partialCycle ?? null,
         grace: sheet.grace ?? null,
         passThreshold,
@@ -1086,6 +1089,7 @@ export class ControlSheetsService {
           id: String(r._id),
           action: r.action,
           source: r.source,
+          importSource: r.importSource ?? null,
           component: r.component,
           oldValue: r.oldValue ?? null,
           newValue: r.newValue ?? null,

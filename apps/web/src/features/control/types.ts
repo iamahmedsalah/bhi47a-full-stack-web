@@ -253,6 +253,8 @@ export interface ApplyChangesResponse {
   results: ChangeResult[];
   previousRevision?: number;
   revision?: number;
+  confirmedBy?: string;
+  confirmedAt?: string;
   summary: {
     ok: number;
     invalid: number;
@@ -378,6 +380,7 @@ export interface ControlAuditRow {
   actorName: string | null;
   actorNameAr?: string;
   actorNameEn?: string;
+  importSource?: ControlImportProvenance | null;
   studentCode: string | null;
   studentName: string | null;
 }
@@ -407,6 +410,8 @@ export interface ControlWorkbook {
   rows: WorkbookRow[];
 }
 export interface ControlImportPreview {
+  rowRevalidation?: boolean;
+  provenance?: ControlImportProvenance;
   rules?: { component: ControlComponentKey; max: number; step: number };
   batchIndex?: number;
   totalBatches?: number;
@@ -423,11 +428,19 @@ export interface ControlImportPreview {
     name: string;
     nameAr: string;
     examStatus?: string;
+    beforeStatus?: string | null;
     before: number | null;
     after: string | number | null;
     status: "valid" | "invalid" | "unchanged";
     issues: string[];
   }>;
+}
+export interface ControlImportProvenance {
+  fileName: string;
+  uploadedBy: string;
+  uploadedAt: string;
+  batchNumber: number;
+  sourceRow?: number;
 }
 export interface ControlCheckpoint {
   studentId: string | null;

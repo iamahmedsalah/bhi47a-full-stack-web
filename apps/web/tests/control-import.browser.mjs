@@ -30,7 +30,7 @@ const server=http.createServer(async(req,res)=>{try{
    for await(const chunk of req){void chunk;}
    res.setHeader('content-type','application/json');
    const reviewRows=['valid','invalid','unchanged'].map((status,index)=>({sourceRow:index+2,studentId:String(index+1),studentCode:String(260001+index),name:'Review student '+index,nameAr:'Review student '+index,before:10,after:status==='invalid'?25:15,status,issues:status==='invalid'?['Row 3: Mark does not match status, maximum or step']:[]}));
-   return res.end(JSON.stringify({...emptyPreview,valid:1,skipped:1,totalRows:3,errors:reviewRows[1].issues,reviewRows}));
+   return res.end(JSON.stringify({...emptyPreview,valid:1,skipped:1,totalRows:3,errors:reviewRows[1].issues,reviewRows,provenance:{fileName:'control.xlsx',uploadedBy:'Synthetic uploader',uploadedAt:'2026-11-12T10:00:00Z',batchNumber:1},rowRevalidation:true}));
  }
  if(url.pathname.endsWith('/import/preview') && req.headers.referer?.includes('mode=empty')) {
    for await(const chunk of req){void chunk;}
@@ -90,6 +90,9 @@ try{
   await page.getByText(t.fileInputHelp,{exact:true}).waitFor();await help.click();
   await page.goto(`${base}/${locale}?mode=issues`);
   await page.getByText('Review student 2',{exact:true}).waitFor();assert.equal(await page.locator('tbody tr').count(),3);
+  await page.getByText(/Synthetic uploader/).waitFor();
+  assert.equal(await page.getByRole('button',{name:t.importConfirmCount.replace('{count}','1'),exact:true}).isEnabled(),true);
+  assert.equal(await page.getByRole('button',{name:t.importReportDownload,exact:true}).isEnabled(),true);
   await page.getByRole('button',{name:locale==='ar'?'الصفوف غير الصالحة':'Invalid rows',exact:true}).click();
   assert.equal(await page.locator('tbody tr').count(),1);await page.getByText('260002',{exact:true}).waitFor();
   assert.ok((await page.locator('tbody tr').first().getAttribute('class')).includes('bg-rose-500/10'));

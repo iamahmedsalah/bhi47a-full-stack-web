@@ -957,8 +957,17 @@ describe('Control real replica-set persistence, approval and Grades visibility',
     expect(await grades.findStudentResults(String(studentId))).toHaveLength(0);
   });
 
-  it('rejects an import preview after a newer coursework edit', async () => {
+  it('rejects the conflicting Excel row after a newer coursework edit', async () => {
     const detail = await open('coursework');
+    const mark = (await workbook.workbook(actor, detail.sheet.id)).rows[0]
+      .components.coursework;
+    if (!mark) {
+      await expect(
+        marks.applyChanges(actor, detail.sheet.id, {
+          changes: [change({ score: 17, attendanceMark: 4, quizzesMark: 13 })],
+        }),
+      ).resolves.toMatchObject({ summary: { ok: 1 } });
+    }
     await expect(
       marks.applyChanges(actor, detail.sheet.id, {
         expectedSchemeVersion: 999,
@@ -996,7 +1005,10 @@ describe('Control real replica-set persistence, approval and Grades visibility',
     expect(newerEdit.results[0].entry).toMatchObject({ score: 19, rev: 2 });
     await expect(
       workbook.commit(actor, detail.sheet.id, preview.previewId),
-    ).rejects.toBeInstanceOf(ConflictException);
+    ).resolves.toMatchObject({
+      summary: { ok: 0, conflict: 1 },
+      results: [{ code: 'rev_mismatch', current: { score: 19, rev: 2 } }],
+    });
     expect(
       (await workbook.workbook(actor, detail.sheet.id)).rows[0].components
         .coursework?.score,
@@ -2020,12 +2032,18 @@ describe('Control real replica-set persistence, approval and Grades visibility',
     const page = book.worksheets[0];
     for (let row = 2; row <= 502; row++) page.getCell('C' + row).value = 15;
     const bytes = Buffer.from(await book.xlsx.writeBuffer());
-    const first = await workbook.previewFile(actor, detail.sheet.id, bytes, 0);
-    const initialSecond = await workbook.previewFile(
+    const fileName = 'درجات الميدترم.xlsx';
+    const first = await workbook.previewFile(
       actor,
       detail.sheet.id,
       bytes,
-      1,
+      0,
+      Buffer.from(fileName, 'utf8').toString('latin1'),
+    );
+    const initialSecond = await workbook.previewFileBatch(
+      actor,
+      detail.sheet.id,
+      first.remainingBatchIds[0],
     );
     expect(first.valid).toBe(500);
     expect(initialSecond.valid).toBe(1);
@@ -2038,14 +2056,10 @@ describe('Control real replica-set persistence, approval and Grades visibility',
     await expect(
       workbook.commit(actor, detail.sheet.id, first.previewId),
     ).resolves.toEqual(firstResult);
-    await expect(
-      workbook.commit(actor, detail.sheet.id, initialSecond.previewId),
-    ).rejects.toThrow('Preview is stale');
-    const second = await workbook.previewFile(actor, detail.sheet.id, bytes, 1);
     const result = await workbook.commit(
       actor,
       detail.sheet.id,
-      second.previewId,
+      initialSecond.previewId,
     );
     expect(result).toMatchObject({ summary: { ok: 1 } });
     expect(await gradeModel.countDocuments({ courseId: largeCourse })).toBe(
@@ -2058,11 +2072,168 @@ describe('Control real replica-set persistence, approval and Grades visibility',
       }),
     ).toBe(501);
     expect(
+      await auditModel
+        .findOne({ courseId: largeCourse, 'importSource.batchNumber': 2 })
+        .lean(),
+    ).toMatchObject({
+      actorId: new Types.ObjectId(actor._id),
+      importSource: {
+        fileName,
+        sourceRow: 502,
+        uploadId: first.provenance?.uploadId,
+      },
+    });
+    const report = new ExcelJS.Workbook();
+    await report.xlsx.load(
+      await workbook.exportErrors(
+        actor,
+        detail.sheet.id,
+        initialSecond.previewId,
+      ),
+    );
+    const reviewPage = report.getWorksheet('Import review');
+    expect(reviewPage?.getCell('B1').text).toBe(fileName);
+    expect(reviewPage?.getCell('B2').text).toBe(actor.name);
+    expect(reviewPage?.getCell('B5').text).toBe(actor.name);
+    expect(reviewPage?.getCell('A10').value).toBe(502);
+    expect(
       (await workbook.workbook(actor, detail.sheet.id)).rows.filter(
         (row) => row.score === 15,
       ),
     ).toHaveLength(501);
   }, 120000);
+  it('imports a partial-entry Excel sheet, rechecks tuition, and keeps approved marks protected', async () => {
+    const course = new Types.ObjectId();
+    const code = 'PARTIAL-' + randomUUID().slice(0, 6).toUpperCase();
+    const learners = Array.from({ length: 4 }, (_, i) => ({
+      _id: new Types.ObjectId(),
+      role: 'student',
+      name: 'Synthetic partial learner ' + i,
+      studentCode: code + '-' + i,
+    }));
+    await connection.models.Course.collection.insertOne({
+      _id: course,
+      code,
+      name: 'Synthetic partial course',
+      isActive: true,
+      department: 'BIS',
+      level: '1',
+      semester: 'first',
+      creditHours: 3,
+    });
+    await connection.models.User.collection.insertMany(learners);
+    await connection.models.CourseRegistration.collection.insertMany(
+      learners.map((learner) => ({
+        studentId: learner._id,
+        courses: [code],
+        academicYear: year,
+        semester: 'first',
+        status: 'approved',
+      })),
+    );
+    const { sheet } = await sheets.openSheet(actor, {
+      courseId: String(course),
+      academicYear: year,
+      semester: 'first',
+      component: 'midterm',
+    });
+    const [approved, returning, held, outside] = learners;
+    await marks.applyChanges(actor, sheet.id, {
+      changes: [
+        change({ studentId: String(approved._id), score: 18 }),
+        change({
+          studentId: String(returning._id),
+          score: null,
+          status: 'absent',
+        }),
+      ],
+    });
+    await gradeModel.updateMany(
+      { courseId: course },
+      { $set: { controlApprovedRev: 1, isPublished: true } },
+    );
+    await connection.models.ControlSheet.collection.updateOne(
+      { _id: new Types.ObjectId(sheet.id) },
+      {
+        $set: {
+          workflowState: 'PARTIAL_OPEN',
+          approvedAt: new Date(),
+          partialCycle: {
+            phase: 'EDITING',
+            cycleId: randomUUID(),
+            revision: 0,
+            openedBy: actor._id,
+            openedAt: new Date(),
+            allowedStudentIds: [String(returning._id), String(held._id)],
+          },
+        },
+      },
+    );
+    const { default: ExcelJS } = await import('exceljs');
+    const template = await workbook.template(actor, sheet.id, 'midterm');
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(template);
+    expect([
+      book.worksheets[0].getCell('A2').text,
+      book.worksheets[0].getCell('A3').text,
+    ]).toEqual([returning.studentCode, held.studentCode]);
+    expect(book.worksheets[0].rowCount).toBe(3);
+
+    const rows = learners.map((learner, i) => ({
+      studentCode: learner.studentCode,
+      score: 21,
+      status: 'present',
+      expectedRev: i < 2 ? 1 : 0,
+    }));
+    const preview = await workbook.preview(actor, sheet.id, rows);
+    expect(preview.changes.map((row) => row.studentId)).toEqual([
+      String(returning._id),
+      String(held._id),
+    ]);
+    expect(preview.errors).toEqual([
+      expect.stringContaining('Submit a grade petition'),
+      expect.stringContaining('not included in the active partial entry cycle'),
+    ]);
+    await connection.models.StudentProfile.collection.insertOne({
+      userId: held._id,
+      isBlocked: true,
+      tuitionFeesStatus: 'unpaid',
+    });
+    const receipt = await workbook.commit(actor, sheet.id, preview.previewId);
+    expect(receipt).toMatchObject({
+      summary: { ok: 1, forbidden: 1 },
+      confirmedBy: actor.name,
+    });
+    expect(
+      await gradeModel
+        .findOne({ courseId: course, studentId: approved._id })
+        .lean(),
+    ).toMatchObject({ grade: 18, rev: 1 });
+    expect(
+      await gradeModel.countDocuments({
+        courseId: course,
+        studentId: { $in: [held._id, outside._id] },
+      }),
+    ).toBe(0);
+
+    const retry = await workbook.preview(actor, sheet.id, [
+      { ...rows[1], score: 22, expectedRev: 2 },
+    ]);
+    expect(retry.valid).toBe(1);
+    await connection.models.ControlSheet.collection.updateOne(
+      { _id: new Types.ObjectId(sheet.id) },
+      { $set: { 'partialCycle.phase': 'PENDING_APPROVAL' } },
+    );
+    await expect(
+      workbook.commit(actor, sheet.id, retry.previewId),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(
+      await gradeModel
+        .findOne({ courseId: course, studentId: returning._id })
+        .lean(),
+    ).toMatchObject({ grade: 21, rev: 2 });
+  });
+
   it.each(['absent', 'banned', 'incomplete'] as const)(
     'publishes a %s final with retained contributions and no student coursework payload',
     async (status) => {

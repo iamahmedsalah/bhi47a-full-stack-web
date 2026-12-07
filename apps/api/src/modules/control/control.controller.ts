@@ -368,7 +368,13 @@ export class ControlController {
   ) {
     if (!file || !file.originalname.toLowerCase().endsWith('.xlsx'))
       throw new BadRequestException('Upload an XLSX file');
-    return this.workbook.previewFile(user, id, file.buffer, query.batch);
+    return this.workbook.previewFile(
+      user,
+      id,
+      file.buffer,
+      query.batch,
+      file.originalname,
+    );
   }
 
   @Post('sheets/:id/import/batches/:batchId/preview')

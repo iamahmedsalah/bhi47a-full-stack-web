@@ -112,6 +112,10 @@ export class Grade {
   @Prop({ type: Number })
   controlApprovedRev?: number;
 
+  /** Last approved exam status, retained when reopening clears the approval revision. */
+  @Prop({ type: String })
+  controlApprovedStatus?: GradeStatus;
+
   /** Provenance for midterm grace marks so new entries, adjustments, and resets never miscalculate. */
   @Prop({ type: Object })
   grace?: {
