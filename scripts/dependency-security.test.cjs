@@ -52,7 +52,7 @@ test('ExcelJS exports and reads streamed workbooks with the patched ZIP dependen
 
   const writer = new ExcelJS.stream.xlsx.WorkbookWriter({
     stream,
-    useSharedStrings: true,
+    useSharedStrings: false,
   });
   const marks = writer.addWorksheet('Marks');
   marks.addRow(['studentCode', 'score']).commit();
