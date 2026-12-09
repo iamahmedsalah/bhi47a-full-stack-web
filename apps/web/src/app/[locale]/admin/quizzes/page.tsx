@@ -131,6 +131,16 @@ function getInitialQuizWindow() {
 
 const EMPTY_QUIZ_VALUES: Partial<QuizItem> = {};
 
+function readQuizDraft(key: string): (Partial<QuizItem> & { savedAt?: string }) | null {
+  try {
+    const raw = localStorage.getItem(key);
+    const draft = raw ? JSON.parse(raw) : null;
+    return draft && typeof draft === 'object' && !Array.isArray(draft) ? draft : null;
+  } catch {
+    return null;
+  }
+}
+
 function QuizFormDialog({
   open,
   onOpenChange,
@@ -145,14 +155,10 @@ function QuizFormDialog({
 }: QuizFormDialogProps) {
   const locale = isAr ? 'ar' : 'en';
   const { user } = useAuth();
-  const draftStorageKey = useMemo(
-    () => `portal_quiz_creator_draft_${user?._id || 'general'}`,
-    [user?._id],
-  );
+  const hydrated = useHydrated();
+  const draftStorageKey = `portal_quiz_creator_draft_${user?._id || 'general'}`;
 
-  const [hasDraft, setHasDraft] = useState(false);
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
-  const [draftSavedNotice, setDraftSavedNotice] = useState<string | null>(null);
 
   const [courseId, setCourseId] = useState(initialValues.courseId || '');
   const [title, setTitle] = useState(initialValues.title || '');
@@ -198,153 +204,63 @@ function QuizFormDialog({
   const endsAtIso = useMemo(() => endsAt === toDateTimeLocal(initialValues.endsAt)
     ? initialValues.endsAt : cairoDateTimeToIso(endsAt), [endsAt, initialValues.endsAt]);
 
-  // Reset or initialize on open and sync whenever initialValues updates
-  const [previousQuizInputs, setPreviousQuizInputs] = useState<unknown[] | null>(null);
-  if (previousQuizInputs === null || previousQuizInputs.some((value, index) => !Object.is(value, [open, initialValues, isAr, mode][index]))) {
-    setPreviousQuizInputs([open, initialValues, isAr, mode]);
-    (() => {
-    if (!open) return;
+  const quizInputs = [open, initialValues, isAr, mode, hydrated, draftStorageKey];
+  const [previousQuizInputs, setPreviousQuizInputs] = useState<typeof quizInputs | null>(null);
+  if (!previousQuizInputs || previousQuizInputs.some((value, index) => !Object.is(value, quizInputs[index]))) {
+    setPreviousQuizInputs(quizInputs);
+    if (open) {
+      const draft = hydrated && mode === 'add' ? readQuizDraft(draftStorageKey) : null;
+      const values = { ...initialValues, ...draft };
+      const defaultWindow = mode === 'add' ? getInitialQuizWindow() : { startsAt: '', endsAt: '' };
 
-    setCourseId(initialValues.courseId || '');
-    setTitle(initialValues.title || '');
-    setDescription(initialValues.description || '');
-    setDurationMinutes(initialValues.durationMinutes || 15);
-    setStartsAt(toDateTimeLocal(initialValues.startsAt) || (mode === 'add' ? getInitialQuizWindow().startsAt : ''));
-    setEndsAt(toDateTimeLocal(initialValues.endsAt) || (mode === 'add' ? getInitialQuizWindow().endsAt : ''));
-    setIsPublished(initialValues.isPublished ?? true);
-    setPublishResults(initialValues.publishResults ?? false);
-    setAllowReview(initialValues.allowReview ?? (mode === 'edit'));
-    setResultsReleaseMode(initialValues.resultsReleaseMode ?? (mode === 'add' ? 'after_close' : 'manual'));
-    setReviewReleaseMode(initialValues.reviewReleaseMode ?? 'manual');
-    setAllowResume(initialValues.allowResume ?? true);
-    setRandomizeQuestions(initialValues.randomizeQuestions ?? false);
-    setMcqCount(initialValues.mcqCount ?? 5);
-    setTrueFalseCount(initialValues.trueFalseCount ?? 5);
-    setUploadingExcel(false);
-    setExcelErrors([]);
-    setError('');
+      setDraftSavedAt(draft?.savedAt ?? null);
+      setCourseId(values.courseId ?? '');
+      setTitle(values.title ?? '');
+      setDescription(values.description ?? '');
+      setDurationMinutes(values.durationMinutes ?? 15);
+      setStartsAt(draft?.startsAt ?? (toDateTimeLocal(initialValues.startsAt) || defaultWindow.startsAt));
+      setEndsAt(draft?.endsAt ?? (toDateTimeLocal(initialValues.endsAt) || defaultWindow.endsAt));
+      setIsPublished(values.isPublished ?? true);
+      setPublishResults(values.publishResults ?? false);
+      setAllowReview(values.allowReview ?? (mode === 'edit'));
+      setResultsReleaseMode(values.resultsReleaseMode ?? (mode === 'add' ? 'after_close' : 'manual'));
+      setReviewReleaseMode(values.reviewReleaseMode ?? 'manual');
+      setAllowResume(values.allowResume ?? true);
+      setRandomizeQuestions(values.randomizeQuestions ?? false);
+      setMcqCount(values.mcqCount ?? 5);
+      setTrueFalseCount(values.trueFalseCount ?? 5);
+      setUploadingExcel(false);
+      setExcelErrors([]);
+      setError('');
 
-    if (initialValues.questions && initialValues.questions.length > 0) {
-      setQuestions(
-        initialValues.questions.map((q, idx) => ({
+      if (Array.isArray(values.questions) && values.questions.length > 0) {
+        setQuestions(values.questions.map((q, idx) => ({
           id: q.id || `q_${idx + 1}_${nowTime}`,
           text: q.text || '',
-          type: (q.type as 'mcq' | 'true_false') || 'mcq',
-          options:
-            Array.isArray(q.options) && q.options.length > 0
-              ? q.options
-              : q.type === 'true_false'
-                ? [isAr ? 'صواب' : 'True', isAr ? 'خطأ' : 'False']
-                : ['', '', '', ''],
-          correctOptionIndex:
-            typeof q.correctOptionIndex === 'number'
-              ? q.correctOptionIndex
-              : 0,
+          type: q.type || 'mcq',
+          options: Array.isArray(q.options) && q.options.length > 0
+            ? q.options
+            : q.type === 'true_false'
+              ? [isAr ? 'صواب' : 'True', isAr ? 'خطأ' : 'False']
+              : ['', '', '', ''],
+          correctOptionIndex: typeof q.correctOptionIndex === 'number' ? q.correctOptionIndex : 0,
           points: typeof q.points === 'number' ? q.points : 1,
           explanation: q.explanation || '',
-        })),
-      );
-    } else {
-      setQuestions([
-        {
+        })));
+      } else {
+        setQuestions([{
           id: 'q1',
           text: '',
           type: 'mcq',
           options: ['', '', '', ''],
           correctOptionIndex: 0,
           points: 1,
-        },
-      ]);
+        }]);
+      }
     }
-
-    })();
   }
 
-  // Check if saved draft exists when opening in 'add' mode
-  const hydrated = useHydrated();
-  const [previousDraftInputs, setpreviousDraftInputs] = useState<unknown[] | null>(null);
-  if (!previousDraftInputs || previousDraftInputs.some((value,i) => !Object.is(value, [open, mode, draftStorageKey, hydrated][i]))) {
-    setpreviousDraftInputs([open, mode, draftStorageKey, hydrated]);
-    (() => {
-    if (!hydrated || !open || mode !== 'add') {
-      setHasDraft(false);
-      setDraftSavedNotice(null);
-      return;
-    }
-    try {
-      const raw = localStorage.getItem(draftStorageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        const hasContent =
-          Boolean(parsed.title?.trim()) ||
-          Boolean(parsed.courseId) ||
-          (Array.isArray(parsed.questions) &&
-            parsed.questions.some((q: unknown) => q && typeof q === 'object' && 'text' in q && typeof q.text === 'string' && q.text.trim()));
-        if (hasContent) {
-          setHasDraft(true);
-          setDraftSavedAt(parsed.savedAt || null);
-        }
-      }
-    } catch {
-      // Ignore
-    }
-
-    })();
-  }
-
-  // Debounced auto-save effect for 'add' mode
-  React.useEffect(() => {
-    if (!open || mode !== 'add') return;
-
-    const hasContent =
-      Boolean(courseId) ||
-      Boolean(title.trim()) ||
-      Boolean(description.trim()) ||
-      questions.some(
-        (q) =>
-          q.text.trim() || (q.options && q.options.some((o) => o.trim())),
-      );
-
-    if (!hasContent) return;
-
-    const timer = setTimeout(() => {
-      try {
-        const draft = {
-          courseId,
-          title,
-          description,
-          durationMinutes,
-          startsAt,
-          endsAt,
-          timeZone: 'Africa/Cairo',
-          isPublished,
-          publishResults,
-          resultsReleaseMode,
-          reviewReleaseMode,
-          allowReview,
-          allowResume,
-          questions,
-          randomizeQuestions, mcqCount, trueFalseCount,
-          savedAt: new Date().toISOString(),
-        };
-        localStorage.setItem(draftStorageKey, JSON.stringify(draft));
-        const timeStr = new Date().toLocaleTimeString(isAr ? 'ar-EG' : 'en-US', {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        });
-        setDraftSavedNotice(
-          isAr ? `مسودة محفوظة (${timeStr})` : `Draft saved (${timeStr})`,
-        );
-      } catch {
-        // LocalStorage quota or access error - ignore gracefully
-      }
-    }, 1000);
-
-    return () => clearTimeout(timer);
-  }, [
-    open,
-    mode,
+  const draftValues = useMemo(() => ({
     courseId,
     title,
     description,
@@ -361,45 +277,46 @@ function QuizFormDialog({
     randomizeQuestions,
     mcqCount,
     trueFalseCount,
-    draftStorageKey,
-    isAr,
+  }), [
+    courseId,
+    title,
+    description,
+    durationMinutes,
+    startsAt,
+    endsAt,
+    isPublished,
+    publishResults,
+    resultsReleaseMode,
+    reviewReleaseMode,
+    allowReview,
+    allowResume,
+    questions,
+    randomizeQuestions,
+    mcqCount,
+    trueFalseCount,
   ]);
 
-  const handleRestoreDraft = () => {
+  const lastDraft = React.useRef<{ inputs: typeof previousQuizInputs; values: typeof draftValues } | null>(null);
+  React.useEffect(() => {
+    if (!hydrated || !open || mode !== 'add') return;
+    const previous = lastDraft.current;
+    lastDraft.current = { inputs: previousQuizInputs, values: draftValues };
+    // Opening the form or discarding a draft only initializes its fields.
+    if (!previous || previous.inputs !== previousQuizInputs || previous.values === draftValues) return;
     try {
-      const raw = localStorage.getItem(draftStorageKey);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (parsed.courseId) setCourseId(parsed.courseId);
-      setRandomizeQuestions(parsed.randomizeQuestions ?? false);
-      setMcqCount(parsed.mcqCount ?? 5);
-      setTrueFalseCount(parsed.trueFalseCount ?? 5);
-      if (parsed.title) setTitle(parsed.title);
-      if (parsed.description) setDescription(parsed.description);
-      if (parsed.durationMinutes) setDurationMinutes(parsed.durationMinutes);
-      if (parsed.startsAt) setStartsAt(parsed.startsAt);
-      if (parsed.endsAt) setEndsAt(parsed.endsAt);
-      if (typeof parsed.isPublished === 'boolean') setIsPublished(parsed.isPublished);
-      if (typeof parsed.publishResults === 'boolean') setPublishResults(parsed.publishResults);
-      if (parsed.resultsReleaseMode === 'manual' || parsed.resultsReleaseMode === 'after_close') setResultsReleaseMode(parsed.resultsReleaseMode);
-      if (parsed.reviewReleaseMode === 'manual' || parsed.reviewReleaseMode === 'after_close') setReviewReleaseMode(parsed.reviewReleaseMode);
-      if (typeof parsed.allowReview === 'boolean') setAllowReview(parsed.allowReview);
-      if (typeof parsed.allowResume === 'boolean') setAllowResume(parsed.allowResume);
-      if (Array.isArray(parsed.questions) && parsed.questions.length > 0) {
-        setQuestions(parsed.questions);
-      }
-      setHasDraft(false);
-      toast.success(isAr ? 'تمت استعادة مسودة الاختبار بنجاح' : 'Quiz draft restored successfully');
+      const savedAt = new Date().toISOString();
+      localStorage.setItem(draftStorageKey, JSON.stringify({ ...draftValues, savedAt }));
+      const notice = window.setTimeout(() => setDraftSavedAt(savedAt), 0);
+      return () => window.clearTimeout(notice);
     } catch {
-      toast.error(isAr ? 'فشل استعادة المسودة' : 'Failed to restore draft');
+      // The current form remains usable if browser storage is unavailable.
     }
-  };
+  }, [hydrated, open, mode, draftStorageKey, draftValues, previousQuizInputs]);
 
   const handleDiscardDraft = () => {
     try {
       localStorage.removeItem(draftStorageKey);
-      setHasDraft(false);
-      setDraftSavedNotice(null);
+      setPreviousQuizInputs(null);
       toast.info(isAr ? 'تم حذف المسودة المحفوظة' : 'Draft discarded');
     } catch {
       // Ignore
@@ -587,8 +504,6 @@ function QuizFormDialog({
         savedResult = await createQuiz(payload);
         try {
           localStorage.removeItem(draftStorageKey);
-          setDraftSavedNotice(null);
-          setHasDraft(false);
         } catch {
           // Ignore
         }
@@ -706,47 +621,22 @@ function QuizFormDialog({
               <HelpCircle className="h-5 w-5 text-primary" />
               <span>{mode === 'add' ? (isAr ? 'إنشاء اختبار جديد' : 'Create New Quiz') : (isAr ? 'تعديل الاختبار' : 'Edit Quiz')}</span>
             </DialogTitle>
-            {mode === 'add' && draftSavedNotice && (
-              <span className="flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-teal-500/10 px-2.5 py-1 text-xs font-medium text-teal-400">
-                <CheckCircle2 className="h-3.5 w-3.5 text-teal-400" />
-                <span>{draftSavedNotice}</span>
-              </span>
+            {mode === 'add' && draftSavedAt && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-teal-500/10 px-2.5 py-1 text-xs font-medium text-teal-400">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-teal-400" />
+                  {isAr ? 'مسودة محفوظة' : 'Draft saved'}
+                  <bdi>{new Date(draftSavedAt).toLocaleTimeString(isAr ? 'ar-EG' : 'en-GB', {
+                    hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Africa/Cairo',
+                  })}</bdi>
+                </span>
+                <Button type="button" size="sm" variant="ghost" onClick={handleDiscardDraft}>
+                  {isAr ? 'حذف المسودة' : 'Discard Draft'}
+                </Button>
+              </div>
             )}
           </div>
         </DialogHeader>
-
-        {hasDraft && mode === 'add' && (
-          <div className="rounded-xl border border-primary/30 bg-primary/10 p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2.5 text-foreground font-medium">
-              <Clock className="h-4 w-4 text-primary shrink-0" />
-              <span>
-                {isAr
-                  ? `توجد مسودة اختبار غير مكتملة محفوظة تلقائياً ${draftSavedAt ? `(${new Date(draftSavedAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })})` : ''}. هل تود استعادتها؟`
-                  : `An auto-saved quiz draft is available ${draftSavedAt ? `(${new Date(draftSavedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })})` : ''}. Restore it?`}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-7 text-xs border-primary/40 text-primary hover:bg-primary/20 rounded-squircle"
-                onClick={handleRestoreDraft}
-              >
-                {isAr ? 'استعادة المسودة' : 'Restore Draft'}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="h-7 text-xs text-muted-foreground hover:text-danger rounded-squircle"
-                onClick={handleDiscardDraft}
-              >
-                {isAr ? 'حذف' : 'Discard'}
-              </Button>
-            </div>
-          </div>
-        )}
 
         {error && (
           <div className="rounded-squircle border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
@@ -2240,6 +2130,10 @@ function AdminQuizzesContent() {
 
   const urlCourseId = searchParams?.get('courseId') || 'ALL';
   const autoCreate = searchParams?.get('create') === 'true';
+  const createQuizValues = useMemo(
+    () => urlCourseId === 'ALL' ? EMPTY_QUIZ_VALUES : { courseId: urlCourseId },
+    [urlCourseId],
+  );
 
   const [page] = useState(1);
   const [search, setSearch] = useState('');
@@ -2712,10 +2606,7 @@ function AdminQuizzesContent() {
           }
         }}
         mode={isAddOpen ? 'add' : 'edit'}
-        initialValues={
-          selectedQuiz ||
-          (urlCourseId !== 'ALL' ? { courseId: urlCourseId } : {})
-        }
+        initialValues={selectedQuiz || createQuizValues}
         courses={coursesList}
         coursesLoading={coursesQuery.isLoading}
         coursesError={coursesQuery.isError}

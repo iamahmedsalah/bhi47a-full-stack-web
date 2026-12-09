@@ -379,6 +379,28 @@ try {
     await page.getByRole('menuitemradio', { name: locale === 'ar' ? 'إتاحة تلقائية بعد إغلاق الاختبار' : 'Release automatically after closing', exact: true }).click();
     await page.getByText(new RegExp(locale === 'ar' ? 'موعد الإتاحة التلقائية:' : 'Automatic release:'), { exact: false }).waitFor();
     await page.screenshot({ path: path.join(output, `create-${locale}.png`), fullPage: true });
+
+    const dialog = page.getByRole('dialog');
+    const question = dialog.getByPlaceholder(locale === 'ar' ? 'نص السؤال 1...' : 'Question 1 text...');
+    const option = dialog.getByPlaceholder(locale === 'ar' ? 'اختيار 1' : 'Option 1', { exact: true });
+    const draftKey = 'portal_quiz_creator_draft_fixture-admin';
+    await question.fill('Question in progress');
+    const coursesRefetched = page.waitForResponse((response) => new URL(response.url()).pathname === '/admin/courses');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+    await coursesRefetched;
+    await page.waitForFunction(() => window.quizQueryClient.isFetching() === 0);
+    assert.equal(await question.inputValue(), 'Question in progress', 'returning to the tab keeps question text in the open dialog');
+
+    await option.fill('Unfinished answer');
+    await dialog.getByRole('button', { name: locale === 'ar' ? 'إلغاء' : 'Cancel', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: locale === 'ar' ? 'إنشاء كويز جديد' : 'Create Quiz', exact: true }).click();
+    assert.equal(await question.inputValue(), 'Question in progress');
+    assert.equal(await option.inputValue(), 'Unfinished answer', 'closing immediately keeps the latest input');
+
+    await dialog.getByRole('button', { name: locale === 'ar' ? 'حذف المسودة' : 'Discard Draft', exact: true }).click();
+    assert.equal(await question.inputValue(), '');
+    assert.equal(await page.evaluate((key) => localStorage.getItem(key), draftKey), null);
   }
   staffOnly = true;
   for (const staffType of ['doctor', 'teaching_assistant', 'assistant_lecturer']) {
