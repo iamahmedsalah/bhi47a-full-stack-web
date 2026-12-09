@@ -38,6 +38,7 @@ import {
   type ExamType,
   type GradeVisibilityRule,
 } from "@student-portal/shared";
+import { getGradeAccess } from "@/features/grades/access";
 import { useAuth } from "@/providers/auth-provider";
 import { getApiErrorMessage } from "@/lib/api";
 import { cairoDateTimeToIso, toCairoDateTimeLocal } from "@/lib/cairo-time";
@@ -132,12 +133,7 @@ export function GradesPublishingModal({
   isAr?: boolean;
 }) {
   const { user } = useAuth();
-  const canManage =
-    user?.role === "admin" ||
-    Boolean(user?.permissions?.includes("grades.visibility.manage"));
-  const canPublish =
-    user?.role === "admin" ||
-    Boolean(user?.permissions?.includes("grades.publish"));
+  const { visibility: canManage, publish: canPublish } = getGradeAccess(user);
   if (!canManage) return null;
 
   return (

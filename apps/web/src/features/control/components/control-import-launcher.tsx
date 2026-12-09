@@ -14,6 +14,7 @@ import type { WorkbookRow } from "../types";
 
 export function ControlImportLauncher({
   sheetId,
+  showExamStates = true,
   rows,
   locale,
   onClose,
@@ -21,6 +22,7 @@ export function ControlImportLauncher({
   onAudit,
 }: {
   sheetId: string;
+  showExamStates?: boolean;
   rows: WorkbookRow[];
   locale: string;
   onClose: () => void;
@@ -61,6 +63,7 @@ export function ControlImportLauncher({
         key={`${file.name}:${file.lastModified}`}
         file={file}
         sheetId={sheetId}
+        showExamStates={showExamStates}
         rows={rows}
         locale={locale}
         onClose={onClose}

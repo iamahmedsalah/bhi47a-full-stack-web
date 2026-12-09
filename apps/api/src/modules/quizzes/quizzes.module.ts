@@ -20,6 +20,14 @@ import { User, UserSchema } from '../users/schemas/user.schema';
 import { QuizzesController } from './quizzes.controller';
 import { QuizzesService } from './quizzes.service';
 import { QuizQuestionExcelService } from './services/quiz-question-excel.service';
+import {
+  QuestionBankQuestion,
+  QuestionBankSchema,
+} from './schemas/question-bank.schema';
+import { QuestionBankController } from './question-bank.controller';
+import { QuestionBankService } from './services/question-bank.service';
+import { QuizImage, QuizImageSchema } from './schemas/quiz-image.schema';
+import { QuizImageService } from './services/quiz-image.service';
 
 @Module({
   imports: [
@@ -27,6 +35,8 @@ import { QuizQuestionExcelService } from './services/quiz-question-excel.service
       { name: Quiz.name, schema: QuizSchema },
       { name: QuizSubmission.name, schema: QuizSubmissionSchema },
       { name: QuizAttempt.name, schema: QuizAttemptSchema },
+      { name: QuestionBankQuestion.name, schema: QuestionBankSchema },
+      { name: QuizImage.name, schema: QuizImageSchema },
       { name: Course.name, schema: CourseSchema },
       { name: CourseRegistration.name, schema: CourseRegistrationSchema },
       { name: StudentProfile.name, schema: StudentProfileSchema },
@@ -34,8 +44,13 @@ import { QuizQuestionExcelService } from './services/quiz-question-excel.service
     ]),
     NotificationsModule,
   ],
-  controllers: [QuizzesController],
-  providers: [QuizzesService, QuizQuestionExcelService],
+  controllers: [QuizzesController, QuestionBankController],
+  providers: [
+    QuizzesService,
+    QuizQuestionExcelService,
+    QuestionBankService,
+    QuizImageService,
+  ],
   exports: [QuizzesService, QuizQuestionExcelService],
 })
 export class QuizzesModule {}

@@ -21,7 +21,6 @@ import {
   PERMISSIONS,
   calculateGradeScale,
   validateMark,
-  computeCoursework,
   type ControlSchemeComponent,
   type GradeStatus,
 } from '@student-portal/shared';
@@ -44,10 +43,17 @@ import type {
   ControlImportRowReference,
 } from '../schemas/control-import.schema';
 import type { ApplyChangesDto, GradeChangeDto } from '../dto/control.dto';
-import { ControlAccessService } from './control-access.service';
+import {
+  ControlAccessService,
+  isFacultyGradeEntry,
+} from './control-access.service';
 import { ControlSheetsService } from './control-sheets.service';
 import { GradingSchemeService } from './grading-scheme.service';
-import { toControlEntry, type ControlEntry } from '../utils/control-entry.util';
+import {
+  numericControlEntry,
+  toControlEntry,
+  type ControlEntry,
+} from '../utils/control-entry.util';
 
 export type ChangeResultCode = 'ok' | 'invalid' | 'conflict' | 'forbidden';
 
@@ -231,6 +237,7 @@ export class ControlGradesService {
       .session(session)
       .lean();
     if (!sheet) throw new NotFoundException('Sheet not found');
+    const numericOnly = isFacultyGradeEntry(user, sheet);
     const isPartialOpen = sheet.workflowState === 'PARTIAL_OPEN';
     const partialPhase = sheet.partialCycle?.phase;
     this.access.assertPermission(
@@ -248,7 +255,7 @@ export class ControlGradesService {
       sheet.academicYear,
       sheet.semester,
     );
-    await this.access.assertCourseGradeWrite(user, sheet.courseId);
+    await this.access.assertCourseGradeWrite(user, sheet.courseId, sheet);
     if (isPartialOpen) {
       if (
         sheet.locked ||
@@ -319,8 +326,7 @@ export class ControlGradesService {
       .select('opId payloadHash actorId sheetId')
       .session(session)
       .lean();
-    const courseworkScheme =
-      sheet.component === 'coursework' ||
+    const activeScheme =
       dto.expectedSchemeVersion !== undefined
         ? await this.schemes.getScheme(
             String(sheet.courseId),
@@ -331,7 +337,7 @@ export class ControlGradesService {
         : null;
     if (
       dto.expectedSchemeVersion !== undefined &&
-      courseworkScheme?.version !== dto.expectedSchemeVersion
+      activeScheme?.version !== dto.expectedSchemeVersion
     ) {
       throw new ConflictException({
         code: 'SCHEME_CHANGED',
@@ -431,7 +437,7 @@ export class ControlGradesService {
         studentExists: Boolean(student),
         tuitionBlocked: heldIds.has(change.studentId),
         partialAllowed: partialAllowedSet?.has(change.studentId) ?? null,
-        courseworkScheme,
+        numericOnly,
         protectApproved: source === 'XLSX',
         previousApprovalAt: sheet.approvedAt,
       });
@@ -554,7 +560,18 @@ export class ControlGradesService {
     for (const r of results) summary[r.result] += 1;
     const previousRevision = sheet.revision ?? 0;
     return {
-      results,
+      results:
+        numericOnly || sheet.component === 'coursework'
+          ? results.map((result) => ({
+              ...result,
+              ...(result.entry
+                ? { entry: numericControlEntry(result.entry) }
+                : {}),
+              ...(result.current
+                ? { current: numericControlEntry(result.current) }
+                : {}),
+            }))
+          : results,
       summary,
       previousRevision,
       revision: previousRevision + Number(auditRows.length > 0),
@@ -664,12 +681,6 @@ export class ControlGradesService {
       ...(args.approvedStatus
         ? { controlApprovedStatus: args.approvedStatus }
         : {}),
-      ...(rules.key === 'coursework'
-        ? {
-            attendanceMark: change.attendanceMark,
-            quizzesMark: change.quizzesMark,
-          }
-        : {}),
     };
 
     try {
@@ -683,7 +694,7 @@ export class ControlGradesService {
             // existing Grades module publishes them.
             $unset: {
               controlApprovedRev: '',
-              ...(rules.key === 'coursework' && plan.score === null
+              ...(rules.key === 'coursework'
                 ? { attendanceMark: '', quizzesMark: '' }
                 : {}),
             },
@@ -718,10 +729,7 @@ export function planControlEntry(
     studentExists: boolean;
     tuitionBlocked: boolean;
     partialAllowed: boolean | null;
-    courseworkScheme: Pick<
-      Awaited<ReturnType<GradingSchemeService['getScheme']>>,
-      'courseworkAttendanceMax' | 'courseworkQuizzesMax'
-    > | null;
+    numericOnly?: boolean;
     protectApproved: boolean;
     previousApprovalAt?: Date | null;
     inRoster: boolean;
@@ -821,36 +829,22 @@ export function planControlEntry(
   if (!ctx.studentExists)
     return reject('invalid', 'student_not_found', 'Student not found');
 
-  if (
-    rules.key === 'coursework' &&
-    (change.score != null ||
-      change.status === 'present' ||
-      change.status === 'withheld')
-  ) {
-    const total = computeCoursework(
-      change.attendanceMark as number,
-      change.quizzesMark as number,
-    );
-    if (
-      total === null ||
-      total !== change.score ||
-      (change.attendanceMark ?? 0) >
-        ctx.courseworkScheme!.courseworkAttendanceMax ||
-      (change.quizzesMark ?? 0) > ctx.courseworkScheme!.courseworkQuizzesMax
-    )
-      return reject(
-        'invalid',
-        'coursework_breakdown',
-        'Attendance + quizzes must equal the coursework mark, at most 20',
-      );
-  }
-
   if (existing?.carriedFrom && rules.key !== 'final')
     return reject('forbidden', 'ic_carried_locked', IC_CARRIED_LOCKED_MESSAGE);
   const hasScore = change.score !== undefined && change.score !== null;
   const status: GradeStatus | null =
     change.status ?? (hasScore ? 'present' : null);
   const reason = (change.reason ?? batchReason)?.trim() || undefined;
+  if (
+    (rules.key === 'coursework' || ctx.numericOnly) &&
+    status !== null &&
+    status !== 'present'
+  )
+    return reject(
+      'forbidden',
+      'numeric_grade_only',
+      'This sheet only accepts numeric grades',
+    );
 
   if (
     rules.key === 'midterm' &&
@@ -889,7 +883,17 @@ export function planControlEntry(
     (status && RESTRICTED.includes(status)) ||
     (existing?.status && RESTRICTED.includes(existing.status))
   ) {
-    if (!caps.canManageStates) {
+    const completesPartialAbsence =
+      ctx.numericOnly &&
+      ctx.partialAllowed &&
+      canReenter &&
+      existing?.status === 'absent' &&
+      status === 'present' &&
+      hasScore;
+    if (
+      (ctx.numericOnly || !caps.canManageStates) &&
+      !completesPartialAbsence
+    ) {
       return reject(
         'forbidden',
         'states_permission',
@@ -922,12 +926,7 @@ export function planControlEntry(
     !existing.cleared &&
     status !== null &&
     existing.status === status &&
-    (SCORELESS.includes(status) ||
-      (existing.grade === score &&
-        (!ctx.protectApproved ||
-          rules.key !== 'coursework' ||
-          (existing.attendanceMark === change.attendanceMark &&
-            existing.quizzesMark === change.quizzesMark))))
+    (SCORELESS.includes(status) || existing.grade === score)
   ) {
     return { kind: 'noop' };
   }

@@ -41,7 +41,7 @@ const downloadRequests=[];
 let denySave = false, writes = 0, schemeVersion = 1, reviewEditor = false, graceAllowed = false, graceReceipt = null;
 const states = Object.fromEntries(Object.keys(ids).map(k=>[k,{revision:0,workflowState:'DRAFT'}]));
 const rows = Array.from({length:3001},(_,i)=>({studentId:(i+1).toString(16).padStart(24,'0'), studentCode:String(260001+i), name:`Synthetic Student ${i+1}`,nameAr:`طالب تجريبي ${i+1}`,notRegistered:false,components:{},result:{total:null,totalMax:100,complete:false}}));
-let partialFixture = false;
+let partialFixture = false, onlyHeldCandidates = false, numericFaculty = false;
 const partialRequests = [];
 const detail = key => {
   const state = states[key];
@@ -54,7 +54,7 @@ const detail = key => {
       canGrace:graceAllowed,canManagePassThreshold:true,canSubmitApproval:true,canReturn:true,
       canEdit:!state.locked&&(state.workflowState==='DRAFT'||(state.workflowState==='IN_REVIEW'&&reviewEditor)||partialPhase==='EDITING'),
       canEditReview:reviewEditor,canApprove:true,canSubmit:true,canReview:true,canImport:true,canExport:true,
-      canManageSchemes:true,canViewAudit:true,canManageStates:bulkSpecialStatesAllowed,canLock:true,canUnlock:true,
+      canManageSchemes:true,canViewAudit:true,canManageStates:bulkSpecialStatesAllowed,canLock:true,canUnlock:true,numericOnly:numericFaculty,
       canReopen:state.directReturn===true,
       canOpenPartial:partialFixture&&state.workflowState==='APPROVED',
       canSubmitPartial:partialPhase==='EDITING',
@@ -111,7 +111,7 @@ const server = http.createServer(async (req,res)=>{
       if(url.pathname.endsWith('/grace/status') && req.method==='GET') return res.end(JSON.stringify({revision:states[key].revision,locked:false,workflowState:states[key].workflowState,activeGrace:graceReceipt,gracedCount:graceReceipt?3:0,eligibleNewCount:0,manuallyModifiedCount:0,legacyGrace:false}));
       if(url.pathname.endsWith('/status')) return res.end(JSON.stringify({ components: versions() }));
       if(partialFixture && url.pathname.endsWith('/partial/candidates')) {
-        const candidates = rows.slice(0, 4).map((row, index) => ({
+        const candidates = rows.slice(0, onlyHeldCandidates ? 1 : 4).map((row, index) => ({
           studentId:row.studentId,studentCode:row.studentCode,name:row.name,nameAr:row.nameAr,
           currentStatus:index===1?'absent':null,reasonKind:index===1?'absent':'unentered',
           tuitionBlocked:index===0,
@@ -373,6 +373,23 @@ async function assertPartialWorkflow(browser) {
     await page.getByRole('button',{name:'Open Selective Entry',exact:true}).click();
     const selection = page.getByRole('dialog',{name:'Open Partial Entry'});
     await selection.getByText('Absent',{exact:true}).waitFor();
+    assert.equal(await selection.getByRole('button',{name:'Open partial entry',exact:true}).isDisabled(),true);
+    await selection.getByRole('button',{name:'Cancel',exact:true}).click();
+    onlyHeldCandidates = true;
+    // A fresh client simulates opening with just a tuition-held candidate.
+    await page.reload();
+    await page.getByRole('button',{name:'Open Selective Entry',exact:true}).click();
+    const holdNote = selection.getByText("Clear a student's tuition hold and select them to open the cycle.",{exact:true});
+    await holdNote.waitFor();
+    const openCycle = selection.getByRole('button',{name:'Open partial entry',exact:true});
+    assert.equal(await openCycle.isDisabled(),true);
+    const noteBox = await holdNote.boundingBox();
+    const openBox = await openCycle.boundingBox();
+    assert.ok(noteBox && openBox && noteBox.y >= openBox.y + openBox.height, 'tuition note sits below the action buttons');
+    onlyHeldCandidates = false;
+    await page.reload();
+    await page.getByRole('button',{name:'Open Selective Entry',exact:true}).click();
+    await selection.getByText('Absent',{exact:true}).waitFor();
     await selection.getByRole('checkbox',{name:/260002/}).check();
     const selectResults = selection.getByRole('checkbox',{name:'Select eligible search results (3)'});
     assert.equal(await selectResults.getAttribute('aria-checked'),'mixed');
@@ -404,6 +421,7 @@ async function assertPartialWorkflow(browser) {
     if (originalMark) rows[1].components.midterm = originalMark;
     else delete rows[1].components.midterm;
     partialFixture = false;
+    onlyHeldCandidates = false;
   }
 }
 
@@ -610,7 +628,7 @@ try {
   assert.equal(downloadRequests.at(-1).type,'round-table');assert.equal(downloadRequests.at(-1).level,'2');assert.equal(downloadRequests.at(-1).semester,'first');
   await reports.getByRole('button',{name:'Download Excel',exact:true,disabled:false}).waitFor();
   await page.keyboard.press('Escape');
-  assert.equal(await page.getByRole('columnheader').count(),11);
+  assert.equal(await page.getByRole('columnheader').count(),9);
   const optionalReason=page.getByRole('textbox',{name:'Reason (optional for exam statuses and excuses)',exact:true});
   assert.equal(await optionalReason.inputValue(),'');
   await page.getByRole('button',{name:'260001 Component status',exact:true}).click();
@@ -699,32 +717,41 @@ try {
   assert.equal(rows[0].components.midterm.score,15);
   await page.getByRole('button',{name:'Coursework',exact:true}).click();await page.waitForURL(`**/${ids.coursework}`);
   assert.equal(await midtermRate.count()+await finalRate.count(),0,'exam pass rates are hidden on coursework');
-  await page.getByRole('textbox',{name:'260001 Attendance contribution',exact:true}).fill('4');await page.getByRole('textbox',{name:'260001 Quiz contribution',exact:true}).fill('13');
-  await page.getByRole('status').getByText(/All changes saved/).waitFor();assert.equal(rows[0].components.coursework.score,17);assert.equal(rows[0].components.coursework.attendanceMark,4);
-  await status.click();
-  await page.getByRole('option',{name:'Not entered',exact:true}).click();
-  await page.getByRole('status').getByText(/All changes saved/).waitFor();
-  assert.equal(await page.getByRole('textbox',{name:'260001 Attendance contribution',exact:true}).inputValue(), '');
-  assert.equal(await page.getByRole('textbox',{name:'260001 Quiz contribution',exact:true}).inputValue(), '');
-  assert.equal(rows[0].components.coursework.status,null);
-  assert.equal(rows[0].components.coursework.attendanceMark,undefined);
-  await page.getByRole('button',{name:'Undo last save',exact:true}).click();
+  const coursework = page.getByRole('textbox',{name:'260001 Coursework',exact:true});
+  await coursework.waitFor();
+  assert.equal(await status.count(),0, 'coursework has no exam-status control');
+  assert.equal(await page.getByRole('columnheader',{name:/Attendance contribution|Quiz contribution/}).count(),0);
+  await coursework.fill('17');
   await page.getByRole('status').getByText(/All changes saved/).waitFor();
   assert.equal(rows[0].components.coursework.score,17);
-  const attendance = page.getByRole('textbox',{name:'260001 Attendance contribution',exact:true});
-  const quizzes = page.getByRole('textbox',{name:'260001 Quiz contribution',exact:true});
-  await attendance.fill('');
-  await page.waitForFunction(() => document.querySelector('input[aria-label="260001 Attendance contribution"]')?.getAttribute('aria-invalid')==='true');
-  assert.equal(await quizzes.inputValue(),'13');
-  assert.equal(rows[0].components.coursework.score,17);
-  await quizzes.fill('');
-  await status.getByText('Not entered',{exact:true}).waitFor();
+  await coursework.press('Enter');
+  const nextCoursework = page.getByRole('textbox',{name:'260002 Coursework',exact:true});
+  assert.equal(await nextCoursework.evaluate(el=>el===document.activeElement),true);
+  await coursework.fill('');
   await page.getByRole('status').getByText(/All changes saved/).waitFor();
-  assert.equal(rows[0].components.coursework.status,null);
   assert.equal(rows[0].components.coursework.score,null);
   await page.getByRole('button',{name:'Undo last save',exact:true}).click();
   await page.getByRole('status').getByText(/All changes saved/).waitFor();
   assert.equal(rows[0].components.coursework.score,17);
+  checkpoints.set('coursework', {
+    studentId: rows[149].studentId, field: 'attendance', sort: 'code',
+    descending: false, filter: 'all', onlyMissing: false, search: '',
+  });
+  await page.reload();
+  const resumedCoursework = page.getByRole('textbox',{name:'260150 Coursework',exact:true});
+  await resumedCoursework.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '260150 Coursework');
+  checkpoints.delete('coursework');
+  numericFaculty = true;
+  for (const component of ['midterm','final']) {
+    await page.goto(base + '/en/admin/control/' + ids[component]);
+    await page.getByRole('textbox',{name:'260001 ' + (component === 'midterm' ? 'Midterm' : 'Final'),exact:true}).waitFor();
+    assert.equal(await page.getByRole('columnheader',{name:/Component status/}).count(),0);
+    assert.equal(await status.count(),0);
+  }
+  numericFaculty = false;
+  await page.goto(base + '/en/admin/control/' + ids.coursework);
+  await coursework.waitFor();
   await page.getByRole('button',{name:'Toggle fixture editor',exact:true}).evaluate(el=>{el.style.display='none';});
   await page.screenshot({path:path.join(output,'english-workbook.png'),fullPage:true});
   rows[0].tuition={isBlocked:true,status:'unpaid'};
@@ -895,6 +922,11 @@ try {
   await changeStatus.press('Enter');
   await page.getByRole('menuitem', {name:'Banned', exact:true}).waitFor();
   assert.equal(await page.getByRole('menuitem', {name:'Banned', exact:true}).isDisabled(), true);
+  assert.equal(await page.getByRole('menuitem', {name:'Absent', exact:true}).isDisabled(), true);
+  bulkSpecialStatesAllowed = true;
+  await page.goto(sheetUrl);
+  for (const code of ['260003', '260001', '260002']) await checkbox(code).check();
+  await changeStatus.click();
   await page.getByRole('menuitem', {name:'Absent', exact:true}).click();
   const bulkDialog = page.getByRole('dialog', {name:'Change selected midterm statuses'});
   await bulkDialog.getByText('To update: 2 · Skipped: 1', {exact:true}).waitFor();
@@ -948,7 +980,7 @@ try {
   await arabicChangeStatus.click();
   await page.getByRole('menuitem', {name:'غائب', exact:true}).waitFor();
   await assertBulkSheetSubmission(browser);
-  console.log('Control browser acceptance passed: 3001-student paginated/searchable bilingual real grid, all grade columns, autosave/retry, keyboard navigation, coursework 5/15, desktop/mobile screenshots. API persistence is covered separately.');
+  console.log('Control browser acceptance passed: 3001-student paginated/searchable bilingual real grid, all grade columns, autosave/retry, keyboard navigation, single-mark coursework, desktop/mobile screenshots. API persistence is covered separately.');
   }
   }
 } catch(error) { if(page) await page.screenshot({path:path.join(output,'failure.png'),fullPage:true});throw error; }

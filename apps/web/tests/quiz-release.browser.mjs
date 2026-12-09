@@ -13,6 +13,7 @@ const requireApi = createRequire(path.join(root, 'apps/api/package.json'));
 const { webpack } = requireWeb('next/dist/compiled/webpack/webpack');
 const { chromium } = requireApi('playwright');
 const fixtureId = '100000000000000000000001';
+const quizOnly = process.argv.includes('--quiz-only');
 const courseId = '200000000000000000000001';
 const base = {
   _id: fixtureId, title: 'Release fixture', courseId, courseCode: 'QR101', courseName: 'Course', courseNameAr: 'المقرر',
@@ -42,7 +43,7 @@ reset();
 await fs.mkdir(output, { recursive: true });
 await fs.writeFile(path.join(output, 'loader.cjs'), `const ts=require(${JSON.stringify(requireWeb.resolve('typescript'))});module.exports=source=>ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,esModuleInterop:true}}).outputText;`);
 await fs.writeFile(path.join(output, 'auth.ts'), `export const useAuth=()=>({user:{_id:'fixture-admin',role:new URLSearchParams(location.search).get('as')==='staff'?'staff':location.pathname.includes('/admin/')?'admin':'student',staffType:new URLSearchParams(location.search).get('staffType')||undefined,permissions:['quizzes.read','quizzes.write',...(new URLSearchParams(location.search).has('readOnly')?['staff.read']:['staff.create_academic'])],mustChangePassword:false}});`);
-await fs.writeFile(path.join(output, 'navigation.ts'), `export const useParams=()=>({locale:location.pathname.split('/')[1]});export const usePathname=()=>location.pathname;export const useSearchParams=()=>new URLSearchParams(location.search);export const useRouter=()=>({push:()=>{},replace:()=>{}});`);
+await fs.writeFile(path.join(output, 'navigation.ts'), `export const useParams=()=>({locale:location.pathname.split('/')[1]});export const usePathname=()=>location.pathname;export const useSearchParams=()=>new URLSearchParams(location.search);const router={push:(url)=>location.assign(url),replace:(url)=>location.replace(url)};export const useRouter=()=>router;`);
 await fs.writeFile(path.join(output, 'api.ts'), `
   const call=async(method,url,body)=>{const response=await fetch(url,{method,headers:{'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const result=await response.json();if(!response.ok)throw result;return {data:result,timestamp:new Date().toISOString()};};
   export const getApiErrorMessage=(error,fallback)=>error.message||fallback;export const getApiErrorDetails=error=>error;export const apiBaseUrl='';
@@ -53,6 +54,7 @@ await fs.writeFile(path.join(output, 'entry.tsx'), `
   import {QueryClient,QueryClientProvider} from '@tanstack/react-query';import {Toaster} from 'sonner';
   import Admin from '${path.join(web, 'src/app/[locale]/admin/quizzes/page.tsx').replaceAll('\\', '/')}';
   import Student from '${path.join(web, 'src/app/[locale]/dashboard/quizzes/page.tsx').replaceAll('\\', '/')}';
+  import {QuizBuilder} from '${path.join(web, 'src/features/quizzes/components/builder/quiz-builder.tsx').replaceAll('\\', '/')}';
   import {StaffDetailsDialog} from '${path.join(web, 'src/features/staff/components/staff-details-dialog.tsx').replaceAll('\\', '/')}';
   import {StaffManagementPage} from '${path.join(web, 'src/features/staff/components/staff-management-page.tsx').replaceAll('\\', '/')}';
   import ar from '${path.join(web, 'src/messages/ar.json').replaceAll('\\', '/')}';import en from '${path.join(web, 'src/messages/en.json').replaceAll('\\', '/')}';
@@ -60,7 +62,9 @@ await fs.writeFile(path.join(output, 'entry.tsx'), `
   const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:0},mutations:{retry:false}}});window.quizQueryClient=client;
   const staffType=new URLSearchParams(location.search).get('staffType')||'doctor';
   function StaffFixture(){const [open,setOpen]=React.useState(true);return <><button onClick={()=>setOpen(true)}>Open staff details</button><StaffDetailsDialog staff={open?{_id:'${fixtureId}',name:'Synthetic teaching staff',role:'staff',staffType,isActive:true,permissions:[]}:null} open={open} onOpenChange={setOpen}/></>}
-  createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}>{location.pathname.includes('/admin/staff')?(location.search.includes('manage=true')?<StaffManagementPage/>:<StaffFixture/>):location.pathname.includes('/admin/')?<Admin/>:<Student/>}<Toaster/></QueryClientProvider></NextIntlClientProvider>);
+  const editQuiz=location.pathname.match(/\\/quizzes\\/([^/]+)\\/edit$/)?.[1];
+  const builder=location.pathname.endsWith('/quizzes/new')||Boolean(editQuiz);
+  createRoot(document.getElementById('root')).render(<NextIntlClientProvider locale={locale} messages={locale==='ar'?ar:en} timeZone="Africa/Cairo"><QueryClientProvider client={client}>{location.pathname.includes('/admin/staff')?(location.search.includes('manage=true')?<StaffManagementPage/>:<StaffFixture/>):builder?<QuizBuilder quizId={editQuiz} initialCourseId={new URLSearchParams(location.search).get('courseId')??undefined}/>:location.pathname.includes('/admin/')?<Admin/>:<Student/>}<Toaster/></QueryClientProvider></NextIntlClientProvider>);
 `);
 if (!process.argv.includes('--reuse-build')) {
 await new Promise((resolve, reject) => webpack({
@@ -137,6 +141,10 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'PATCH' || req.method === 'POST') {
         const chunks = [];for await (const chunk of req) chunks.push(chunk);
         const body = JSON.parse(Buffer.concat(chunks).toString());mutations.push(body);settings = { ...settings, ...body };
+        if (body.presentationVersion === 2 || settings.presentationVersion === 2) {
+          settings = { ...settings, canEdit: true, revision: req.method === 'POST' ? 0 : (settings.revision ?? 0) + 1 };
+          if (body.isPublished) settings.publishedAt = new Date().toISOString();
+        }
       }
       const current = state();
       const student = { ...current, publishResults: current.resultsAvailable, canReview: current.reviewAvailable,
@@ -170,7 +178,7 @@ try {
   browser = await chromium.launch({ headless: true });
   page = await browser.newPage({ viewport: { width: 1280, height: 900 }, timezoneId: 'UTC' });
   const errors = [];page.on('pageerror', (error) => errors.push(error.message));
-  if (!process.argv.includes('--prefix-only')) {
+  if (!quizOnly && !process.argv.includes('--prefix-only')) {
   for (const locale of ['en', 'ar']) {
     for (const staffType of ['doctor', 'teaching_assistant', 'assistant_lecturer']) {
       await page.goto(`${address}/${locale}/admin/staff?staffType=${staffType}`);
@@ -196,8 +204,30 @@ try {
   }
   assert.ok(staffCourseRequests.every((params) => params.staffId === fixtureId && !('_t' in params)));
   console.log('Staff management dialog passed: Arabic/English doctor, TA and assistant lecturer courses, pagination, retry, reopening and validated query parameters.');
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const locale of ['en', 'ar']) {
+    const name = 'Synthetic staff member with a long institutional title and an extended family name';
+    const nameAr = 'عميد المعهد العالي للعلوم الإدارية المتقدمة والحاسبات وعضو مجلس إدارة المعهد';
+    staffProfile = { ...staffProfile, name, nameAr };
+    await page.goto(`${address}/${locale}/admin/staff?manage=true`);
+    const localizedName = locale === 'ar' ? nameAr : name;
+    const nameButton = page.getByRole('button').filter({ hasText: localizedName });
+    await nameButton.waitFor();
+    const wrapped = await nameButton.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const lines = [...range.getClientRects()];
+      const bounds = element.getBoundingClientRect();
+      return lines.length > 1 && lines.every((line) => line.left >= bounds.left - 1 && line.right <= bounds.right + 1);
+    });
+    assert.ok(wrapped, `the long ${locale} staff name wraps inside its card`);
+    await nameButton.click();
+    await page.getByRole('dialog').getByRole('heading', { name: localizedName }).waitFor();
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
   for (const locale of ['en', 'ar']) {
     resetStaffProfile();staffProfileMutations.length=0;
+    staffProfile.permissions = ['quizzes.read'];
     const t = JSON.parse(await fs.readFile(path.join(web, `src/messages/${locale}.json`), 'utf8')).staff;
     await page.goto(`${address}/${locale}/admin/staff?manage=true`);
     await page.getByRole('button', {name:t.table.actions,exact:true}).first().click();
@@ -227,7 +257,8 @@ try {
     assert.equal(payload.nameAr,'اسم عربي محدث');assert.equal(payload.staffType,'assistant_lecturer');
     assert.ok(staffProfileMutations.every((item)=>!('role' in item)&&!('password' in item)));
     assert.deepEqual(payload.courseIds,[courseId,'200000000000000000000002']);
-    assert.deepEqual(payload.permissions,[]);
+    assert.ok(staffProfileMutations.every((item) => !('permissions' in item)), 'profile edits omit untouched permissions');
+    assert.deepEqual(staffProfile.permissions, ['quizzes.read'], 'profile edits preserve existing permissions');
     assert.equal(staffProfile.name,'Updated teaching staff');
     await page.getByRole('button',{name:t.table.actions,exact:true}).first().click();
     await page.getByRole('menuitem',{name:t.actions.edit,exact:true}).click();
@@ -239,6 +270,7 @@ try {
   }
   console.log('Staff profile edit passed: Arabic/English field validation, duplicate email, retained input on server failure, Arabic names and successful updates without role changes.');
   }
+  if (!quizOnly) {
   for (const locale of ['en', 'ar']) {
     const t = JSON.parse(await fs.readFile(path.join(web, `src/messages/${locale}.json`), 'utf8')).staff;
     resetStaffProfile();staffProfile.staffType='doctor';staffProfile.titlePrefix='dr';staffProfile.nameAr='';
@@ -355,69 +387,86 @@ try {
     }
   }
   console.log('Delegated staff forms passed: protected doctor accounts, supporting staff course persistence, administrator-only permissions and read-only restrictions in Arabic and English.');
+  }
   if (!process.argv.includes('--staff-only')) {
   for (const locale of ['en', 'ar']) {
     reset();
-    await page.goto(`${address}/${locale}/admin/quizzes?create=true`);
+    const arabic = locale === 'ar';
+    const text = (en, ar) => arabic ? ar : en;
+    const step = (en, ar) => page.getByRole('button', { name: text(en, ar), exact: true });
+    await page.setViewportSize(arabic ? { width: 390, height: 844 } : { width: 1280, height: 900 });
+    await page.goto(`${address}/${locale}/admin/quizzes?create=true&courseId=${courseId}`);
+    await page.waitForURL('**/quizzes/new?courseId=*');
+    await step('Settings', 'الإعدادات').click();
     const marks = page.getByRole('button', { name: locale === 'ar' ? 'إعلان الدرجات' : 'Marks release', exact: true });
     await marks.waitFor();
     assert.match(await marks.innerText(), new RegExp(locale === 'ar' ? 'إتاحة تلقائية بعد إغلاق الاختبار' : 'Release automatically after closing'));
     const quizMessages = JSON.parse(await fs.readFile(path.join(web, `src/messages/${locale}.json`), 'utf8'));
     const reviewCheckbox = page.getByRole('checkbox', { name: quizMessages.quizRelease.enableReview });
     assert.equal(await reviewCheckbox.isChecked(), false);
-    const randomization = JSON.parse(await fs.readFile(path.join(web, `src/messages/${locale}.json`), 'utf8')).quizRandomization;
-    const randomToggle = page.getByRole('checkbox', {name:randomization.enable, exact:true});
-    assert.equal(await randomToggle.isChecked(), false);
-    await randomToggle.check();
-    await page.getByLabel(randomization.mcq, {exact:true}).fill('10');
-    await page.getByLabel(randomization.trueFalse, {exact:true}).fill('10');
-    const randomSummary = randomization.summary.replace('{selected}', '20').replace('{bank}', '1').replace('{minimum}', '60');
-    await page.getByText(randomSummary, {exact:true}).waitFor();
+    const randomToggle = step('Random per student', 'عشوائي لكل طالب');
+    assert.equal(await randomToggle.getAttribute('aria-pressed'), 'false');
+    await randomToggle.click();
+    const inputs = page.getByRole('group', { name: text('Question delivery', 'توزيع الأسئلة') }).getByRole('spinbutton');
+    assert.equal(await inputs.count(), 6);
+    await inputs.nth(0).fill('5');
+    await inputs.nth(1).fill('5');
+    await inputs.nth(5).fill('10');
+    await page.locator('aside').getByText('20', { exact: true }).waitFor();
+    await page.locator('aside').getByText('10', { exact: true }).first().waitFor();
     await page.screenshot({path:path.join(output, `randomization-${locale}.png`), fullPage:true});
-    await randomToggle.uncheck();
+    await step('Fixed', 'ثابت').click();
     await marks.click();
     await page.getByRole('menuitemradio', { name: locale === 'ar' ? 'إتاحة تلقائية بعد إغلاق الاختبار' : 'Release automatically after closing', exact: true }).click();
     await page.getByText(new RegExp(locale === 'ar' ? 'موعد الإتاحة التلقائية:' : 'Automatic release:'), { exact: false }).waitFor();
     await page.screenshot({ path: path.join(output, `create-${locale}.png`), fullPage: true });
 
-    const dialog = page.getByRole('dialog');
-    const question = dialog.getByPlaceholder(locale === 'ar' ? 'نص السؤال 1...' : 'Question 1 text...');
-    const option = dialog.getByPlaceholder(locale === 'ar' ? 'اختيار 1' : 'Option 1', { exact: true });
-    const draftKey = 'portal_quiz_creator_draft_fixture-admin';
+    await step('Questions', 'الأسئلة').click();
+    await step('Add MCQ', 'إضافة اختيار من متعدد').click();
+    const question = page.getByLabel(text('Question text', 'نص السؤال'), { exact: true });
+    const option = page.getByLabel(text('Option 1', 'الاختيار 1'), { exact: true });
+    const draftKey = 'quiz-builder-v2:fixture-admin:new';
     await question.fill('Question in progress');
     const coursesRefetched = page.waitForResponse((response) => new URL(response.url()).pathname === '/admin/courses');
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
     await coursesRefetched;
     await page.waitForFunction(() => window.quizQueryClient.isFetching() === 0);
-    assert.equal(await question.inputValue(), 'Question in progress', 'returning to the tab keeps question text in the open dialog');
+    assert.equal(await question.inputValue(), 'Question in progress', 'returning to the tab keeps question text in the builder');
 
     await option.fill('Unfinished answer');
-    await dialog.getByRole('button', { name: locale === 'ar' ? 'إلغاء' : 'Cancel', exact: true }).click();
-    await dialog.waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: locale === 'ar' ? 'إنشاء كويز جديد' : 'Create Quiz', exact: true }).click();
+    await page.reload();
+    await step('Recover draft', 'استرجاع المسودة').click();
+    await step('Questions', 'الأسئلة').click();
     assert.equal(await question.inputValue(), 'Question in progress');
     assert.equal(await option.inputValue(), 'Unfinished answer', 'closing immediately keeps the latest input');
 
-    await dialog.getByRole('button', { name: locale === 'ar' ? 'حذف المسودة' : 'Discard Draft', exact: true }).click();
-    assert.equal(await question.inputValue(), '');
+    await step('Save draft', 'حفظ المسودة').click();
+    await page.waitForURL('**/quizzes/*/edit');
+    assert.equal(mutations.at(-1).isPublished, false);
+    assert.equal(mutations.at(-1).questions[0].options[0], 'Unfinished answer');
+    assert.equal(mutations.at(-1).presentationVersion, 2);
     assert.equal(await page.evaluate((key) => localStorage.getItem(key), draftKey), null);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   }
+  await page.setViewportSize({ width: 1280, height: 900 });
   staffOnly = true;
   for (const staffType of ['doctor', 'teaching_assistant', 'assistant_lecturer']) {
     reset();
-    await page.goto(`${address}/en/admin/quizzes?create=true&as=staff&staffType=${staffType}`);
+    await page.goto(`${address}/en/admin/quizzes/new?as=staff&staffType=${staffType}`);
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Marks release', exact: true }).waitFor();
     assert.match(await page.getByRole('button', { name: 'Marks release', exact: true }).innerText(), /Release automatically after closing/);
     assert.match(await page.getByRole('button', { name: 'Answer review', exact: true }).innerText(), /Manual control/);
-    await page.getByRole('button', { name: 'Select course...', exact: true }).click();
+    await page.getByRole('button', { name: 'Basics', exact: true }).click();
+    await page.getByRole('button', { name: 'Choose a course', exact: true }).click();
     await page.getByRole('option', { name: /QR101/ }).waitFor();
   }
   denyAssignedCourses = true;
-  await page.goto(`${address}/en/admin/quizzes?create=true&as=staff&staffType=doctor`);
-  await page.getByText('Could not load assigned courses. Please retry.', { exact: true }).waitFor();
+  await page.goto(`${address}/en/admin/quizzes/new?as=staff&staffType=doctor`);
+  await page.getByText('Course request failed', { exact: false }).waitFor();
   denyAssignedCourses = false;
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
-  await page.getByRole('button', { name: 'Select course...', exact: true }).click();
+  await page.getByRole('button', { name: 'Choose a course', exact: true }).click();
   await page.getByRole('option', { name: /QR101/ }).waitFor();
   staffOnly = false;
   // Edit a closed quiz without altering its original timestamp; both settings round-trip.

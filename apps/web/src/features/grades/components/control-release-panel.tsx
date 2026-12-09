@@ -27,6 +27,7 @@ import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import api, { getApiErrorMessage } from "@/lib/api";
+import { getGradeAccess } from "@/features/grades/access";
 import { useAuth } from "@/providers/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -59,10 +60,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { listControlCourses } from "@/features/control/api";
-import { publishGradesBulk } from "../api";
+import { publishGradesBulk, type PublishedControlRelease } from "../api";
 import {
   COURSE_LEVEL_VALUES,
-  PERMISSIONS,
   type Semester,
 } from "@student-portal/shared";
 import { StudentReleasePreviewDialog } from "./student-release-preview-dialog";
@@ -77,7 +77,13 @@ interface Preview {
     courseCode: string;
     component: string;
     students: number;
-    activeReleaseId: string | null;
+    publication: {
+      state: "first" | "replacement" | "withdrawn" | "unchanged";
+      baseline: string;
+      previous: { id: string } | null;
+      lastActivatedAt: string | null;
+      changes: { added: number; changed: number; removed: number };
+    };
   }>;
   blocked: Array<{ courseId: string; courseCode: string; reason: string }>;
   releaseDigests: Record<string, string>;
@@ -96,9 +102,19 @@ interface History {
     createdAt: string;
     digest: string;
     pendingJobs?: number;
+    activatedAt: string | null;
+    publishedBy: { ar: string; en: string } | null;
   }>;
   activeReleaseId: string | null;
   pendingJobs: number;
+}
+
+function formatReleaseDate(value: string, locale: string) {
+  return new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-GB", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Africa/Cairo",
+  }).format(new Date(value));
 }
 
 /** Publication stays on Grades. A visible preview is bound to the activation request. */
@@ -109,13 +125,8 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
   const t = useTranslations("controlRelease");
   const queryClient = useQueryClient();
   const { user } = useAuth();
-  const canPublish =
-    user?.role === "admin" ||
-    Boolean(user?.permissions?.includes("grades.publish"));
+  const { publish: canPublish, read: canRead } = getGradeAccess(user);
   const isAdmin = user?.role === "admin";
-  const canPreviewPublished =
-    isAdmin ||
-    Boolean(user?.permissions?.includes(PERMISSIONS.CONTROL_SHEETS_VIEW));
   const years = useAcademicYearOptions();
   const [selectedYear, setYear] = useState(
     searchParams.get("releaseYear") ?? "",
@@ -146,9 +157,15 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
   const [studentPreviewOpen, setStudentPreviewOpen] = useState(false);
   const [publishedPreviewOpen, setPublishedPreviewOpen] = useState(false);
   const [confirmPublication, setConfirmPublication] = useState(false);
+  const [publicationReceipt, setPublicationReceipt] = useState<{
+    scopeKey: string;
+    releases: PublishedControlRelease[];
+  } | null>(null);
   const [selectedTool, setSelectedTool] = useState<ReleaseTool>("publication");
   const tool =
-    !isAdmin && selectedTool === "policy" ? "publication" : selectedTool;
+    (!isAdmin && selectedTool === "policy") || (!canRead && selectedTool === "history")
+      ? "publication"
+      : selectedTool;
   const courseId =
     tool === "publication"
       ? selectedCourses.length === 1
@@ -219,7 +236,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
           `/admin/grades/control-release-history/${sheetId}`,
         )
       ).data,
-    enabled: canPublish && tool === "history" && Boolean(sheetId),
+    enabled: canPublish && canRead && tool === "history" && Boolean(sheetId),
     retry: false,
   });
   const policy = policyDraft ?? policyQuery.data;
@@ -239,14 +256,22 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
       },
       {
         key: "date",
-        header: locale === "ar" ? "تاريخ إنشاء النسخة" : "Snapshot created",
+        header: t("publicationDetails.activationTime"),
         render: (row) => (
           <TableCell className="p-2 text-xs">
-            {new Intl.DateTimeFormat(locale === "ar" ? "ar-EG" : "en-GB", {
-              dateStyle: "medium",
-              timeStyle: "short",
-              timeZone: "Africa/Cairo",
-            }).format(new Date(row.createdAt))}
+            {row.activatedAt
+              ? formatReleaseDate(row.activatedAt, locale)
+              : t("publicationDetails.unavailable")}
+          </TableCell>
+        ),
+      },
+      {
+        key: "publisher",
+        header: t("publicationDetails.publisher"),
+        render: (row) => (
+          <TableCell className="p-2 text-xs">
+            {row.publishedBy?.[locale === "ar" ? "ar" : "en"] ||
+              t("publicationDetails.unavailable")}
           </TableCell>
         ),
       },
@@ -296,6 +321,22 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
   ]);
   const preview =
     previewState?.scopeKey === scopeKey ? previewState.data : null;
+  const readySheets =
+    preview?.sheets.filter(
+      ({ publication }) => publication.state !== "unchanged",
+    ) ?? [];
+  const firstPublications = readySheets.filter(
+    ({ publication }) => publication.state === "first",
+  ).length;
+  const replacements = readySheets.filter(
+    ({ publication }) => publication.state === "replacement",
+  ).length;
+  const reactivations = readySheets.length - firstPublications - replacements;
+  const receiptScopeKey = JSON.stringify([year, semester, component]);
+  const receipts =
+    publicationReceipt?.scopeKey === receiptScopeKey
+      ? publicationReceipt.releases
+      : [];
   const reset = () => {
     setPreview(null);
     setStudentPreviewOpen(false);
@@ -312,8 +353,16 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
     academicYear: year,
     semester,
     examType: component,
-    courseIds: preview?.sheets.map((sheet) => sheet.courseId) ?? [],
+    courseIds: readySheets.map((sheet) => sheet.courseId),
   };
+  const readyDigests = preview
+    ? Object.fromEntries(
+        readySheets.map(({ sheetId }) => [
+          sheetId,
+          preview.releaseDigests[sheetId],
+        ]),
+      )
+    : {};
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setError("");
@@ -339,7 +388,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
   };
   if (!canPublish) return null;
   const tools = [
-    ...(canPreviewPublished
+    ...(canPublish
       ? [
           {
             id: "publishedStudentPreview",
@@ -352,7 +401,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
     ...(isAdmin
       ? [{ id: "policy", label: t("policy"), Icon: ShieldCheck } as const]
       : []),
-    { id: "history", label: t("history"), Icon: HistoryIcon },
+    ...(canRead ? [{ id: "history", label: t("history"), Icon: HistoryIcon } as const] : []),
   ] as const;
   const activeTool = tools.find(({ id }) => id === tool);
   const toolPanel =
@@ -943,12 +992,13 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                 className="flex flex-wrap items-center gap-2"
               >
                 <Button
-                  variant={preview?.sheets.length ? "outline" : "default"}
+                  variant={readySheets.length ? "outline" : "default"}
                   className="h-auto min-h-10 whitespace-normal"
                   disabled={!canCheck || busy}
                   onClick={() =>
                     void run(async () => {
                       setPreview(null);
+                      setPublicationReceipt(null);
                       const res = await api.post<Preview>(
                         "/admin/grades/release-preview",
                         {
@@ -968,16 +1018,20 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                 </Button>
                 <Button
                   className="h-auto min-h-10 whitespace-normal"
-                  variant={preview?.sheets.length ? "default" : "outline"}
-                  disabled={!preview?.sheets.length || busy}
+                  variant={readySheets.length ? "default" : "outline"}
+                  disabled={!readySheets.length || busy}
                   onClick={() => setConfirmPublication(true)}
                 >
                   <Send aria-hidden="true" />
-                  {selectedCourses.length > 1 && preview?.sheets.length
-                    ? t("batch.publishReady", { count: preview.sheets.length })
-                    : t("activate")}
+                  {selectedCourses.length > 1 && readySheets.length
+                    ? t("batch.publishReady", { count: readySheets.length })
+                    : replacements === 1
+                      ? t("publicationDetails.publishReplacement")
+                      : reactivations === 1
+                        ? t("publicationDetails.republish")
+                        : t("activate")}
                 </Button>
-                {Boolean(preview?.sheets.length) && (
+                {readySheets.length > 0 && (
                   <Button
                     variant="outline"
                     className="h-auto min-h-10 whitespace-normal"
@@ -989,6 +1043,61 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                   </Button>
                 )}
               </div>
+              {receipts.length > 0 && (
+                <section
+                  role="status"
+                  className="space-y-2 rounded-xl border p-3 text-sm"
+                >
+                  <h4 className="flex items-center gap-2 font-semibold text-emerald-600 dark:text-emerald-400">
+                    <CircleCheck
+                      className="size-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    {t("publicationDetails.receipt")}
+                  </h4>
+                  <ul className="divide-y">
+                    {receipts.map((receipt) => (
+                      <li
+                        key={receipt.courseId}
+                        className="flex flex-wrap items-center justify-between gap-2 py-2"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <p className="font-medium [overflow-wrap:anywhere]">
+                            {courseName(receipt.courseId, receipt.courseCode)} ·{" "}
+                            <bdi>{receipt.courseCode}</bdi>
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {t("publicationDetails.receiptLine", {
+                              release: receipt.releaseId.slice(-8),
+                              publisher:
+                                receipt.publishedBy ||
+                                t("publicationDetails.unavailable"),
+                              date: formatReleaseDate(receipt.activatedAt, locale),
+                            })}
+                          </p>
+                        </div>
+                        {canRead && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setCourseId(receipt.courseId);
+                              setSelectedTool("history");
+                              reset();
+                            }}
+                          >
+                            <HistoryIcon aria-hidden="true" />
+                            {t("publicationDetails.viewHistory")}
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-xs text-muted-foreground">
+                    {t("windowNote")}
+                  </p>
+                </section>
+              )}
               {preview && (
                 <div
                   role="status"
@@ -998,8 +1107,17 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                     <>
                       <h4 className="flex items-center gap-2 font-semibold text-emerald-600 dark:text-emerald-400">
                         <CircleCheck aria-hidden="true" className="size-4" />
-                        {t("batch.ready", { count: preview.sheets.length })}
+                        {t("batch.ready", { count: readySheets.length })}
                       </h4>
+                      {readySheets.length > 0 && selectedCourses.length > 1 && (
+                        <p className="text-xs text-muted-foreground">
+                          {t("publicationDetails.batchSummary", {
+                            first: firstPublications,
+                            replacement: replacements,
+                            withdrawn: reactivations,
+                          })}
+                        </p>
+                      )}
                       <div className="overflow-hidden rounded-lg border">
                         <div
                           aria-hidden="true"
@@ -1011,9 +1129,12 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                         </div>
                         <ul className="divide-y">
                           {preview.sheets.map((sheet) => {
-                            const EditionIcon = sheet.activeReleaseId
-                              ? RotateCw
-                              : BadgeCheck;
+                            const { publication } = sheet;
+                            const EditionIcon =
+                              publication.state === "first" ||
+                              publication.state === "unchanged"
+                                ? BadgeCheck
+                                : RotateCw;
                             return (
                               <li
                                 className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_8rem_9.5rem] sm:gap-3"
@@ -1033,15 +1154,32 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                                 <span className="text-xs text-muted-foreground">
                                   {t("students", { count: sheet.students })}
                                 </span>
-                                <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
-                                  <EditionIcon
-                                    className="size-3.5 shrink-0"
-                                    aria-hidden="true"
-                                  />
+                                <span className="space-y-1">
+                                  <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
+                                    <EditionIcon
+                                      className="size-3.5 shrink-0"
+                                      aria-hidden="true"
+                                    />
+                                    {t(`publicationDetails.state.${publication.state}`)}
+                                  </span>
+                                  {publication.previous && (
+                                    <span className="block text-xs text-muted-foreground">
+                                      {t("publicationDetails.previous", {
+                                        release: publication.previous.id.slice(-8),
+                                        date: publication.lastActivatedAt
+                                          ? formatReleaseDate(
+                                              publication.lastActivatedAt,
+                                              locale,
+                                            )
+                                          : t("publicationDetails.unavailable"),
+                                      })}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="col-span-full text-xs text-muted-foreground">
                                   {t(
-                                    sheet.activeReleaseId
-                                      ? "replacement"
-                                      : "newRelease",
+                                    "publicationDetails.changes",
+                                    publication.changes,
                                   )}
                                 </span>
                               </li>
@@ -1198,7 +1336,10 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
               </Button>
             )}
             <DataTableShell
-              mobileCards={{ identity: "version", summary: ["version","date","status","jobs"] }}
+              mobileCards={{
+                identity: "version",
+                summary: ["version", "date", "publisher", "status", "jobs"],
+              }}
               columns={historyColumns}
               data={history.releases}
               keyExtractor={(row) => row._id}
@@ -1334,12 +1475,12 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
           request={{
             mode: "candidate",
             scope: readyScope,
-            releaseDigests: preview.releaseDigests,
+            releaseDigests: readyDigests,
           }}
           onClose={() => setStudentPreviewOpen(false)}
         />
       )}
-      {canPreviewPublished && publishedPreviewOpen && (
+      {canPublish && publishedPreviewOpen && (
         <StudentReleasePreviewDialog
           locale={locale === "ar" ? "ar" : "en"}
           request={{
@@ -1354,7 +1495,7 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
           dir={locale === "ar" ? "rtl" : "ltr"}
           open={confirmPublication}
           onOpenChange={setConfirmPublication}
-          title={t("batch.confirmTitle", { count: preview.sheets.length })}
+          title={t("batch.confirmTitle", { count: readySheets.length })}
           description={
             <span className="block space-y-2">
               <span>
@@ -1362,10 +1503,21 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                 {t(semester)} · {t(component)}
               </span>
               <span role="list" className="block max-h-48 overflow-y-auto">
-                {preview.sheets.map((sheet) => (
-                  <span role="listitem" className="block" key={sheet.sheetId}>
+                {readySheets.map((sheet) => (
+                  <span
+                    role="listitem"
+                    className="block py-1"
+                    key={sheet.sheetId}
+                  >
                     {courseName(sheet.courseId, sheet.courseCode)} ·{" "}
-                    <bdi>{sheet.courseCode}</bdi>
+                    <bdi>{sheet.courseCode}</bdi> ·{" "}
+                    {t(`publicationDetails.state.${sheet.publication.state}`)}
+                    <span className="block text-xs">
+                      {t(
+                        "publicationDetails.changes",
+                        sheet.publication.changes,
+                      )}
+                    </span>
                   </span>
                 ))}
               </span>
@@ -1374,19 +1526,30 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
           confirmLabel={t("batch.confirm")}
           cancelLabel={t("batch.cancel")}
           destructive={false}
-          disabled={busy || !preview.sheets.length}
+          disabled={busy || !readySheets.length}
           onConfirm={() => {
-            if (!preview.sheets.length || busy) return;
+            if (!readySheets.length || busy) return;
             void run(async () => {
+              let result;
               try {
-                await publishGradesBulk({
+                result = await publishGradesBulk({
                   ...readyScope,
                   isPublished: true,
-                  releaseDigests: preview.releaseDigests,
+                  releaseDigests: readyDigests,
+                  releaseBaselines: Object.fromEntries(
+                    readySheets.map(({ sheetId, publication }) => [
+                      sheetId,
+                      publication.baseline,
+                    ]),
+                  ),
                 });
               } catch (err) {
-                if (isAxiosError(err) && err.response?.status === 409)
+                if (isAxiosError(err) && err.response?.status === 409) {
                   setPreview(null);
+                  setConfirmPublication(false);
+                  setError(t("publicationDetails.recheck"));
+                  return;
+                }
                 throw err;
               }
               selectCourses(
@@ -1394,6 +1557,10 @@ export function ControlReleasePanel({ locale }: { locale: string }) {
                   (id) => !readyScope.courseIds.includes(id),
                 ),
               );
+              setPublicationReceipt({
+                scopeKey: receiptScopeKey,
+                releases: result.published ?? [],
+              });
               toast.success(t("activated"));
               invalidatePublication();
             });

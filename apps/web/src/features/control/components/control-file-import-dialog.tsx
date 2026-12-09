@@ -57,6 +57,7 @@ const signature = (preview: ControlImportPreview) =>
 export function ControlFileImportDialog({
   file,
   sheetId,
+  showExamStates = true,
   rows,
   locale,
   onClose,
@@ -65,6 +66,7 @@ export function ControlFileImportDialog({
 }: {
   file: File;
   sheetId: string;
+  showExamStates?: boolean;
   rows: WorkbookRow[];
   locale: string;
   onClose: () => void;
@@ -360,7 +362,11 @@ export function ControlFileImportDialog({
             }
             triggerClassName="border-sky-500/30 bg-sky-500/10"
           >
-            {t("fileInputHelp")}
+            {showExamStates
+              ? t("fileInputHelp")
+              : locale === "ar"
+                ? "أدخل الدرجة في عمود الدرجة بالقالب الحالي. الصفوف الفارغة تُتخطى، والحفظ يبدأ بعد التأكيد."
+                : "Enter the mark in the current template’s score column. Blank rows are skipped. Saving starts after confirmation."}
           </HelpNote>
           {ready && valid === 0 && invalid === 0 && (
             <p role="status" className="rounded-xl border p-3 text-sm">
@@ -554,7 +560,7 @@ export function ControlFileImportDialog({
                         cell: (row) => (
                           <>
                             <bdi>{row.before ?? "—"}</bdi>
-                            {"beforeStatus" in row && (
+                            {showExamStates && "beforeStatus" in row && (
                               <span className="block text-muted-foreground">
                                 {examStatus(row.beforeStatus)}
                               </span>
@@ -598,12 +604,12 @@ export function ControlFileImportDialog({
                           </span>
                         ),
                       },
-                      {
+                      ...(showExamStates ? [{
                         key: "examStatus",
                         header: locale === "ar" ? "حالة الطالب" : "Exam status",
                         className: "w-20 whitespace-nowrap",
-                        cell: (row) => examStatus(row.examStatus),
-                      },
+                        cell: (row: { examStatus?: string | null }) => examStatus(row.examStatus),
+                      }] : []),
                       {
                         key: "issues",
                         className: "break-words",
@@ -661,32 +667,12 @@ export function ControlFileImportDialog({
                           change.score ??
                           (change.status ? t(`states.${change.status}`) : "—"),
                       },
-                      {
+                      ...(showExamStates ? [{
                         key: "status",
                         header: t("status"),
-                        cell: (change) =>
-                          change.status ? t(`states.${change.status}`) : "—",
-                      },
-                      ...(changes.some(
-                        (change) =>
-                          change.attendanceMark !== undefined ||
-                          change.quizzesMark !== undefined,
-                      )
-                        ? [
-                            {
-                              key: "attendance",
-                              header: t("attendance"),
-                              cell: (change: (typeof changes)[number]) =>
-                                change.attendanceMark ?? "—",
-                            },
-                            {
-                              key: "quizzes",
-                              header: t("quizzes"),
-                              cell: (change: (typeof changes)[number]) =>
-                                change.quizzesMark ?? "—",
-                            },
-                          ]
-                        : []),
+                        cell: (change: (typeof changes)[number]) =>
+                          change.status ? t("states." + change.status) : "—",
+                      }] : []),
                     ]}
                   />
                 )}

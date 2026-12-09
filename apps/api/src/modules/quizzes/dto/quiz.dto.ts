@@ -13,6 +13,10 @@ import {
   Max,
   ValidateNested,
   IsDateString,
+  IsMongoId,
+  MaxLength,
+  ArrayMaxSize,
+  IsUUID,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import {
@@ -20,15 +24,29 @@ import {
   type QuizReleaseMode,
 } from '@student-portal/shared';
 
+export class QuizDeliveryQuotaDto {
+  @IsIn(['mcq', 'true_false'])
+  type!: 'mcq' | 'true_false';
+
+  @IsIn([1, 0.5, 0.25])
+  points!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(50)
+  count!: number;
+}
+
 export class QuizQuestionDto {
   @ApiProperty({ example: 'q1' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(100)
   id!: string;
 
   @ApiProperty({ example: 'ما هو تعريف المتغير في لغات البرمجة؟' })
   @IsString()
-  @IsNotEmpty()
+  @MaxLength(4000)
   text!: string;
 
   @ApiProperty({ enum: ['mcq', 'true_false'], default: 'mcq' })
@@ -39,17 +57,19 @@ export class QuizQuestionDto {
     example: ['مساحة في الذاكرة لتخزين قيمة', 'أمر تشغيلي', 'ملف نظام'],
   })
   @IsArray()
+  @ArrayMaxSize(10)
   @IsString({ each: true })
+  @MaxLength(1000, { each: true })
   options!: string[];
 
   @ApiProperty({ example: 0, description: '0-based index of correct option' })
-  @IsNumber()
-  @Min(0)
+  @IsInt()
+  @Min(-1)
   correctOptionIndex!: number;
 
   @ApiProperty({ example: 2, default: 1 })
   @IsNumber()
-  @Min(0.5)
+  @Min(0.25)
   points!: number;
 
   @ApiPropertyOptional({
@@ -57,10 +77,38 @@ export class QuizQuestionDto {
   })
   @IsOptional()
   @IsString()
+  @MaxLength(4000)
   explanation?: string;
+
+  @IsOptional()
+  @IsMongoId()
+  bankQuestionId?: string;
+
+  @IsOptional()
+  @IsIn(['manual', 'excel'])
+  source?: 'manual' | 'excel';
+
+  @IsOptional()
+  @IsMongoId()
+  imageId?: string;
 }
 
 export class CreateQuizDto {
+  @IsOptional()
+  @IsIn([2])
+  presentationVersion?: 2;
+
+  @IsOptional()
+  @IsUUID('4')
+  draftKey?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(6)
+  @ValidateNested({ each: true })
+  @Type(() => QuizDeliveryQuotaDto)
+  deliveryQuotas?: QuizDeliveryQuotaDto[];
+
   @ApiPropertyOptional({ default: false })
   @IsOptional()
   @IsBoolean()
@@ -82,7 +130,7 @@ export class CreateQuizDto {
 
   @ApiProperty({ example: 'كويز الأسبوع الرابع - البرمجة الشيئية' })
   @IsString()
-  @IsNotEmpty()
+  @MaxLength(250)
   title!: string;
 
   @ApiPropertyOptional()
@@ -174,6 +222,18 @@ export class CreateQuizDto {
 }
 
 export class UpdateQuizDto {
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  revision?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(6)
+  @ValidateNested({ each: true })
+  @Type(() => QuizDeliveryQuotaDto)
+  deliveryQuotas?: QuizDeliveryQuotaDto[];
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsBoolean()

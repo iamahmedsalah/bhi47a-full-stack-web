@@ -186,10 +186,10 @@ describe('Control XLSX reports', () => {
       'التحليل',
     ]);
     const page = book.worksheets[0];
-    expect(page.getCell('I2').value).toBe(0);
-    expect(page.getCell('J2').value).toBe('محروم');
-    expect(page.getCell('L2').value).toBe('مسجل');
-    expect(page.getCell('M2').value).toBe('غير مسدد');
+    expect(page.getCell('H2').value).toBe(0);
+    expect(page.getCell('I2').value).toBe('محروم');
+    expect(page.getCell('K2').value).toBe('مسجل');
+    expect(page.getCell('L2').value).toBe('غير مسدد');
     expect(book.worksheets[1].rowCount).toBeGreaterThan(20);
   });
   it('exports level/term courses and approved registration flags in the consolidated report', async () => {
@@ -208,7 +208,7 @@ describe('Control XLSX reports', () => {
     expect(page.getCell('A2').value).toBe('260001');
     expect(page.getCell('C2').value).toBe('غير مسدد');
     expect(page.getCell('E2').value).toBe('مسجل');
-    expect(page.getCell('K2').value).toBe('محروم');
+    expect(page.getCell('J2').value).toBe('محروم');
     expect(ctx.profiles.find).toHaveBeenCalledWith({ level: '1' });
     expect(ctx.registrations.find).toHaveBeenCalledWith(
       expect.objectContaining({

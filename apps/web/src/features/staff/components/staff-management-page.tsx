@@ -59,7 +59,7 @@ import type { StaffFormValues } from "../schema";
 import type { StaffMember } from "../types";
 import { DeactivateStaffDialog } from "./deactivate-staff-dialog";
 import { ResetStaffPasswordDialog } from "./reset-staff-password-dialog";
-import { StaffDetailsDialog } from "./staff-details-dialog";
+import { StaffDetailsDialog, type StaffDetailsTab } from "./staff-details-dialog";
 import { StaffFormDialog } from "./staff-form-dialog";
 import { StaffPermissionsDialog } from "./staff-permissions-dialog";
 
@@ -87,7 +87,10 @@ export function StaffManagementPage() {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<StaffMember | null>(null);
-  const [detailsTarget, setDetailsTarget] = useState<StaffMember | null>(null);
+  const [detailsTarget, setDetailsTarget] = useState<{
+    staff: StaffMember;
+    initialTab: StaffDetailsTab;
+  } | null>(null);
   const [permissionsTarget, setPermissionsTarget] =
     useState<StaffMember | null>(null);
   const [passwordTarget, setPasswordTarget] = useState<StaffMember | null>(
@@ -259,6 +262,38 @@ export function StaffManagementPage() {
     }
   };
 
+  const showStaffDetails = (staff: StaffMember, initialTab: StaffDetailsTab = "overview") =>
+    setDetailsTarget({ staff, initialTab });
+
+  const renderPermissionsBadge = (staff: StaffMember, showTotal = false) => {
+    const fullAccess = staff.role === "admin";
+    const count = staff.permissions.length;
+    const name = formatStaffDisplayName(staff, locale);
+    const label = fullAccess
+      ? t("permissions.viewFullAccessFor", { name })
+      : t("permissions.viewAssignedFor", { name, count });
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-label={label}
+        title={label}
+        onClick={() => showStaffDetails(staff, "permissions")}
+        className={`h-9 gap-1.5 rounded-squircle border px-2.5 text-xs font-semibold ${
+          fullAccess
+            ? "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+            : "border-border/70 bg-secondary/40 text-foreground"
+        }`}
+      >
+        {fullAccess ? <ShieldCheck aria-hidden="true" /> : <Shield aria-hidden="true" />}
+        {fullAccess
+          ? t("permissions.fullAccess")
+          : <bdi className="font-mono">{count}{showTotal ? ` / ${STAFF_ASSIGNABLE_PERMISSIONS.length}` : ""}</bdi>}
+      </Button>
+    );
+  };
+
   const renderStaffActionsMenu = (staff: StaffMember) => {
     const isTargetAdmin = staff.role === "admin";
     const canDelegateAccountManagement =
@@ -284,7 +319,7 @@ export function StaffManagementPage() {
             className="z-50 min-w-48 overflow-hidden rounded-xl border border-border/80 bg-popover/95 p-1 text-popover-foreground shadow-xl backdrop-blur-md animate-in fade-in-0 zoom-in-95 text-start"
           >
             <DropdownMenu.Item
-              onClick={() => setDetailsTarget(staff)}
+              onClick={() => showStaffDetails(staff)}
               className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium cursor-pointer outline-none hover:bg-primary/10 hover:text-primary transition-colors"
             >
               <Eye className="h-3.5 w-3.5 text-primary" />
@@ -304,7 +339,7 @@ export function StaffManagementPage() {
               </DropdownMenu.Item>
             )}
 
-            {isAdmin && (
+            {isAdmin && !isTargetAdmin && (
               <DropdownMenu.Item
                 onClick={() => setPermissionsTarget(staff)}
                 className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium cursor-pointer outline-none hover:bg-secondary/60 transition-colors"
@@ -374,24 +409,24 @@ export function StaffManagementPage() {
       header: t("table.staff"),
       render: (staff) => (
         <TableCell className="px-4 py-3">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-start gap-3">
             <button
               type="button"
-              onClick={() => setDetailsTarget(staff)}
+              onClick={() => showStaffDetails(staff)}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-linear-to-br from-teal-500/20 to-teal-700/30 text-teal-600 dark:text-teal-400 font-bold border border-teal-500/30 text-xs shadow-sm hover:scale-105 transition-transform cursor-pointer"
               title={t("actions.viewDetails")}
             >
               {getInitials(getCleanStaffName(staff, locale))}
             </button>
-            <div className="space-y-1 text-start">
+            <div className="min-w-0 space-y-1 text-start">
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setDetailsTarget(staff)}
-                  className="font-bold text-foreground hover:text-primary transition-colors text-sm flex items-center gap-1 group cursor-pointer"
+                  onClick={() => showStaffDetails(staff)}
+                  className="group flex min-w-0 max-w-full cursor-pointer items-start gap-1 text-start text-sm font-bold text-foreground transition-colors hover:text-primary"
                 >
-                  <span>{formatStaffDisplayName(staff, locale)}</span>
-                  <ExternalLink className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity text-primary" />
+                  <span className="min-w-0 whitespace-normal wrap-anywhere">{formatStaffDisplayName(staff, locale)}</span>
+                  <ExternalLink className="mt-1 size-3 shrink-0 text-primary opacity-0 transition-opacity group-hover:opacity-100" />
                 </button>
                 <span
                   className={`inline-flex rounded-squircle border px-2 py-0.5 text-[11px] font-medium ${getRoleBadgeClasses(
@@ -462,16 +497,7 @@ export function StaffManagementPage() {
       header: t("table.permissions"),
       render: (staff) => (
         <TableCell className="px-4 py-3 font-mono text-xs">
-          {staff.role === "admin" ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span>{isAr ? "صلاحيات كاملة" : "Full Access"}</span>
-            </span>
-          ) : (
-            <span className="rounded-md border border-border/70 bg-secondary/30 px-2 py-1">
-              {staff.permissions.length} / {STAFF_ASSIGNABLE_PERMISSIONS.length}
-            </span>
-          )}
+          {renderPermissionsBadge(staff, true)}
         </TableCell>
       ),
     },
@@ -703,26 +729,25 @@ export function StaffManagementPage() {
             {staffItems.map((staff) => (
               <div
                 key={staff._id}
-                className="group relative flex flex-col justify-between rounded-2xl border border-white/10 bg-card/60 p-5 shadow-sm backdrop-blur-md hover:border-primary/40 hover:shadow-lg transition-all text-start"
+                className="group relative flex min-w-0 flex-col justify-between rounded-2xl border border-white/10 bg-card/60 p-5 shadow-sm backdrop-blur-md hover:border-primary/40 hover:shadow-lg transition-all text-start"
               >
                 <div>
                   {/* Top Bar with Avatar, Name, Role & 3-dots */}
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
                       <button
                         type="button"
-                        onClick={() => setDetailsTarget(staff)}
+                        onClick={() => showStaffDetails(staff)}
                         className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-linear-to-br from-teal-500/20 to-teal-700/30 text-teal-600 dark:text-teal-400 font-bold border border-teal-500/30 text-sm shadow-inner group-hover:scale-105 transition-transform cursor-pointer"
                         title={t("actions.viewDetails")}
                       >
                         {getInitials(getCleanStaffName(staff, locale))}
                       </button>
-                      <div className="min-w-0 space-y-1">
+                      <div className="min-w-0 flex-1 space-y-1">
                         <button
                           type="button"
-                          onClick={() => setDetailsTarget(staff)}
-                          className="font-bold text-foreground hover:text-primary transition-colors text-base truncate block text-start cursor-pointer"
-                          title={formatStaffDisplayName(staff, locale)}
+                          onClick={() => showStaffDetails(staff)}
+                          className="block w-full cursor-pointer whitespace-normal text-start text-sm leading-snug font-bold wrap-anywhere text-foreground transition-colors hover:text-primary sm:text-base"
                         >
                           {formatStaffDisplayName(staff, locale)}
                         </button>
@@ -759,7 +784,7 @@ export function StaffManagementPage() {
                       </span>
                     )}
                     {staff.username && (
-                      <span className="rounded bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+                      <span className="max-w-full rounded bg-primary/10 px-2 py-0.5 text-[11px] font-semibold wrap-anywhere text-primary">
                         <bdi>@{staff.username}</bdi>
                       </span>
                     )}
@@ -790,8 +815,8 @@ export function StaffManagementPage() {
                 </div>
 
                 {/* Card Footer: Status, Permissions & View Action */}
-                <div className="mt-4 pt-3 border-t border-border/50 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-3">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
                         staff.isActive
@@ -808,34 +833,14 @@ export function StaffManagementPage() {
                       />
                       {staff.isActive ? t("active") : t("inactive")}
                     </span>
-                    {staff.role === "admin" ? (
-                      <span
-                        className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400"
-                        title={
-                          isAr
-                            ? "صلاحيات كاملة غير مقيدة لكافة أجزاء النظام"
-                            : "Full unrestricted administrator access"
-                        }
-                      >
-                        <ShieldCheck className="h-3 w-3 text-amber-500" />
-                        <span>{isAr ? "صلاحيات كاملة" : "Full Access"}</span>
-                      </span>
-                    ) : (
-                      <span
-                        className="rounded bg-secondary/50 px-2 py-0.5 text-[11px] font-mono text-muted-foreground flex items-center gap-1"
-                        title={t("table.permissions")}
-                      >
-                        <Shield className="h-3 w-3 text-muted-foreground" />
-                        <span>{staff.permissions.length}</span>
-                      </span>
-                    )}
+                    {renderPermissionsBadge(staff)}
                   </div>
 
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => setDetailsTarget(staff)}
+                    onClick={() => showStaffDetails(staff)}
                     className="h-7 text-xs rounded-squircle gap-1 text-primary hover:bg-primary/10"
                   >
                     <Eye className="h-3.5 w-3.5" />
@@ -906,23 +911,25 @@ export function StaffManagementPage() {
         onSubmit={submitForm}
       />
 
-      <StaffDetailsDialog
-        staff={detailsTarget}
-        open={Boolean(detailsTarget)}
-        onOpenChange={(open) => {
-          if (!open) setDetailsTarget(null);
-        }}
-        onEdit={(staff) => {
-          setEditing(staff);
-          setFormOpen(true);
-        }}
-        onPermissions={(staff) => {
-          setPermissionsTarget(staff);
-        }}
-        onResetPassword={(staff) => {
-          setPasswordTarget(staff);
-        }}
-      />
+      {detailsTarget && (
+        <StaffDetailsDialog
+          key={`${detailsTarget.staff._id}:${detailsTarget.initialTab}`}
+          staff={detailsTarget.staff}
+          initialTab={detailsTarget.initialTab}
+          open
+          onOpenChange={(open) => {
+            if (!open) setDetailsTarget(null);
+          }}
+          onEdit={(staff) => {
+            setEditing(staff);
+            setFormOpen(true);
+          }}
+          onPermissions={isAdmin ? setPermissionsTarget : undefined}
+          onResetPassword={(staff) => {
+            setPasswordTarget(staff);
+          }}
+        />
+      )}
 
       {permissionsTarget && (
         <StaffPermissionsDialog

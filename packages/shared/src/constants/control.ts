@@ -59,6 +59,7 @@ export const CONTROL_MIDTERM_STATES = ['present', 'absent', 'banned'] as const;
 
 /** Grade states that only users holding `control.states.manage` may set. */
 export const CONTROL_RESTRICTED_STATES = [
+  'absent',
   'banned',
   'excused',
   'withheld',

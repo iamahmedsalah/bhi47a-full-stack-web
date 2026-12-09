@@ -36,7 +36,6 @@ import {
   CourseStaffAssignment,
   type CourseStaffAssignmentDocument,
 } from '../attendance/schemas/course-staff-assignment.schema';
-import { syncCourseEntryPermissions } from './utils/control-course-grants';
 import { courseCurriculumFilter } from './utils/course-filter.util';
 import { studentSyllabusCardPipeline } from './utils/student-syllabus-query';
 import { writeEnrollmentBatches } from './utils/enrollment-bulk.util';
@@ -45,7 +44,6 @@ import {
   coursesForDepartment,
 } from './utils/course-curriculum.util';
 import {
-  isControlStaff,
   getCourseCurricula,
   MAX_COURSE_DOCTORS,
   PERMISSIONS,
@@ -901,7 +899,6 @@ export class CoursesService {
               ],
               { session },
             );
-            await this.syncEntryPermissions(removedStaffIds, session);
           }
           return saved;
         })
@@ -950,7 +947,6 @@ export class CoursesService {
     if (!caller || caller.role === 'admin') return;
     if (
       caller.role === 'staff' &&
-      !isControlStaff(caller.staffType) &&
       caller.permissions?.includes(PERMISSIONS.CONTROL_SCOPE_ALL) &&
       caller.permissions?.includes(PERMISSIONS.CONTROL_ACCESS) &&
       caller.permissions?.includes(PERMISSIONS.CONTROL_STAFF_ENTRY_MANAGE)
@@ -977,16 +973,6 @@ export class CoursesService {
         ...termAssignments.map(({ staffId }) => String(staffId)),
       ]),
     ];
-  }
-
-  private syncEntryPermissions(staffIds: string[], session: ClientSession) {
-    return syncCourseEntryPermissions(
-      staffIds,
-      this.userModel,
-      this.courseModel,
-      this.attendanceAssignments,
-      session,
-    );
   }
 
   async getCourseStaffAccess(
@@ -1117,9 +1103,6 @@ export class CoursesService {
           'Select active teaching staff assigned to this course',
         );
       }
-      const previousGradeEntryIds = (course.gradeEntryStaffIds ?? []).map(
-        String,
-      );
       const normalizedGradeEntryIds = dto.gradeEntryStaffIds.filter((sid) => {
         const m = members.find((item) => String(item._id) === sid);
         return m ? isSupportingAcademicStaff(m.staffType) : false;
@@ -1143,10 +1126,6 @@ export class CoursesService {
         throw new ConflictException(
           'The course changed. Refresh and try again.',
         );
-      await this.syncEntryPermissions(
-        [...previousGradeEntryIds, ...normalizedGradeEntryIds],
-        session,
-      );
       return { targetSupervisorId, normalizedGradeEntryIds };
     });
     this.logger.log(
@@ -1215,16 +1194,8 @@ export class CoursesService {
   }
 
   async remove(id: string): Promise<{ message: string }> {
-    await this.courseModel.db.transaction(async (session) => {
-      const course = await this.courseModel
-        .findByIdAndDelete(id, { session })
-        .select('+gradeEntryStaffIds');
-      if (!course) throw new NotFoundException('Course not found');
-      await this.syncEntryPermissions(
-        (course.gradeEntryStaffIds ?? []).map(String),
-        session,
-      );
-    });
+    const course = await this.courseModel.findByIdAndDelete(id);
+    if (!course) throw new NotFoundException('Course not found');
     await this.cacheService?.delPattern('courses:*');
     await this.ragIngestion?.removeCourseIndex(id).catch(() => {});
     return { message: 'تم حذف المادة بنجاح' }; // Course deleted successfully

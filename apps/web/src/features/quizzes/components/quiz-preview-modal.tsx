@@ -26,6 +26,9 @@ import {
 } from 'lucide-react';
 import { getLocalizedStaffRawName } from '@student-portal/shared';
 import type { QuizItem } from '../api';
+import { bankImagePath } from '../api';
+import { QuizSections } from './quiz-sections';
+import { ProtectedQuestionImage } from './protected-question-image';
 
 export interface QuizPreviewModalProps {
   quiz: QuizItem | null;
@@ -52,7 +55,9 @@ export function QuizPreviewModal({
     nameEn: quiz.creatorNameEn,
   }, isAr ? 'ar' : 'en');
   const questions = quiz.questions || [];
-  const totalQuestions = questions.length;
+  const totalQuestions = quiz.presentationVersion === 2 && quiz.randomizeQuestions
+    ? (quiz.deliveryQuotas ?? []).reduce((sum, quota) => sum + quota.count, 0)
+    : questions.length;
   const courseDisplay = `${quiz.courseCode} - ${(isAr ? quiz.courseNameAr : quiz.courseNameEn) || quiz.courseName}`;
 
   const formatDateTime = (dateStr?: string) => {
@@ -231,7 +236,7 @@ export function QuizPreviewModal({
               </div>
             ) : (
               <div className="space-y-3.5">
-                {questions.map((q, qIndex) => {
+                <QuizSections questions={questions} version={quiz.presentationVersion} isAr={isAr} renderQuestion={(q, qIndex, displayNumber) => {
                   const qType = q.type || 'mcq';
                   const options =
                     Array.isArray(q.options) && q.options.length > 0
@@ -248,9 +253,9 @@ export function QuizPreviewModal({
                       {/* Question Header */}
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary/20 text-xs font-bold text-primary font-mono">
-                            {qIndex + 1}
-                          </span>
+                          <bdi className="flex min-h-6 min-w-6 items-center justify-center rounded-full bg-primary/20 px-1 text-xs font-bold text-primary font-mono">
+                            {displayNumber}
+                          </bdi>
                           <span className="rounded-md border border-border px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
                             {qType === 'true_false'
                               ? isAr ? 'صح أو خطأ' : 'True / False'
@@ -267,6 +272,7 @@ export function QuizPreviewModal({
                       <p className="text-sm font-semibold text-foreground leading-relaxed pe-2">
                         {q.text || (isAr ? '(بدون نص سؤال)' : '(Empty question text)')}
                       </p>
+                      {q.imageId && <ProtectedQuestionImage path={bankImagePath(quiz.courseId, q.imageId)} isAr={isAr} />}
 
                       {/* Options Grid */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
@@ -321,7 +327,7 @@ export function QuizPreviewModal({
                       )}
                     </div>
                   );
-                })}
+                }} />
               </div>
             )}
           </div>

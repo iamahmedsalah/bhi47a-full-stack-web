@@ -1,6 +1,8 @@
 import { getModelToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
 import mongoose, { Types, type Connection } from 'mongoose';
+import { randomUUID } from 'node:crypto';
+import type { AuthenticatedUser } from '../src/modules/auth/types/authenticated-request';
 import { QuizzesService } from '../src/modules/quizzes/quizzes.service';
 import { Quiz, QuizSchema } from '../src/modules/quizzes/schemas/quiz.schema';
 import {
@@ -26,11 +28,18 @@ import {
 import { User, UserSchema } from '../src/modules/users/schemas/user.schema';
 import { NotificationsService } from '../src/modules/notifications/notifications.service';
 import { QuizQuestionExcelService } from '../src/modules/quizzes/services/quiz-question-excel.service';
+import {
+  QuestionBankQuestion,
+  QuestionBankSchema,
+} from '../src/modules/quizzes/schemas/question-bank.schema';
+import { QuestionBankService } from '../src/modules/quizzes/services/question-bank.service';
+import { QuizImageService } from '../src/modules/quizzes/services/quiz-image.service';
 import { createFixtureIndexes } from './fixture-indexes';
 
 describe('Durable quiz finalization', () => {
   let connection: Connection;
   let service: QuizzesService;
+  let bank: QuestionBankService;
   let attempts: mongoose.Model<QuizAttempt>;
   let submissions: mongoose.Model<QuizSubmission>;
   const quizId = new Types.ObjectId();
@@ -55,11 +64,24 @@ describe('Durable quiz finalization', () => {
       .createConnection(uri.href, { autoIndex: false, autoCreate: false })
       .asPromise();
     const quizzes = connection.model(Quiz.name, QuizSchema);
+    const bankQuestions = connection.model(
+      QuestionBankQuestion.name,
+      QuestionBankSchema,
+    );
     attempts = connection.model(QuizAttempt.name, QuizAttemptSchema);
     submissions = connection.model(QuizSubmission.name, QuizSubmissionSchema);
     const module = await Test.createTestingModule({
       providers: [
         QuizzesService,
+        QuestionBankService,
+        {
+          provide: getModelToken(QuestionBankQuestion.name),
+          useValue: bankQuestions,
+        },
+        {
+          provide: QuizImageService,
+          useValue: { retain: jest.fn().mockResolvedValue(undefined) },
+        },
         { provide: getModelToken(Quiz.name), useValue: quizzes },
         { provide: getModelToken(QuizSubmission.name), useValue: submissions },
         { provide: getModelToken(QuizAttempt.name), useValue: attempts },
@@ -82,15 +104,22 @@ describe('Durable quiz finalization', () => {
           provide: getModelToken(User.name),
           useValue: connection.model(User.name, UserSchema),
         },
-        { provide: NotificationsService, useValue: {} },
+        {
+          provide: NotificationsService,
+          useValue: {
+            sendNotification: jest.fn().mockResolvedValue(undefined),
+          },
+        },
         { provide: QuizQuestionExcelService, useValue: {} },
       ],
     }).compile();
     service = module.get(QuizzesService);
-    await Promise.all([
-      createFixtureIndexes(attempts),
-      createFixtureIndexes(submissions),
-    ]);
+    bank = module.get(QuestionBankService);
+    await Promise.all(
+      [quizzes, attempts, submissions, bankQuestions].map((model) =>
+        createFixtureIndexes(model),
+      ),
+    );
     await quizzes.create({
       _id: quizId,
       title: 'Synthetic quiz',
@@ -137,6 +166,137 @@ describe('Durable quiz finalization', () => {
     });
     return { attempt, studentId: String(studentId) };
   }
+
+  it('persists a V2 draft and bank snapshot, then grades a stable randomized attempt with fractional marks', async () => {
+    const isolatedCourseId = new Types.ObjectId();
+    const studentId = new Types.ObjectId();
+    const courseCode = `QV2-${String(isolatedCourseId)}`.toUpperCase();
+    const actor: AuthenticatedUser = {
+      _id: String(new Types.ObjectId()),
+      name: 'Synthetic quiz admin',
+      role: 'admin',
+      permissions: [],
+      mustChangePassword: false,
+      tokenVersion: 0,
+    };
+    const db = connection.db!;
+    try {
+      await db.collection('courses').insertOne({
+        _id: isolatedCourseId,
+        code: courseCode,
+        name: 'Quiz V2 fixture',
+        isActive: true,
+      });
+      await db.collection('course_registrations').insertOne({
+        studentId,
+        courses: [courseCode],
+        status: 'approved',
+        createdAt: new Date(),
+      });
+      const payload = {
+        presentationVersion: 2 as const,
+        draftKey: randomUUID(),
+        courseId: String(isolatedCourseId),
+        title: '',
+        durationMinutes: 15,
+        resultsReleaseMode: 'manual' as const,
+        questions: [],
+      };
+      const draft = await service.create(actor, payload);
+      const draftId = String(draft._id);
+      expect((await service.create(actor, payload))._id).toEqual(draft._id);
+      expect(draft).toMatchObject({ isPublished: false, revision: 0 });
+      await expect(
+        service.update(draftId, actor, { revision: 0, isPublished: true }),
+      ).rejects.toThrow();
+
+      const multipleChoice = {
+        id: 'v2-mcq',
+        type: 'mcq' as const,
+        text: 'Choose a value',
+        options: ['one', 'two', 'three', 'four'],
+        correctOptionIndex: 1,
+        points: 0.5,
+      };
+      const trueFalse = {
+        id: 'v2-tf',
+        type: 'true_false' as const,
+        text: 'Confirm the statement',
+        options: ['True', 'False'],
+        correctOptionIndex: 0,
+        points: 0.25,
+      };
+      const edited = await service.update(draftId, actor, {
+        revision: 0,
+        title: 'Fractional V2 quiz',
+        randomizeQuestions: true,
+        deliveryQuotas: [
+          { type: 'mcq', points: 0.5, count: 1 },
+          { type: 'true_false', points: 0.25, count: 1 },
+        ],
+        questions: [trueFalse, multipleChoice],
+        allowReview: true,
+      });
+      expect(edited).toMatchObject({ totalMarks: 0.75, passingMarks: 0.375 });
+      await expect(
+        service.update(draftId, actor, { revision: 0, title: 'Stale edit' }),
+      ).rejects.toThrow('updated elsewhere');
+      const published = await service.update(draftId, actor, {
+        revision: edited.revision,
+        isPublished: true,
+      });
+      const bankQuestionId = published.questions.find(
+        (question) => question.id === multipleChoice.id,
+      )?.bankQuestionId;
+      expect(bankQuestionId).toBeDefined();
+      await bank.update(String(isolatedCourseId), bankQuestionId!, actor, {
+        ...multipleChoice,
+        text: 'Updated bank question',
+      });
+      await expect(
+        service.update(draftId, actor, { title: 'Edit after publication' }),
+      ).rejects.toThrow('locked after publishing');
+
+      const attemptsStarted = await Promise.all([
+        service.startQuizAttempt(draftId, String(studentId)),
+        service.startQuizAttempt(draftId, String(studentId)),
+      ]);
+      expect(attemptsStarted[0].attemptId).toEqual(
+        attemptsStarted[1].attemptId,
+      );
+      const assigned = attemptsStarted[0].quiz.questions;
+      expect(assigned.map((question) => question.id)).toEqual([
+        multipleChoice.id,
+        trueFalse.id,
+      ]);
+      expect(assigned[0].text).toBe(multipleChoice.text);
+      expect(assigned[0]).not.toHaveProperty('correctOptionIndex');
+      const submitted = await service.submitQuiz(draftId, String(studentId), {
+        answers: [{ questionId: multipleChoice.id, selectedOptionIndex: 1 }],
+      });
+      expect(submitted.score).toBeUndefined();
+      await service.update(draftId, actor, { publishResults: true });
+      const review = await service.getQuizReview(draftId, String(studentId));
+      expect(review.submission).toMatchObject({
+        score: 0.5,
+        totalMarks: 0.75,
+        percentage: 66.67,
+        isPassed: true,
+      });
+      expect(review.questions[0].text).toBe(multipleChoice.text);
+    } finally {
+      await Promise.all([
+        attempts.deleteMany({ courseId: isolatedCourseId }),
+        submissions.deleteMany({ courseId: isolatedCourseId }),
+        db.collection('courses').deleteOne({ _id: isolatedCourseId }),
+        db.collection('course_registrations').deleteMany({ studentId }),
+        db.collection('quizzes').deleteMany({ courseId: isolatedCourseId }),
+        db.collection('question_bank_questions').deleteMany({
+          courseId: isolatedCourseId,
+        }),
+      ]);
+    }
+  });
 
   it('retains the claimed answers when the submission write fails and retries the job', async () => {
     const { attempt, studentId } = await seed(-20_000);

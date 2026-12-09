@@ -6,6 +6,7 @@ import AdminSidebar from '@/components/admin/sidebar';
 import AdminHeader from '@/components/admin/header';
 import { Footer } from '@/components/ui/footer';
 import { useUIStore } from '@/store/ui-store';
+import { getGradeAccess } from '@/features/grades/access';
 import { useAuth } from '@/providers/auth-provider';
 import { RestrictedFeature } from '@/components/admin/restricted-feature';
 import { PERMISSIONS, STUDENT_READ_PERMISSIONS } from '@student-portal/shared';
@@ -17,6 +18,7 @@ interface AdminRouteRule {
   permission?: string;
   permissions?: readonly string[];
   adminOnly?: boolean;
+  canAccess?: (user: NonNullable<ReturnType<typeof useAuth>['user']>) => boolean;
   nameAr: string;
   nameEn: string;
 }
@@ -78,7 +80,7 @@ const ADMIN_ROUTE_RULES: AdminRouteRule[] = [
   },
   {
     pattern: /^\/[^/]+\/admin\/grades/,
-    permission: PERMISSIONS.GRADES_READ,
+    canAccess: (user) => getGradeAccess(user).canOpen,
     nameAr: 'إدارة الدرجات والنتائج',
     nameEn: 'Grades & Results Management',
   },
@@ -167,7 +169,8 @@ export default function AdminLayout({
                 : 'This section is strictly reserved for Administrators.',
             };
           }
-          if ((rule.permission && !user.permissions?.includes(rule.permission)) ||
+          if ((rule.canAccess && !rule.canAccess(user)) ||
+            (rule.permission && !user.permissions?.includes(rule.permission)) ||
             (rule.permissions && !rule.permissions.some((permission) => user.permissions?.includes(permission)))) {
             return {
               permission: rule.permission ?? rule.permissions?.join(' | '),

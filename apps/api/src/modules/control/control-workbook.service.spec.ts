@@ -7,7 +7,6 @@ import { Types } from 'mongoose';
 import ExcelJS from 'exceljs';
 import {
   DEFAULT_CONTROL_COMPONENTS,
-  computeCoursework,
   PERMISSIONS,
 } from '@student-portal/shared';
 import { ControlAccessService } from './services/control-access.service';
@@ -284,6 +283,48 @@ describe('Control workbook import and review', () => {
       (await ctx.service.workbook(ctx.user, ctx.sheetId)).rows[0].tuition,
     ).toEqual({ isBlocked: false, status: null });
   });
+  it('keeps exam statuses out of faculty entry data, templates and preview', async () => {
+    const ctx = build();
+    jest.restoreAllMocks();
+    ctx.sheetService.listEntries.mockResolvedValue({ entries: ctx.rows });
+    ctx.doc.status = 'absent';
+    ctx.access.getCapabilities = () => ({ canManageStates: true });
+    const doctor: AuthenticatedUser = {
+      ...ctx.user,
+      role: 'staff',
+      staffType: 'doctor',
+    };
+
+    const view = await ctx.service.workbook(doctor, ctx.sheetId);
+    expect(view.rows[0].components.midterm).toMatchObject({
+      score: null,
+      status: null,
+    });
+    expect(
+      view.rows[0].result.components.find(({ key }) => key === 'midterm')
+        ?.status,
+    ).not.toBe('absent');
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(
+      await ctx.service.template(doctor, ctx.sheetId, 'midterm'),
+    );
+    const [page] = book.worksheets;
+    expect(page.getCell('I1').text).toBe('__control_numeric_v2');
+    expect(page.getCell('D1').text).toContain('expectedRev');
+    expect(page.getCell('C2').text).toBe('');
+    page.getCell('C2').value = 0;
+    const preview = await ctx.service.previewFile(
+      doctor,
+      ctx.sheetId,
+      Buffer.from(await book.xlsx.writeBuffer()),
+    );
+    expect(preview.reviewRows[0]).toMatchObject({
+      examStatus: '',
+      beforeStatus: null,
+    });
+    expect(preview.valid).toBe(0);
+  });
+
   it.each(['midterm', 'coursework', 'final'] as const)(
     'highlights held %s Excel rows and rejects edits even if the file claims tuition was paid',
     async (component) => {
@@ -316,11 +357,7 @@ describe('Control workbook import and review', () => {
         });
       expect(page.conditionalFormattings[0].ref).toBe('A2:O2');
       page.getCell('C2').value = component === 'coursework' ? 17 : 18;
-      page.getCell('D2').value = 'حاضر';
-      if (component === 'coursework') {
-        page.getCell('E2').value = 4;
-        page.getCell('F2').value = 13;
-      }
+      if (component !== 'coursework') page.getCell('D2').value = 'حاضر';
       page.getCell('O2').value = 'مسدد / Paid';
       const result = await ctx.service.previewFile(
         ctx.user,
@@ -347,6 +384,11 @@ describe('Control workbook import and review', () => {
       });
       const exported = new ExcelJS.Workbook();
       await exported.xlsx.load(await ctx.service.export(ctx.user, ctx.sheetId));
+      if (component === 'coursework') {
+        expect(exported.worksheets).toHaveLength(1);
+        expect(exported.worksheets[0].getCell('O2').text).toContain('محجوب');
+        return;
+      }
       expect(
         exported.getWorksheet('Marks')!.getCell('O2').dataValidation.type,
       ).toBe('list');
@@ -374,11 +416,14 @@ describe('Control workbook import and review', () => {
       const page = book.worksheets[0];
       expect(page.name).toMatch(/^رصد /);
       expect(page.getColumn(9).hidden).toBe(true);
-      expect(page.getColumn(7).hidden).toBe(true);
+      expect(page.getColumn(component === 'coursework' ? 4 : 7).hidden).toBe(
+        true,
+      );
       page.getCell('C2').value = component === 'coursework' ? 17 : 18;
       if (component === 'coursework') {
-        page.getCell('E2').value = 4;
-        page.getCell('F2').value = 13;
+        expect(page.getCell('I1').text).toBe('__control_numeric_v2');
+        expect(page.getCell('E1').text).toBe('');
+        expect(page.getCell('F1').text).toBe('');
       }
       const result = await ctx.service.previewFile(
         ctx.user,
@@ -456,6 +501,7 @@ describe('Control workbook import and review', () => {
 
   it('previews only eligible partial-entry changes and reports a financial hold for a deferred student', async () => {
     const ctx = build();
+    ctx.access.getCapabilities = () => ({ canManageStates: true });
     const outsideId = String(new Types.ObjectId());
     const heldId = String(new Types.ObjectId());
     ctx.sheet.workflowState = 'PARTIAL_OPEN';
@@ -556,6 +602,7 @@ describe('Control workbook import and review', () => {
 
   it('accepts a zero beside an absent midterm and retains the exam status', async () => {
     const ctx = build();
+    ctx.access.getCapabilities = () => ({ canManageStates: true });
     const preview = await ctx.service.preview(ctx.user, ctx.sheetId, [
       {
         ...ctx.row,
@@ -650,6 +697,7 @@ describe('Control workbook import and review', () => {
   );
   it('does not restore a reference mark when changing to a scoreless status', async () => {
     const ctx = build();
+    ctx.access.getCapabilities = () => ({ canManageStates: true });
     Object.assign(ctx.rows[0].components, {
       midterm: { score: 10, status: 'present', rev: 0 },
     });
@@ -779,31 +827,35 @@ describe('Control workbook import and review', () => {
     expect(duplicate.valid).toBe(1);
     expect(duplicate.errors).toHaveLength(1);
   });
-  it('requires attendance and quiz contributions within the configured 5/15 split', async () => {
+  it('validates the numeric coursework mark and rejects an old Excel template', async () => {
     const ctx = build('coursework');
-    expect(
-      (
-        await ctx.service.preview(ctx.user, ctx.sheetId, [
-          { ...ctx.row, score: 17, attendanceMark: 4, quizzesMark: 13 },
-        ])
-      ).valid,
-    ).toBe(1);
-    expect(
-      (
-        await ctx.service.preview(ctx.user, ctx.sheetId, [
-          { ...ctx.row, score: 17, attendanceMark: 7, quizzesMark: 10 },
-        ])
-      ).valid,
-    ).toBe(0);
-    expect(
-      (
-        await ctx.service.preview(ctx.user, ctx.sheetId, [
-          { ...ctx.row, score: 17 },
-        ])
-      ).valid,
-    ).toBe(0);
-    expect(computeCoursework(5, 15)).toBe(20);
-    expect(computeCoursework(6, 15)).toBeNull();
+    const preview = await ctx.service.preview(ctx.user, ctx.sheetId, [
+      { ...ctx.row, score: 17 },
+    ]);
+    expect(preview.changes).toEqual([expect.objectContaining({ score: 17 })]);
+    expect(preview.changes[0]).not.toHaveProperty('attendanceMark');
+    const invalid = await ctx.service.preview(ctx.user, ctx.sheetId, [
+      { ...ctx.row, score: 20.5 },
+    ]);
+    expect(invalid.valid).toBe(0);
+    const status = await ctx.service.preview(ctx.user, ctx.sheetId, [
+      { ...ctx.row, score: '', status: 'absent' },
+    ]);
+    expect(status.errors[0]).toMatch(/numeric grades/);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(
+      await ctx.service.template(ctx.user, ctx.sheetId, 'coursework'),
+    );
+    book.worksheets[0].getCell('I1').value = '__control_template_v1';
+    await expect(
+      ctx.service.previewFile(
+        ctx.user,
+        ctx.sheetId,
+        Buffer.from(await book.xlsx.writeBuffer()),
+      ),
+    ).rejects.toMatchObject({
+      response: { code: 'CONTROL_NUMERIC_TEMPLATE_REQUIRED' },
+    });
   });
   it('rejects special statuses without their additional permission', async () => {
     const ctx = build();

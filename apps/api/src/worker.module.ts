@@ -41,6 +41,8 @@ export class WorkerModule implements OnModuleInit, OnModuleDestroy {
   private tick?: Promise<void>;
   private controlTick?: Promise<void>;
   private quizTick?: Promise<void>;
+  private quizImageTick?: Promise<void>;
+  private nextImageCleanup = 0;
   private reconciliation = { control: 'pending', quizzes: 'pending' };
 
   constructor(
@@ -61,6 +63,15 @@ export class WorkerModule implements OnModuleInit, OnModuleDestroy {
     );
 
     const poll = () => {
+      if (!this.quizImageTick && Date.now() >= this.nextImageCleanup) {
+        this.nextImageCleanup = Date.now() + 3_600_000;
+        this.quizImageTick = this.quizzes
+          .cleanupUnattachedImages()
+          .catch(() => this.logger.warn('Quiz image cleanup failed'))
+          .finally(() => {
+            this.quizImageTick = undefined;
+          });
+      }
       this.controlTick ??= this.runMaintenance('control', () =>
         this.grades.processControlReleases(),
       ).finally(() => {
@@ -81,7 +92,12 @@ export class WorkerModule implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy() {
     clearInterval(this.timer);
-    await Promise.all([this.tick, this.controlTick, this.quizTick]);
+    await Promise.all([
+      this.tick,
+      this.controlTick,
+      this.quizTick,
+      this.quizImageTick,
+    ]);
     await this.queues.stopWorkers();
     await rm(healthPath(), { force: true });
   }

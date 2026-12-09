@@ -165,6 +165,11 @@ export class PublishGradesDto extends OptionalReleaseCoursesDto {
   @IsOptional()
   @IsObject()
   releaseDigests?: Record<string, string>;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsObject()
+  releaseBaselines?: Record<string, string>;
+
   @ApiPropertyOptional({
     example: '2026-2027',
     description: 'Omit to affect all academic years',

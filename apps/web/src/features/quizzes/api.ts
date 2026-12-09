@@ -8,6 +8,7 @@ import {
 } from '@/lib/export-utils';
 
 export type QuestionType = 'mcq' | 'true_false';
+export type QuizDeliveryQuota = { type: QuestionType; points: number; count: number };
 
 export interface QuizQuestion {
   _id?: string;
@@ -18,9 +19,17 @@ export interface QuizQuestion {
   correctOptionIndex: number;
   points: number;
   explanation?: string;
+  bankQuestionId?: string;
+  source?: 'manual' | 'excel';
+  imageId?: string;
 }
 
 export interface QuizItem {
+  presentationVersion?: 2;
+  draftKey?: string;
+  revision?: number;
+  publishedAt?: string;
+  deliveryQuotas?: QuizDeliveryQuota[];
   randomizeQuestions?: boolean;
   mcqCount?: number;
   trueFalseCount?: number;
@@ -127,6 +136,7 @@ export interface StudentQuizViewItem {
 }
 
 export interface TakeQuizResponse {
+  presentationVersion?: 2;
   _id: string;
   title: string;
   titleAr?: string;
@@ -148,6 +158,7 @@ export interface TakeQuizResponse {
     type: QuestionType;
     options: string[];
     points: number;
+    hasImage?: boolean;
   }>;
 }
 
@@ -242,6 +253,22 @@ export async function getQuizSubmissions(quizId: string) {
   return res.data;
 }
 
+export interface QuizAnalytics {
+  total: number;
+  eligibleStudents?: number;
+  participationRate?: number;
+  medianScore: number;
+  failRate: number;
+  averageScore: number;
+  sections: Array<{ type: QuestionType; averagePercentage: number; averageScore: number; averagePossible: number }>;
+  questions: Array<{ id: string; text: string; type: QuestionType; points: number; assigned: number; correct: number; incorrect: number; unanswered: number; accuracy: number }>;
+}
+
+export async function getQuizAnalytics(quizId: string) {
+  const response = await api.get<QuizAnalytics>(`/admin/quizzes/${quizId}/analytics`);
+  return response.data;
+}
+
 export async function parseQuestionsExcel(file: File) {
   const formData = new FormData();
   formData.append('file', file);
@@ -257,10 +284,11 @@ export async function parseQuestionsExcel(file: File) {
 
 export async function downloadQuestionsTemplate(
   format: 'xlsx' | 'csv' = 'xlsx',
+  version?: 2,
 ) {
   const isCsv = format === 'csv';
   const raw = await api.get('/admin/quizzes/questions-template', {
-    params: { format },
+    params: { format, version },
     responseType: 'blob',
   });
 
@@ -350,6 +378,7 @@ export async function submitQuiz(quizId: string, payload: SubmitQuizPayload) {
 }
 
 export interface QuizReviewQuestion {
+  hasImage?: boolean;
   id: string;
   index: number;
   text: string;
@@ -366,6 +395,7 @@ export interface QuizReviewQuestion {
 
 export interface QuizReviewResponse {
   quiz: {
+    presentationVersion?: 2;
     id: string;
     title: string;
     titleAr?: string;
@@ -414,4 +444,66 @@ export async function getQuizCourseOptions(role?: string): Promise<QuizCourseOpt
     page++;
   } while (page <= totalPages);
   return courses;
+}
+
+export type QuizDraftPayload = Omit<Partial<QuizItem>, 'startsAt' | 'endsAt'> & {
+  startsAt?: string | null;
+  endsAt?: string | null;
+};
+
+export async function saveBuilderDraft(payload: QuizDraftPayload, id?: string) {
+  const response = id
+    ? await api.patch<QuizItem>(`/admin/quizzes/${id}`, payload)
+    : await api.post<QuizItem>('/admin/quizzes', payload);
+  return response.data;
+}
+
+export type BankQuestion = Omit<QuizQuestion, 'id'> & { _id: string; canEdit: boolean };
+export type BankImportPreview = ParseQuestionsResult & {
+  duplicates: number;
+  rows: Array<{ rowNum: number; question: QuizQuestion; duplicate: boolean }>;
+};
+
+const bankPath = (courseId: string) => `/admin/courses/${courseId}/question-bank`;
+export const bankImagePath = (courseId: string, id: string) => `${bankPath(courseId)}/images/${id}`;
+export const studentImagePath = (quizId: string, stage: 'take' | 'review', questionId: string) =>
+  `/students/me/quizzes/${quizId}/${stage}/images/${encodeURIComponent(questionId)}`;
+
+export async function listBankQuestions(courseId: string, params: { search?: string; type?: QuestionType; createdBy?: string; sort?: 'newest' | 'oldest'; page: number }) {
+  const response = await api.get<{ items: BankQuestion[]; total: number; totalPages: number }>(bankPath(courseId), { params });
+  return response.data;
+}
+
+export async function saveBankQuestion(courseId: string, question: QuizQuestion, id?: string) {
+  const { type, text, options, correctOptionIndex, points, explanation, source, imageId } = question;
+  const body = { type, text, options, correctOptionIndex, points, explanation, source, imageId };
+  if (id) return (await api.patch<BankQuestion>(`${bankPath(courseId)}/${id}`, body)).data;
+  return (await api.post<{ question: BankQuestion; duplicate: boolean }>(bankPath(courseId), body)).data;
+}
+
+export async function archiveBankQuestion(courseId: string, id: string) {
+  await api.delete(`${bankPath(courseId)}/${id}`);
+}
+
+export async function previewBankImport(courseId: string, file: File) {
+  const body = new FormData();
+  body.append('file', file);
+  const response = await api.post<BankImportPreview>(`${bankPath(courseId)}/import/preview`, body);
+  return response.data;
+}
+
+export async function commitBankImport(courseId: string, questions: QuizQuestion[]) {
+  const response = await api.post<{ results: Array<{ id: string; bankQuestionId?: string; duplicate?: boolean; error?: string }> }>(
+    `${bankPath(courseId)}/import/commit`, { questions },
+  );
+  return response.data.results;
+}
+
+export async function uploadQuizImage(courseId: string, file: File, onProgress: (progress: number) => void) {
+  const body = new FormData();
+  body.append('file', file);
+  const response = await api.post<{ imageId: string }>(`${bankPath(courseId)}/images`, body, {
+    onUploadProgress: (event) => { if (event.total) onProgress(Math.round(event.loaded / event.total * 100)); },
+  });
+  return response.data.imageId;
 }

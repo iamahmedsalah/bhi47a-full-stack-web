@@ -884,14 +884,12 @@ describe('Control real replica-set persistence, approval and Grades visibility',
     }
   });
 
-  it('enforces 5+15 coursework, real XLSX preview, atomic commit receipt and repeat commit', async () => {
+  it('records one coursework score and preserves the real XLSX commit receipt on retry', async () => {
     const detail = await open('coursework');
     const preview = await workbook.preview(actor, detail.sheet.id, [
       {
         studentId: String(studentId),
         studentCode: 'SYNTH260001',
-        attendanceMark: 4,
-        quizzesMark: 13,
         score: 17,
         expectedRev: 0,
       },
@@ -917,8 +915,8 @@ describe('Control real replica-set persistence, approval and Grades visibility',
     const view = await workbook.workbook(actor, detail.sheet.id);
     expect(view.rows[0].components.coursework).toMatchObject({
       score: 17,
-      attendanceMark: 4,
-      quizzesMark: 13,
+      attendanceMark: null,
+      quizzesMark: null,
     });
     expect(view.rows[0].result.total).toBeNull();
   });
@@ -1482,6 +1480,31 @@ describe('Control real replica-set persistence, approval and Grades visibility',
     const courseObjectIds = fixtures.map(({ _id }) => _id);
     const courseIds = courseObjectIds.map(String);
     const scope = { ...term, examType: 'midterm' as const, isPublished: true };
+    const addBatchStudent = async () => {
+      const studentId = new Types.ObjectId();
+      await connection.models.CourseRegistration.collection.insertOne({
+        ...term,
+        studentId,
+        courses: ['BATCH-A'],
+        status: 'approved',
+      });
+      await gradeModel.collection.insertOne({
+        ...term,
+        studentId,
+        studentCode: String(studentId),
+        courseId: fixtures[0]._id,
+        courseCode: 'BATCH-A',
+        examType: 'midterm',
+        grade: 19,
+        maxGrade: 30,
+        status: 'present',
+        rev: 1,
+        controlApprovedRev: 1,
+        controlManaged: true,
+      });
+      return studentId;
+    };
+    const removedStudentId = await addBatchStudent();
     const preview = await grades.previewControlRelease(
       { ...scope, courseIds },
       actor,
@@ -1490,6 +1513,15 @@ describe('Control real replica-set persistence, approval and Grades visibility',
       expect.objectContaining({ courseCode: 'BATCH-C', reason: 'unapproved' }),
     ]);
     expect(preview.sheets).toHaveLength(2);
+    expect(
+      preview.sheets.find(({ courseCode }) => courseCode === 'BATCH-A'),
+    ).toMatchObject({
+      publication: {
+        state: 'first',
+        baseline: 'none',
+        changes: { added: 2, changed: 0, removed: 0 },
+      },
+    });
     const ready = { ...scope, courseIds: courseIds.slice(0, 2) };
     const pointers = connection.db!.collection('control_release_pointers');
     const pointerFilter = {
@@ -1515,20 +1547,59 @@ describe('Control real replica-set persistence, approval and Grades visibility',
         isPublished: true,
       }),
     ).toBe(0);
-    await grades.publishSelectedControlReleases(
-      { ...ready, releaseDigests: preview.releaseDigests },
+    const initial = await grades.publishSelectedControlReleases(
+      {
+        ...ready,
+        releaseDigests: preview.releaseDigests,
+        releaseBaselines: Object.fromEntries(
+          fixtures.slice(0, 2).map(({ sheetId }) => [String(sheetId), 'none']),
+        ),
+      },
       actor,
     );
+    expect(initial.published).toHaveLength(2);
     expect(await pointers.countDocuments(pointerFilter)).toBe(2);
     expect(
       await gradeModel.countDocuments({
         courseId: { $in: courseObjectIds },
         isPublished: true,
       }),
-    ).toBe(2);
+    ).toBe(3);
     await connection.models.ControlSheet.updateOne(
       { _id: fixtures[2].sheetId },
       { $set: { workflowState: 'APPROVED' } },
+    );
+    await gradeModel.updateOne(
+      { courseId: fixtures[0]._id, studentId: fixtures[0].studentId },
+      { $set: { grade: 0, status: 'absent', rev: 2, controlApprovedRev: 2 } },
+    );
+    await connection.models.CourseRegistration.collection.deleteOne({
+      ...term,
+      studentId: removedStudentId,
+    });
+    await addBatchStudent();
+    const mixed = await grades.previewControlRelease(
+      { ...scope, courseIds },
+      actor,
+    );
+    expect(mixed.sheets).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          courseCode: 'BATCH-A',
+          publication: expect.objectContaining({
+            state: 'replacement',
+            changes: { added: 1, changed: 1, removed: 1 },
+          }),
+        }),
+        expect.objectContaining({
+          courseCode: 'BATCH-B',
+          publication: expect.objectContaining({ state: 'unchanged' }),
+        }),
+        expect.objectContaining({
+          courseCode: 'BATCH-C',
+          publication: expect.objectContaining({ state: 'first' }),
+        }),
+      ]),
     );
     const remaining = { ...scope, courseIds: courseIds.slice(2) };
     const next = await grades.previewControlRelease(remaining, actor);
@@ -1538,6 +1609,89 @@ describe('Control real replica-set persistence, approval and Grades visibility',
       actor,
     );
     expect(await pointers.countDocuments(pointerFilter)).toBe(3);
+    const firstSheetId = String(fixtures[0].sheetId);
+    const firstRelease = initial.published.find(
+      ({ courseCode }) => courseCode === 'BATCH-A',
+    )!;
+    const firstCourse = { ...scope, courseIds: courseIds.slice(0, 1) };
+    const publishFirst = {
+      ...firstCourse,
+      releaseDigests: { [firstSheetId]: mixed.releaseDigests[firstSheetId] },
+      releaseBaselines: { [firstSheetId]: `active:${firstRelease.releaseId}` },
+    };
+    await grades.publishGrades(
+      { ...scope, courseCode: 'BATCH-A', isPublished: false },
+      actor._id,
+    );
+    await expect(
+      grades.publishSelectedControlReleases(publishFirst, actor),
+    ).rejects.toBeInstanceOf(ConflictException);
+    const withdrawn = await grades.previewControlRelease(firstCourse, actor);
+    expect(withdrawn.sheets[0]).toMatchObject({
+      publication: {
+        state: 'withdrawn',
+        baseline: `withdrawn:${firstRelease.releaseId}`,
+      },
+    });
+    await connection.models.User.collection.insertOne({
+      _id: new Types.ObjectId(reviewer._id),
+      name: reviewer.name,
+      role: 'admin',
+    });
+    const resumed = await grades.publishSelectedControlReleases(
+      {
+        ...publishFirst,
+        releaseDigests: withdrawn.releaseDigests,
+        releaseBaselines: {
+          [firstSheetId]: `withdrawn:${firstRelease.releaseId}`,
+        },
+      },
+      reviewer,
+    );
+    const reactivated = resumed.published[0];
+    expect(reactivated.releaseId).not.toBe(firstRelease.releaseId);
+    expect(reactivated.publishedBy).toBe(reviewer.name);
+    expect(await grades.controlReleaseHistory(firstSheetId)).toMatchObject({
+      activeReleaseId: reactivated.releaseId,
+      releases: expect.arrayContaining([
+        expect.objectContaining({
+          _id: reactivated.releaseId,
+          activatedAt: reactivated.activatedAt,
+          publishedBy: { ar: reviewer.name, en: reviewer.name },
+        }),
+      ]),
+    });
+    await grades.publishGrades(
+      { ...scope, courseCode: 'BATCH-A', isPublished: false },
+      reviewer._id,
+    );
+    const republish = await grades.previewControlRelease(firstCourse, actor);
+    await connection.models.User.collection.insertOne({
+      _id: new Types.ObjectId(actor._id),
+      name: actor.name,
+      role: 'admin',
+    });
+    const repeated = await grades.publishSelectedControlReleases(
+      {
+        ...firstCourse,
+        releaseDigests: republish.releaseDigests,
+        releaseBaselines: {
+          [firstSheetId]: `withdrawn:${reactivated.releaseId}`,
+        },
+      },
+      actor,
+    );
+    expect(repeated.published[0].releaseId).toBe(reactivated.releaseId);
+    expect(await grades.controlReleaseHistory(firstSheetId)).toMatchObject({
+      activeReleaseId: reactivated.releaseId,
+      releases: expect.arrayContaining([
+        expect.objectContaining({
+          _id: reactivated.releaseId,
+          activatedAt: repeated.published[0].activatedAt,
+          publishedBy: { ar: actor.name, en: actor.name },
+        }),
+      ]),
+    });
   });
 
   it.each([true, false])(
@@ -2573,8 +2727,8 @@ describe('Control real replica-set persistence, approval and Grades visibility',
       }),
     );
     expect(courseBook.worksheets).toHaveLength(2);
-    expect(courseBook.worksheets[0].getCell('G2').value).toBe(15);
-    expect(courseBook.worksheets[0].getCell('M2').value).toBe('غير مسدد');
+    expect(courseBook.worksheets[0].getCell('F2').value).toBe(15);
+    expect(courseBook.worksheets[0].getCell('L2').value).toBe('غير مسدد');
     const table = new ExcelJS.Workbook();
     await table.xlsx.load(
       await reports.export(actor, detail.sheet.id, {

@@ -5,6 +5,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslations, useLocale } from 'next-intl';
 import api, { getApiErrorMessage } from '@/lib/api';
 import { useQuizReleaseRefresh } from '@/features/quizzes/use-quiz-release-refresh';
+import { ProtectedQuestionImage } from '@/features/quizzes/components/protected-question-image';
+import { QuizSections } from '@/features/quizzes/components/quiz-sections';
 import { cn } from '@/lib/cn';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -20,7 +22,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { getStudentQuizzesWithTiming, startQuizAttempt, saveQuizDraft, recordQuizExit, submitQuiz, getMyQuizSubmission, getQuizReview, type StudentQuizViewItem, type SubmitQuizResult } from '@/features/quizzes/api';
+import { getStudentQuizzesWithTiming, startQuizAttempt, saveQuizDraft, recordQuizExit, submitQuiz, getMyQuizSubmission, getQuizReview, studentImagePath, type StudentQuizViewItem, type SubmitQuizResult, type TakeQuizResponse } from '@/features/quizzes/api';
 
 /* ─── Existing Excel Uploaded Grades Interfaces ─────────── */
 interface QuizEntry {
@@ -54,27 +56,18 @@ interface TakeQuizModalProps {
 }
 
 interface QuizQuestionsListProps {
-  questions: Array<{
-    id: string;
-    text: string;
-    type?: string;
-    options: string[];
-    points?: number;
-  }>;
+  questions: TakeQuizResponse['questions'];
+  version?: 2;
+  quizId?: string;
   selectedAnswers: Record<string, number>;
   onSelectOption: (questionId: string, optIndex: number) => void;
   isAr: boolean;
 }
 
 interface QuizQuestionItemProps {
-  question: {
-    id: string;
-    text: string;
-    type?: string;
-    options: string[];
-    points?: number;
-  };
-  qIndex: number;
+  question: TakeQuizResponse['questions'][number];
+  displayNumber: string;
+  imagePath?: string;
   selectedOptionIndex: number | undefined;
   onSelectOption: (questionId: string, optIndex: number) => void;
   isAr: boolean;
@@ -82,7 +75,8 @@ interface QuizQuestionItemProps {
 
 const QuizQuestionItem = React.memo(function QuizQuestionItem({
   question,
-  qIndex,
+  displayNumber,
+  imagePath,
   selectedOptionIndex,
   onSelectOption,
   isAr,
@@ -91,9 +85,9 @@ const QuizQuestionItem = React.memo(function QuizQuestionItem({
     <div className="rounded-xl border border-border/70 bg-card/60 p-4 space-y-3">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2">
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/15 text-xs font-bold text-primary">
-            {qIndex + 1}
-          </span>
+          <bdi className="flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-primary/15 px-1 text-xs font-bold text-primary">
+            {displayNumber}
+          </bdi>
           <p className="text-sm font-bold text-foreground leading-snug">
             {question.text}
           </p>
@@ -103,15 +97,18 @@ const QuizQuestionItem = React.memo(function QuizQuestionItem({
         </span>
       </div>
 
-      {/* Options */}
+      {imagePath && <ProtectedQuestionImage path={imagePath} isAr={isAr} />}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
         {(question.options || []).map((opt, optIndex) => {
           const isSelected = selectedOptionIndex === optIndex;
           return (
-            <div
+            <button
               key={optIndex}
+              type="button"
+              aria-pressed={isSelected}
               onClick={() => onSelectOption(question.id, optIndex)}
-              className={`flex items-center gap-2.5 rounded-squircle border p-3 cursor-pointer text-xs transition-all ${
+              className={`flex min-h-11 items-center gap-2.5 rounded-squircle border p-3 text-start text-xs transition-all ${
                 isSelected
                   ? 'border-primary bg-primary/10 text-primary font-semibold shadow-sm'
                   : 'border-border/60 bg-secondary/30 hover:bg-secondary/50 text-foreground'
@@ -127,7 +124,7 @@ const QuizQuestionItem = React.memo(function QuizQuestionItem({
                 {isSelected && <Check className="h-3 w-3" />}
               </div>
               <span>{opt}</span>
-            </div>
+            </button>
           );
         })}
       </div>
@@ -137,22 +134,25 @@ const QuizQuestionItem = React.memo(function QuizQuestionItem({
 
 const QuizQuestionsList = React.memo(function QuizQuestionsList({
   questions,
+  version,
+  quizId,
   selectedAnswers,
   onSelectOption,
   isAr,
 }: QuizQuestionsListProps) {
   return (
     <div className="space-y-4 max-h-[55vh] overflow-y-auto pe-1 text-start">
-      {questions.map((q, qIndex) => (
+      <QuizSections questions={questions} version={version} isAr={isAr} renderQuestion={(q, _index, displayNumber) => (
         <QuizQuestionItem
           key={q.id}
           question={q}
-          qIndex={qIndex}
+          displayNumber={displayNumber}
+          imagePath={q.hasImage && quizId ? studentImagePath(quizId, 'take', q.id) : undefined}
           selectedOptionIndex={selectedAnswers[q.id]}
           onSelectOption={onSelectOption}
           isAr={isAr}
         />
-      ))}
+      )} />
     </div>
   );
 });
@@ -989,6 +989,8 @@ function TakeQuizModal({
             {/* Questions List (Memoized against timer ticks) */}
             <QuizQuestionsList
               questions={quiz?.questions || []}
+              version={quiz?.presentationVersion}
+              quizId={quizId ?? undefined}
               selectedAnswers={selectedAnswers}
               onSelectOption={handleSelectOption}
               isAr={isAr}
@@ -1271,7 +1273,7 @@ function QuizReviewModal({
 
             {/* Questions Review List */}
             <div className="space-y-4">
-              {review.questions.map((q) => {
+              <QuizSections questions={review.questions} version={review.quiz.presentationVersion} isAr={isAr} renderQuestion={(q, _index, number) => {
                 return (
                   <div
                     key={q.id}
@@ -1279,9 +1281,9 @@ function QuizReviewModal({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary/20 text-xs font-bold font-mono text-primary">
-                          {q.index}
-                        </span>
+                        <bdi className="flex min-h-6 min-w-6 items-center justify-center rounded-full bg-primary/20 px-1 text-xs font-bold font-mono text-primary">
+                          {number}
+                        </bdi>
                         <span className="text-xs font-mono text-muted-foreground">
                           ({q.points} {isAr ? 'درجة' : 'marks'})
                         </span>
@@ -1379,6 +1381,8 @@ function QuizReviewModal({
                       })}
                     </div>
 
+                    {q.hasImage && <ProtectedQuestionImage path={studentImagePath(review.quiz.id, 'review', q.id)} isAr={isAr} />}
+
                     {/* Explanation */}
                     {q.explanation && (
                       <div className="rounded-xl border border-teal-500/25 bg-teal-500/10 p-3 text-xs text-teal-200/90 space-y-1">
@@ -1391,7 +1395,7 @@ function QuizReviewModal({
                     )}
                   </div>
                 );
-              })}
+              }} />
             </div>
 
             {/* Footer */}

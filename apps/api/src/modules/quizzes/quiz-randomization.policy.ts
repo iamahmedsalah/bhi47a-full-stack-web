@@ -1,13 +1,23 @@
 import { BadRequestException } from '@nestjs/common';
 import { randomInt } from 'node:crypto';
 import type { Quiz, QuizQuestion } from './schemas/quiz.schema';
+import {
+  questionContentHash,
+  questionValidationError,
+} from './quiz-question.policy';
 
 type Settings = Pick<
   Quiz,
-  'questions' | 'randomizeQuestions' | 'mcqCount' | 'trueFalseCount'
+  | 'questions'
+  | 'randomizeQuestions'
+  | 'mcqCount'
+  | 'trueFalseCount'
+  | 'presentationVersion'
+  | 'deliveryQuotas'
 >;
 
 export function validateRandomization(quiz: Settings): number {
+  if (quiz.presentationVersion === 2) return validateV2Paper(quiz);
   const questions = quiz.questions ?? [];
   if (!quiz.randomizeQuestions)
     return questions.reduce((sum, q) => sum + q.points, 0);
@@ -55,6 +65,96 @@ export function validateRandomization(quiz: Settings): number {
   return marks;
 }
 
+export function v2PaperMarks(quiz: Settings): number {
+  const units = quiz.randomizeQuestions
+    ? (quiz.deliveryQuotas ?? []).reduce(
+        (sum, quota) => sum + quota.count * markUnits(quota.points),
+        0,
+      )
+    : quiz.questions.reduce(
+        (sum, question) => sum + markUnits(question.points),
+        0,
+      );
+  return units / 4;
+}
+
+export function markUnits(marks: number): number {
+  return Math.round(marks * 4);
+}
+
+function bucketKey(type: QuizQuestion['type'], points: number): string {
+  return `${type}:${markUnits(points)}`;
+}
+
+function questionPools(questions: QuizQuestion[]) {
+  const pools = new Map<string, QuizQuestion[]>();
+  for (const question of questions) {
+    const key = bucketKey(question.type, question.points);
+    const pool = pools.get(key) ?? [];
+    pool.push(question);
+    pools.set(key, pool);
+  }
+  return pools;
+}
+
+function validateV2Paper(quiz: Settings): number {
+  if (quiz.questions.length > 500)
+    throw new BadRequestException(
+      'At most 500 questions may be stored in a quiz pool',
+    );
+  const ids = new Set<string>();
+  const hashes = new Set<string>();
+  for (const [index, question] of quiz.questions.entries()) {
+    const error = questionValidationError(question);
+    if (error) throw new BadRequestException(`Question ${index + 1}: ${error}`);
+    const hash = questionContentHash(question);
+    if (ids.has(question.id) || hashes.has(hash))
+      throw new BadRequestException(
+        'Remove duplicate questions before publishing',
+      );
+    ids.add(question.id);
+    hashes.add(hash);
+  }
+  const quotas = quiz.randomizeQuestions
+    ? (quiz.deliveryQuotas ?? [])
+    : [...questionPools(quiz.questions).values()].map((pool) => ({
+        type: pool[0].type,
+        points: pool[0].points,
+        count: pool.length,
+      }));
+  const pools = questionPools(quiz.questions);
+  const used = new Set<string>();
+  const counts = { mcq: 0, true_false: 0 };
+  for (const quota of quotas) {
+    const key = bucketKey(quota.type, quota.points);
+    if (
+      used.has(key) ||
+      !Number.isInteger(quota.count) ||
+      quota.count < 0 ||
+      ![1, 0.5, 0.25].includes(quota.points) ||
+      !['mcq', 'true_false'].includes(quota.type)
+    )
+      throw new BadRequestException('Invalid delivery quota');
+    used.add(key);
+    if (quota.count > (pools.get(key)?.length ?? 0)) {
+      throw new BadRequestException(
+        `Not enough ${quota.type} questions worth ${quota.points} marks`,
+      );
+    }
+    counts[quota.type] += quota.count;
+  }
+  if (
+    !counts.mcq ||
+    !counts.true_false ||
+    counts.mcq + counts.true_false > 50
+  ) {
+    throw new BadRequestException(
+      'Deliver 2–50 questions with at least one question of each type',
+    );
+  }
+  return v2PaperMarks(quiz);
+}
+
 function shuffled<T>(items: T[]): T[] {
   const result = [...items];
   for (let i = result.length - 1; i > 0; i--) {
@@ -67,6 +167,26 @@ function shuffled<T>(items: T[]): T[] {
 export function selectAttemptQuestions(
   quiz: Settings,
 ): QuizQuestion[] | undefined {
+  if (quiz.presentationVersion === 2) {
+    // The published definition is validated at publication; preserve the chosen order here.
+    const pools = quiz.randomizeQuestions
+      ? questionPools(quiz.questions)
+      : undefined;
+    return (['mcq', 'true_false'] as const).flatMap((type) => {
+      if (!pools)
+        return quiz.questions.filter((question) => question.type === type);
+      return shuffled(
+        (quiz.deliveryQuotas ?? [])
+          .filter((quota) => quota.type === type)
+          .flatMap((quota) =>
+            shuffled(pools.get(bucketKey(type, quota.points)) ?? []).slice(
+              0,
+              quota.count,
+            ),
+          ),
+      );
+    });
+  }
   if (!quiz.randomizeQuestions) return undefined;
   validateRandomization(quiz);
   return shuffled([

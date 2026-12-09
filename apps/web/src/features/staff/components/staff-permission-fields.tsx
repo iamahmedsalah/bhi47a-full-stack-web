@@ -2,14 +2,11 @@
 import React from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
-  CONTROL_OFFICER_UNSCOPED_PERMISSIONS,
-  CONTROL_OFFICER_REMOVED_PERMISSIONS,
-  isControlStaff,
+  PERMISSIONS,
   STAFF_ASSIGNABLE_PERMISSIONS,
   STAFF_TYPE_VALUES,
   STAFF_TYPE_DEFAULT_PERMISSIONS,
   type Permission,
-  type StaffType,
 } from "@student-portal/shared";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -78,16 +75,50 @@ const GROUP_ICONS: Record<string, React.ReactNode> = {
   control: <FileSpreadsheet className="h-3.5 w-3.5 text-primary shrink-0" />,
 };
 
+function PermissionPresetCard({
+  title,
+  description,
+  applied,
+  disabled,
+  onApply,
+}: {
+  title: string;
+  description: string;
+  applied: boolean;
+  disabled: boolean;
+  onApply: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={applied}
+      disabled={disabled}
+      onClick={onApply}
+      className={`flex min-h-12 flex-col items-start gap-1 rounded-squircle border px-3 py-2 text-start transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60 ${
+        applied
+          ? "border-primary bg-primary/15 shadow-xs"
+          : "border-border/70 bg-background/60 hover:border-primary/40 hover:bg-primary/5"
+      }`}
+    >
+      <span className="text-xs font-bold text-foreground">{title}</span>
+      <span className="text-[11px] leading-snug text-muted-foreground">{description}</span>
+    </button>
+  );
+}
+
+function matchesPreset(selected: readonly Permission[], preset: readonly Permission[]) {
+  return selected.length === preset.length &&
+    preset.every((permission) => selected.includes(permission));
+}
+
 export function StaffPermissionFields({
   value,
   onChange,
   disabled = false,
-  currentStaffType,
 }: {
   value: Permission[];
   onChange: (value: Permission[]) => void;
   disabled?: boolean;
-  currentStaffType?: StaffType;
 }) {
   const t = useTranslations("staff");
   const locale = useLocale();
@@ -95,11 +126,8 @@ export function StaffPermissionFields({
   const [section, setSection] = React.useState("all");
   const [selection, setSelection] = React.useState("all");
   const query = search.trim().toLocaleLowerCase(locale).normalize("NFKC");
-  const isAssignable = (permission: Permission) => !isControlStaff(currentStaffType) ||
-    (!CONTROL_OFFICER_UNSCOPED_PERMISSIONS.includes(permission) &&
-      (currentStaffType !== "control" ||
-        !CONTROL_OFFICER_REMOVED_PERMISSIONS.some((restricted) => restricted === permission)));
-  const update = (permissions: Permission[]) => onChange(permissions.filter(isAssignable));
+  const update = onChange;
+  const scopeAll = PERMISSIONS.CONTROL_SCOPE_ALL;
   const visibleGroups = STAFF_PERMISSION_GROUPS.filter(
     (group) => section === "all" || group.key === section,
   )
@@ -113,7 +141,7 @@ export function StaffPermissionFields({
             : !value.includes(permission));
         const text = `${t(`permissions.groups.${group.key}`)} ${t(`permissions.labels.${permission.replaceAll(".", "_")}`)} ${permission}`;
         return (
-          isAssignable(permission) && matchesSelection &&
+          matchesSelection &&
           text.toLocaleLowerCase(locale).normalize("NFKC").includes(query)
         );
       }),
@@ -148,7 +176,9 @@ export function StaffPermissionFields({
               variant="outline"
               disabled={disabled}
               className="h-6 rounded-squircle px-2 text-[11px]"
-              onClick={() => update([...STAFF_ASSIGNABLE_PERMISSIONS])}
+              onClick={() => update(STAFF_ASSIGNABLE_PERMISSIONS.filter(
+                (permission) => permission !== scopeAll || value.includes(scopeAll),
+              ))}
             >
               {t("permissions.selectAll")}
             </Button>
@@ -165,27 +195,19 @@ export function StaffPermissionFields({
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-1.5 pt-1">
+        <p className="text-xs text-muted-foreground">{t("permissions.presetHelp")}</p>
+        <div className="grid gap-1.5 sm:grid-cols-2">
           {STAFF_TYPE_VALUES.map((type) => {
-            const isCurrent = currentStaffType === type;
+            const preset = STAFF_TYPE_DEFAULT_PERMISSIONS[type];
             return (
-              <Button
+              <PermissionPresetCard
                 key={type}
-                type="button"
-                size="sm"
+                title={t(`types.${type}`)}
+                description={t(`permissions.jobPresets.${type}`)}
                 disabled={disabled}
-                variant={isCurrent ? "default" : "secondary"}
-                className={`h-7 rounded-squircle text-xs transition-all cursor-pointer ${
-                  isCurrent
-                    ? "bg-primary text-primary-foreground font-semibold shadow-xs"
-                    : "hover:border-primary/40"
-                }`}
-                onClick={() =>
-                  update([...STAFF_TYPE_DEFAULT_PERMISSIONS[type]])
-                }
-              >
-                {t(`types.${type}`)}
-              </Button>
+                applied={matchesPreset(value, preset)}
+                onApply={() => update([...preset])}
+              />
             );
           })}
         </div>
@@ -250,9 +272,10 @@ export function StaffPermissionFields({
           const groupCount = group.permissions.filter((p) =>
             value.includes(p),
           ).length;
-          const allChecked =
-            groupCount === group.permissions.length &&
-            group.permissions.length > 0;
+          const bulkPermissions: readonly Permission[] = group.permissions.filter(
+            (permission) => permission !== scopeAll,
+          );
+          const allChecked = bulkPermissions.every((permission) => value.includes(permission));
 
           return (
             <div
@@ -271,19 +294,17 @@ export function StaffPermissionFields({
                 </h3>
                 <button
                   type="button"
-                  disabled={disabled}
+                  disabled={disabled || bulkPermissions.length === 0}
                   onClick={() => {
                     if (allChecked) {
                       update(
                         value.filter(
                           (p) =>
-                            !group.permissions.some(
-                              (permission) => permission === p,
-                            ),
+                            !bulkPermissions.includes(p),
                         ),
                       );
                     } else {
-                      const next = new Set([...value, ...group.permissions]);
+                      const next = new Set([...value, ...bulkPermissions]);
                       update(Array.from(next));
                     }
                   }}
@@ -316,42 +337,22 @@ export function StaffPermissionFields({
                             (g) => g.key === "control",
                           )?.permissions ?? [];
                         const selectedControlPerms = value.filter((p) =>
-                          allControlPerms.includes(p),
+                          allControlPerms.includes(p) && p !== scopeAll,
                         );
-                        const isExactMatch =
-                          selectedControlPerms.length ===
-                            preset.permissions.length &&
-                          preset.permissions.every((p) =>
-                            selectedControlPerms.includes(p),
-                          );
                         return (
-                          <button
+                          <PermissionPresetCard
                             key={preset.key}
-                            type="button"
+                            title={locale === "ar" ? preset.labelAr : preset.labelEn}
+                            description={locale === "ar" ? preset.descriptionAr : preset.descriptionEn}
                             disabled={disabled}
-                            onClick={() => {
+                            applied={matchesPreset(selectedControlPerms, preset.permissions)}
+                            onApply={() => {
                               const nonControl = value.filter(
-                                (p) => !allControlPerms.includes(p),
+                                (p) => p === scopeAll || !allControlPerms.includes(p),
                               );
                               update([...nonControl, ...preset.permissions]);
                             }}
-                            className={`flex flex-col items-start gap-0.5 rounded-squircle border p-2 text-start transition-all cursor-pointer ${
-                              isExactMatch
-                                ? "border-primary bg-primary/15 text-foreground shadow-xs"
-                                : "border-border/70 bg-background/60 hover:border-primary/40 hover:bg-primary/5"
-                            }`}
-                          >
-                            <span className="text-xs font-bold text-foreground">
-                              {locale === "ar"
-                                ? preset.labelAr
-                                : preset.labelEn}
-                            </span>
-                            <span className="text-[10px] text-muted-foreground leading-snug">
-                              {locale === "ar"
-                                ? preset.descriptionAr
-                                : preset.descriptionEn}
-                            </span>
-                          </button>
+                          />
                         );
                       })}
                     </div>

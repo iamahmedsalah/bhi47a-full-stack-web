@@ -76,7 +76,75 @@ export interface ReleasePreview {
   digest: string;
   count: number;
   activeReleaseId: string | null;
+  previousReleaseId: string | null;
 }
+
+function studentReleaseValues(
+  release: Pick<Release, 'marks' | 'results' | 'scope'>,
+) {
+  const values = new Map<string, Map<string, string>>();
+  const add = (studentId: Types.ObjectId, key: string, value: unknown) => {
+    const id = String(studentId);
+    const student = values.get(id) ?? new Map<string, string>();
+    student.set(key, JSON.stringify(value));
+    values.set(id, student);
+  };
+  for (const mark of release.marks) {
+    if (release.scope.component === 'final' && mark.examType === 'coursework')
+      continue;
+    add(mark.studentId, mark.examType, [
+      mark.grade,
+      mark.maxGrade,
+      mark.status ?? 'present',
+    ]);
+  }
+  for (const { studentId, result } of release.results) {
+    add(studentId, 'officialResult', [
+      result.official,
+      result.withheld,
+      result.incomplete,
+      result.total,
+      result.totalMax,
+      result.percentage,
+      result.letterGrade,
+      result.passed,
+    ]);
+  }
+  return values;
+}
+
+function compareReleaseStudents(
+  preview: ReleasePreview,
+  previous: Release | null,
+) {
+  if (!previous) return { added: preview.count, changed: 0, removed: 0 };
+  const before = studentReleaseValues(previous);
+  const after = studentReleaseValues(preview);
+  const changes = { added: 0, changed: 0, removed: 0 };
+  for (const [id, values] of after) {
+    const prior = before.get(id);
+    if (!prior) {
+      changes.added++;
+    } else if (
+      values.size !== prior.size ||
+      [...values].some(([key, value]) => prior.get(key) !== value)
+    ) {
+      changes.changed++;
+    }
+  }
+  for (const id of before.keys()) {
+    if (!after.has(id)) changes.removed++;
+  }
+  return changes;
+}
+
+function releaseBaseline(preview: ReleasePreview) {
+  if (preview.activeReleaseId) return `active:${preview.activeReleaseId}`;
+  if (preview.previousReleaseId)
+    return `withdrawn:${preview.previousReleaseId}`;
+  return 'none';
+}
+
 const hash = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -504,6 +572,31 @@ export class ControlReleaseStore {
       digest,
       count: releasedRoster.length,
       activeReleaseId: pointer?.active ? String(pointer.releaseId) : null,
+      previousReleaseId: pointer ? String(pointer.releaseId) : null,
+    };
+  }
+
+  async describePublication(sheetId: Types.ObjectId, preview: ReleasePreview) {
+    const previous = preview.previousReleaseId
+      ? await this.releases.findOne({
+          _id: new Types.ObjectId(preview.previousReleaseId),
+          sheetId,
+        })
+      : null;
+    const state = !preview.previousReleaseId
+      ? ('first' as const)
+      : !preview.activeReleaseId
+        ? ('withdrawn' as const)
+        : previous?.digest === preview.digest
+          ? ('unchanged' as const)
+          : ('replacement' as const);
+    return {
+      state,
+      baseline: releaseBaseline(preview),
+      previous: preview.previousReleaseId
+        ? { id: preview.previousReleaseId }
+        : null,
+      changes: compareReleaseStudents(preview, previous),
     };
   }
 
@@ -513,9 +606,24 @@ export class ControlReleaseStore {
     session: ClientSession,
     expectedDigest?: string,
     notifyStudentIds?: string[],
+    expectedBaseline?: string,
   ): Promise<Release> {
     const preview = await this.preview(sheet, session);
-    if (expectedDigest && expectedDigest !== preview.digest)
+    if (
+      (expectedDigest && expectedDigest !== preview.digest) ||
+      (expectedBaseline !== undefined &&
+        expectedBaseline !== releaseBaseline(preview))
+    )
+      throw new ConflictException('Release preview changed; preview again');
+    let release = await this.releases.findOne(
+      { sheetId: sheet._id, digest: preview.digest },
+      { session },
+    );
+    if (
+      expectedBaseline !== undefined &&
+      release &&
+      preview.activeReleaseId === String(release._id)
+    )
       throw new ConflictException('Release preview changed; preview again');
     // Touch every contributing sheet to serialize against reopen, edit and approval.
     await this.db.collection(this.names.sheets).updateMany(
@@ -546,10 +654,6 @@ export class ControlReleaseStore {
         $inc: { releaseRevision: 1 },
       },
       { upsert: true, session },
-    );
-    let release = await this.releases.findOne(
-      { sheetId: sheet._id, digest: preview.digest },
-      { session },
     );
     if (!release) {
       release = {

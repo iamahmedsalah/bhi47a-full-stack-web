@@ -10,6 +10,7 @@ export interface ControlEntry {
   rev: number;
   isPublished: boolean | null;
   isApproved?: boolean;
+  canReenter?: boolean;
   updatedAt: string | null;
 }
 
@@ -54,4 +55,9 @@ export function toControlEntry(
       : {}),
     updatedAt: doc.updatedAt ? doc.updatedAt.toISOString() : null,
   };
+}
+
+/** Keep only the numeric entry and the capability needed to edit a partial row. */
+export function numericControlEntry<T extends ControlEntry>(entry: T): T {
+  return { ...entry, status: entry.score === null ? null : 'present' };
 }

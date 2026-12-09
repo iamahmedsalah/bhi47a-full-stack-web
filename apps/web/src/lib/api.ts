@@ -880,6 +880,14 @@ const CONTROL_VALIDATION_MESSAGES: Record<string, { ar: string; en: string }> = 
   'Consolidated reports require all-course scope': { ar: 'التقرير المجمع يتطلب صلاحية الوصول لجميع المقررات. يمكنك تنزيل تقرير المادة ضمن نطاقك.', en: 'Consolidated reports require all-course scope. You can download an authorized course report instead.' },
   'Report requires between 1 and 100 level courses': { ar: 'لا توجد مواد مناسبة للمستوى والترم، أو تجاوز عدد المواد 100. راجع إعدادات المقررات.', en: 'No matching level/term courses were found, or the 100-course report limit was exceeded. Check course settings.' },
   'Maximum 10000 students per report': { ar: 'التقرير يدعم حتى 10000 طالب. راجع نطاق المستوى قبل إعادة المحاولة.', en: 'Reports support up to 10,000 students. Check the selected level scope before retrying.' },
+  CONTROL_NUMERIC_TEMPLATE_REQUIRED: {
+    ar: 'نزّل قالب الرصد الحالي من الكشف ثم أعد رفع الملف. القالب الجديد فيه عمود واحد للدرجة.',
+    en: 'Download the current template from this sheet and upload it again. The current template has one mark column.',
+  },
+  'This sheet only accepts numeric grades': {
+    ar: 'هذا الكشف يقبل درجات رقمية فقط',
+    en: 'This sheet only accepts numeric grades',
+  },
   CONTROL_IMPORT_EMPTY: {
     ar: 'الملف لا يحتوي على صفوف طلاب. قد يكون كشف الدرجات الناقصة فارغًا لأن الرصد مكتمل. نزّل الكشف الكامل، وعدّل الدرجة في ورقة الرصد ثم أعد رفعه.',
     en: 'This file has no student rows. A missing-grades export can be empty when entry is complete. Download the full workbook, edit its entry worksheet, then upload again.',

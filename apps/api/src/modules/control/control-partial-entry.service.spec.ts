@@ -587,6 +587,12 @@ describe('ControlPartialEntryService & Coexistence', () => {
       PERMISSIONS.CONTROL_SHEETS_APPROVE_OWN,
     ]);
     head.staffType = 'control_head';
+    await expect(
+      h.partialService.openPartial(head, String(sheetId), {
+        studentIds: [],
+        expectedRevision: 3,
+      }),
+    ).rejects.toThrow('CONTROL_PARTIAL_SELECTION_REQUIRED');
     await h.partialService.openPartial(head, String(sheetId), {
       studentIds: [String(unenteredStudentId)],
       expectedRevision: 3,
@@ -876,6 +882,33 @@ describe('ControlPartialEntryService & Coexistence', () => {
     );
   });
 
+  it('lets a faculty member record a numeric make-up for a selected absent student', async () => {
+    const h = buildHarness({ activePointer: true });
+    const studentId = String(zeroScoreStudentId);
+    const opener = makeStaff(controlHeadId, [], 'admin');
+    const teacher = makeStaff(new Types.ObjectId().toString(), [
+      PERMISSIONS.CONTROL_GRADES_ENTER,
+    ]);
+    teacher.staffType = 'doctor';
+    Object.assign(h.gradesMap.get(studentId)!, { status: 'absent' });
+    await h.partialService.openPartial(opener, String(sheetId), {
+      studentIds: [studentId],
+      expectedRevision: 3,
+    });
+    await expect(
+      h.gradesService.applyChanges(teacher, String(sheetId), {
+        expectedSchemeVersion: 1,
+        changes: [
+          { studentId, score: 19, expectedRev: 1, opId: 'faculty-makeup' },
+        ],
+      }),
+    ).resolves.toMatchObject({ summary: { ok: 1 } });
+    expect(h.gradesMap.get(studentId)).toMatchObject({
+      status: 'present',
+      grade: 19,
+    });
+  });
+
   it('allows a midterm make-up for an absent student and locks entry for the original sender during review', async () => {
     const h = buildHarness({ activePointer: true });
     const absentId = String(zeroScoreStudentId);
@@ -888,6 +921,7 @@ describe('ControlPartialEntryService & Coexistence', () => {
     const reviewer = makeStaff(new Types.ObjectId().toString(), [
       PERMISSIONS.CONTROL_SHEETS_SUBMIT_APPROVAL,
       PERMISSIONS.CONTROL_GRADES_REVIEW_EDIT,
+      PERMISSIONS.CONTROL_STATES_MANAGE,
     ]);
     Object.assign(h.gradesMap.get(absentId)!, { status: 'absent' });
     const { candidates } = await h.partialService.listCandidates(

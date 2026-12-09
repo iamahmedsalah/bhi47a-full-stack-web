@@ -156,13 +156,16 @@ function fixture() {
 }
 
 describe('historical publication', () => {
-  it('requires a separately delegable historical publication permission', () => {
+  it('requires historical publication and explicit institute-wide scope', () => {
     expect(
       Reflect.getMetadata('roles', HistoricalPublicationController),
     ).toEqual(['admin', 'staff']);
     expect(
       Reflect.getMetadata('permissions', HistoricalPublicationController),
-    ).toEqual([PERMISSIONS.GRADES_HISTORICAL_PUBLISH]);
+    ).toEqual([
+      PERMISSIONS.GRADES_HISTORICAL_PUBLISH,
+      PERMISSIONS.CONTROL_SCOPE_ALL,
+    ]);
   });
 
   it('rejects broad scopes and missing confirmation evidence at DTO validation', async () => {

@@ -13,7 +13,6 @@ import {
   CONTROL_PARTIAL_REENTRY_STATUSES,
   CONTROL_SCORELESS_STATES,
   PERMISSIONS,
-  computeCoursework,
   validateMark,
 } from '@student-portal/shared';
 import type { AuthenticatedUser } from '../../auth/types/authenticated-request';
@@ -235,6 +234,8 @@ export class ControlPartialEntryService {
     const resolvedId = String(targetSheet._id);
 
     const uniqueStudentIds = [...new Set(dto.studentIds.map(String))];
+    if (!uniqueStudentIds.length)
+      throw new BadRequestException('CONTROL_PARTIAL_SELECTION_REQUIRED');
     const session = await this.sheetModel.db.startSession();
     try {
       await session.withTransaction(async () => {
@@ -338,12 +339,6 @@ export class ControlPartialEntryService {
             return !existing || canReenterStatus(existing.status, allowExcused);
           })
           .sort();
-        if (uniqueStudentIds.length === 0 && deferredStudentIds.length === 0) {
-          throw new BadRequestException(
-            'يجب اختيار طالب أو وجود طالب غير مرصود له في انتظار رفع الحجب',
-          );
-        }
-
         const sanitizedStudentReasons: Record<string, string> = {};
         if (dto.studentReasons) {
           for (const sid of uniqueStudentIds) {
@@ -681,23 +676,6 @@ export class ControlPartialEntryService {
         },
       });
     }
-    if (
-      sheet.component === 'coursework' &&
-      docs.some(
-        (doc) =>
-          !doc.carriedFrom &&
-          !SCORELESS.includes(doc.status) &&
-          (computeCoursework(
-            doc.attendanceMark as number,
-            doc.quizzesMark as number,
-          ) !== doc.grade ||
-            (doc.attendanceMark ?? 0) > scheme.courseworkAttendanceMax ||
-            (doc.quizzesMark ?? 0) > scheme.courseworkQuizzesMax),
-      )
-    ) {
-      throw new ConflictException('COURSEWORK_BREAKDOWN_REQUIRED');
-    }
-
     return { docs, allDocs, schemeVersion: scheme.version };
   }
 
@@ -716,7 +694,11 @@ export class ControlPartialEntryService {
     );
     const { sheet: targetSheet, course } =
       await this.sheets.requireSheetInScope(user, sheetId);
-    await this.access.assertCourseGradeWrite(user, targetSheet.courseId);
+    await this.access.assertCourseGradeWrite(
+      user,
+      targetSheet.courseId,
+      targetSheet,
+    );
     const resolvedId = String(targetSheet._id);
     const nextPhase = forApproval ? 'PENDING_APPROVAL' : 'IN_REVIEW';
 

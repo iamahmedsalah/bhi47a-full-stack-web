@@ -29,6 +29,7 @@ import {
   ShieldCheck,
   FileSpreadsheet,
 } from "lucide-react";
+import { getGradeAccess } from "@/features/grades/access";
 import { useAuth } from "@/providers/auth-provider";
 import { cn } from "@/lib/cn";
 import { useUIStore } from "@/store/ui-store";
@@ -116,7 +117,6 @@ export default function AdminSidebar() {
       key: "grades",
       href: `/${locale}/admin/grades`,
       icon: <Award className="h-5 w-5" />,
-      permission: PERMISSIONS.GRADES_READ,
     },
     {
       key: "control",
@@ -224,30 +224,7 @@ export default function AdminSidebar() {
     if (user?.role === "admin") return true;
     if (item.adminOnly) return false;
 
-    // Exam schedules management is strictly administrative (hide from doctor, TA, accountant)
-    const staffType = user?.staffType;
-    const isAcademicOrFinanceStaff =
-      user?.role === "staff" &&
-      [
-        "doctor",
-        "teaching_assistant",
-        "assistant_lecturer",
-        "ta",
-        "accountant",
-      ].includes(staffType || "");
-    if (isAcademicOrFinanceStaff && item.key === "examSchedules") {
-      return false;
-    }
-
-    // Doctor specific visibility rules:
-    // - Hide grades, academicEmails, and generic uploads
-    // - Keep students, courses, quizzes, attendance, complaints, control (when granted)
-    const isDoctor = user?.role === "staff" && staffType === "doctor";
-    if (isDoctor) {
-      if (item.key === "grades" || item.key === "academicEmails" || item.key === "uploads") {
-        return false;
-      }
-    }
+    if (item.key === "grades") return getGradeAccess(user).canOpen;
 
     if (item.permissions) {
       return item.permissions.some((p) => user?.permissions?.includes(p));

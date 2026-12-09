@@ -101,7 +101,7 @@ export class ControlAttemptsService {
     this.access.assertPermission(user, PERMISSIONS.CONTROL_GRADES_ENTER);
     this.access.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_REVIEW);
     const { sheet } = await this.sheets.requireSheetInScope(user, sheetId);
-    await this.access.assertCourseGradeWrite(user, sheet.courseId);
+    await this.access.assertCourseGradeWrite(user, sheet.courseId, sheet);
     const session = await this.grades.db.startSession();
     try {
       await session.withTransaction(async () => {
@@ -200,7 +200,7 @@ export class ControlAttemptsService {
     this.access.assertPermission(user, PERMISSIONS.CONTROL_GRADES_ENTER);
     this.access.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_REVIEW);
     const { sheet } = await this.sheets.requireSheetInScope(user, sheetId);
-    await this.access.assertCourseGradeWrite(user, sheet.courseId);
+    await this.access.assertCourseGradeWrite(user, sheet.courseId, sheet);
     if (sheet.semester !== 'summer') throw attemptConflict('IC_SUMMER_ONLY');
     const source = (await this.store.preview(sheet)).icSources.find((row) =>
       row.source.marks.some(
@@ -223,10 +223,7 @@ export class ControlAttemptsService {
           (!(CONTROL_SCORELESS_STATES as readonly string[]).includes(
             mark.status,
           ) &&
-            Boolean(validateMark(mark.grade, rule))) ||
-          (mark.component === 'coursework' &&
-            ((mark.attendanceMark ?? 0) > scheme.courseworkAttendanceMax ||
-              (mark.quizzesMark ?? 0) > scheme.courseworkQuizzesMax))
+            Boolean(validateMark(mark.grade, rule)))
         );
       })
     )

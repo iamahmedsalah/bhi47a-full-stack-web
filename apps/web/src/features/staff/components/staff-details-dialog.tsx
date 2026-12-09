@@ -58,7 +58,10 @@ interface Props {
   onEdit?: (staff: StaffMember) => void;
   onPermissions?: (staff: StaffMember) => void;
   onResetPassword?: (staff: StaffMember) => void;
+  initialTab?: StaffDetailsTab;
 }
+
+export type StaffDetailsTab = 'overview' | 'courses' | 'permissions';
 
 export function StaffDetailsDialog({
   staff,
@@ -67,12 +70,13 @@ export function StaffDetailsDialog({
   onEdit,
   onPermissions,
   onResetPassword,
+  initialTab = 'overview',
 }: Props) {
   const t = useTranslations('staff');
   const locale = useLocale();
   const isAr = locale === 'ar';
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'courses' | 'permissions'>('overview');
+  const [activeTab, setActiveTab] = useState<StaffDetailsTab>(initialTab);
 
   const coursesQuery = useStaffCourses(staff?._id);
   const gradeEntryCoursesQuery = useStaffGradeEntryCourses(
@@ -141,26 +145,27 @@ export function StaffDetailsDialog({
 
   const courses = coursesQuery.data ?? [];
   const schedules = schedulesQuery.data ?? [];
+  const grantedPermissions = staff.permissions;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl rounded-2xl border border-white/10 bg-card/95 p-6 shadow-2xl backdrop-blur-xl max-h-[90vh] flex flex-col overflow-hidden">
         <DialogHeader className="border-b border-border/70 pb-4 text-start">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5">
+            <div className="flex min-w-0 items-start gap-3.5">
               <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-500/20 to-teal-700/30 font-bold text-teal-600 dark:text-teal-400 text-lg border border-teal-500/30 shadow-inner">
                 {getInitials(getCleanStaffName(staff, locale))}
               </div>
-              <div className="space-y-1 text-start">
+              <div className="min-w-0 space-y-1 text-start">
                 <DialogTitle className="flex flex-wrap items-center gap-2 text-xl font-bold text-foreground">
-                  <span>{formatStaffDisplayName(staff, locale)}</span>
+                  <span className="min-w-0 wrap-anywhere">{formatStaffDisplayName(staff, locale)}</span>
                   {isAr && staff.nameAr && staff.name !== staff.nameAr && (
-                    <span className="text-xs font-normal text-muted-foreground/80 font-sans" dir="ltr">
+                    <span className="min-w-0 font-sans text-xs font-normal wrap-anywhere text-muted-foreground/80" dir="ltr">
                       ({formatStaffDisplayName({ ...staff, nameAr: undefined }, 'en')})
                     </span>
                   )}
                   {!isAr && staff.nameAr && (
-                    <span className="text-xs font-normal text-muted-foreground/80 font-sans" dir="rtl">
+                    <span className="min-w-0 font-sans text-xs font-normal wrap-anywhere text-muted-foreground/80" dir="rtl">
                       ({formatStaffDisplayName(staff, 'ar')})
                     </span>
                   )}
@@ -242,9 +247,11 @@ export function StaffDetailsDialog({
             >
               <Shield className="h-3.5 w-3.5" />
               <span>{t('details.permissions')}</span>
-              <span className="rounded-full bg-muted text-muted-foreground px-1.5 py-0.2 text-[10px]">
-                {staff.permissions?.length ?? 0}
-              </span>
+              {staff.role === 'staff' && (
+                <span className="rounded-full bg-muted text-muted-foreground px-1.5 py-0.2 text-[10px]">
+                  {grantedPermissions.length}
+                </span>
+              )}
             </button>
           </div>
         </DialogHeader>
@@ -562,57 +569,31 @@ export function StaffDetailsDialog({
                     </span>
                     <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary">
                       {t('details.activePermissions', {
-                        count: staff.permissions?.length ?? 0,
+                        count: grantedPermissions.length,
                         total: STAFF_ASSIGNABLE_PERMISSIONS.length,
                       })}
                     </span>
                   </div>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {STAFF_ASSIGNABLE_PERMISSIONS.map((perm) => {
-                      const isEnabled = staff.permissions?.includes(perm);
-                      const keySuffix = perm.replaceAll('.', '_');
-                      const labelKey = `permissions.labels.${keySuffix}` as Parameters<typeof t>[0];
-                      let localizedLabel: string = perm;
-                      try {
-                        localizedLabel = t(labelKey);
-                      } catch {
-                        localizedLabel = perm;
-                      }
-
-                      return (
-                        <div
-                          key={perm}
-                          onClick={() => {
-                            if (onPermissions && staff.role !== 'admin') {
-                              onPermissions(staff);
-                            }
-                          }}
-                          className={`flex items-start gap-2.5 rounded-xl border p-2.5 text-xs transition-all ${
-                            onPermissions && staff.role !== 'admin'
-                              ? 'cursor-pointer hover:border-primary/60 hover:bg-primary/5'
-                              : ''
-                          } ${
-                            isEnabled
-                              ? 'border-primary/40 bg-primary/10 text-foreground'
-                              : 'border-border/40 bg-background/30 text-muted-foreground opacity-50'
-                          }`}
-                          title={onPermissions && staff.role !== 'admin' ? (isAr ? 'اضغط لتعديل الصلاحيات' : 'Click to manage permissions') : undefined}
-                        >
-                          {isEnabled ? (
-                            <CheckCircle2 className="h-4 w-4 shrink-0 text-primary mt-0.5" />
-                          ) : (
-                            <div className="h-4 w-4 rounded-full border border-muted-foreground/30 shrink-0 mt-0.5" />
-                          )}
-                          <div className="space-y-0.5 flex-1 min-w-0">
-                            <span className="font-semibold block truncate">{localizedLabel}</span>
-                            <span className="font-mono text-[10px] text-muted-foreground block truncate" dir="ltr">
-                              {perm}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  {grantedPermissions.length ? (
+                    <ul aria-label={t('permissions.selectedOnly')} className="grid gap-2 sm:grid-cols-2">
+                      {grantedPermissions.map((permission) => {
+                        const labelKey = `permissions.labels.${permission.replaceAll('.', '_')}`;
+                        return (
+                          <li key={permission} className="flex items-start gap-2.5 rounded-xl border border-primary/25 bg-primary/5 p-2.5 text-xs">
+                            <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                            <div className="min-w-0 space-y-0.5">
+                              <span className="block font-semibold">{t.has(labelKey) ? t(labelKey) : permission}</span>
+                              <bdi className="block break-all font-mono text-[10px] text-muted-foreground">{permission}</bdi>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
+                      {t('permissions.noneAssigned')}
+                    </p>
+                  )}
                 </>
               )}
             </div>

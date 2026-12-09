@@ -417,7 +417,7 @@ describe('CoursesService Unit Tests', () => {
 
   describe('updateCourseStaffAccess()', () => {
     it.each([false, true])(
-      'saves the grant and permissions together for attendance-only assignment %s',
+      'saves course entry assignments without changing permissions, attendance-only %s',
       async (attendanceOnly) => {
         const taId = new Types.ObjectId();
         const docId = new Types.ObjectId(doctorId);
@@ -550,23 +550,8 @@ describe('CoursesService Unit Tests', () => {
           granted.members.find((m) => m._id === String(docId))
             ?.isAutoAuthorizedDoctor,
         ).toBe(true);
-        expect(mockUserModel.updateOne).toHaveBeenCalledWith(
-          { _id: taId },
-          expect.objectContaining({
-            $inc: { controlGradeGrantRevision: 1 },
-            $addToSet: {
-              permissions: {
-                $each: expect.arrayContaining([
-                  'control.access',
-                  'control.grades.enter',
-                ]),
-              },
-            },
-          }),
-          { session },
-        );
+        expect(mockUserModel.updateOne).not.toHaveBeenCalled();
 
-        // Closing grade entry revokes TA Control entry permissions when 0 courses remain
         await service.updateCourseStaffAccess(
           courseId,
           {
@@ -575,20 +560,7 @@ describe('CoursesService Unit Tests', () => {
           },
           globalManager,
         );
-        expect(mockUserModel.updateOne).toHaveBeenLastCalledWith(
-          { _id: taId },
-          expect.objectContaining({
-            $pull: {
-              permissions: {
-                $in: expect.arrayContaining([
-                  'control.access',
-                  'control.grades.enter',
-                ]),
-              },
-            },
-          }),
-          { session },
-        );
+        expect(mockUserModel.updateOne).not.toHaveBeenCalled();
         expect(mockCourseModel.db.transaction).toHaveBeenCalledTimes(2);
       },
     );

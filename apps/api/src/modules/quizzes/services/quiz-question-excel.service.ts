@@ -1,7 +1,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import * as ExcelJS from 'exceljs';
 import { Readable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
 import { QuizQuestion, QuestionType } from '../schemas/quiz.schema';
+import { questionValidationError } from '../quiz-question.policy';
+import type { QuizAnalytics } from '../quiz-analytics';
 
 export interface ParsedQuestionRow {
   rowNum: number;
@@ -13,7 +16,10 @@ export interface ParseQuestionsResult {
   errors: string[];
   totalRows: number;
   validCount: number;
+  rows: ParsedQuestionRow[];
 }
+
+type SpreadsheetRow = { number: number; fields: Record<string, unknown> };
 
 @Injectable()
 export class QuizQuestionExcelService {
@@ -23,6 +29,7 @@ export class QuizQuestionExcelService {
   async parseQuestionsFile(
     fileBuffer: Buffer,
     originalFilename: string,
+    v2 = false,
   ): Promise<ParseQuestionsResult> {
     const ext = (originalFilename.split('.').pop() || '').toLowerCase();
     if (!['xlsx', 'xls', 'csv'].includes(ext)) {
@@ -31,11 +38,17 @@ export class QuizQuestionExcelService {
       );
     }
 
-    let rows: Record<string, any>[] = [];
+    let rows: SpreadsheetRow[];
     if (ext === 'csv') {
       rows = await this.parseCsv(fileBuffer);
     } else {
-      rows = await this.parseExcel(fileBuffer);
+      try {
+        rows = await this.parseExcel(fileBuffer);
+      } catch {
+        throw new BadRequestException(
+          'Use a valid XLSX workbook or CSV / استخدم ملف XLSX أو CSV صالح',
+        );
+      }
     }
 
     if (rows.length === 0) {
@@ -45,10 +58,17 @@ export class QuizQuestionExcelService {
     }
 
     const errors: string[] = [];
-    const questions: QuizQuestion[] = [];
+    if (v2 && rows.length > 500) {
+      throw new BadRequestException('Import at most 500 questions per file');
+    }
+    const parsedRows: ParsedQuestionRow[] = [];
+    const addQuestion = (rowNum: number, question: QuizQuestion) => {
+      const error = v2 ? questionValidationError(question) : undefined;
+      if (error) errors.push(`Row / السطر ${rowNum}: ${error}`);
+      else parsedRows.push({ rowNum, question });
+    };
 
-    rows.forEach((row, index) => {
-      const rowNum = index + 2; // Row 1 is header
+    rows.forEach(({ fields: row, number: rowNum }) => {
       const questionText = this.cleanString(
         row.question_text || row['نص السؤال'] || row.question || row.text,
       );
@@ -103,9 +123,9 @@ export class QuizQuestionExcelService {
         row.points ?? row['الدرجات'] ?? row['الدرجة'],
       );
       const points = pointsRaw === '' ? 1 : Number(pointsRaw);
-      if (!Number.isFinite(points) || points < 0.5) {
+      if (!Number.isFinite(points) || points < (v2 ? 0.25 : 0.5)) {
         errors.push(
-          `Row / السطر ${rowNum}: points must be at least 0.5 / الدرجة لا تقل عن 0.5.`,
+          `Row / السطر ${rowNum}: points must be at least ${v2 ? 0.25 : 0.5}.`,
         );
         return;
       }
@@ -142,13 +162,16 @@ export class QuizQuestionExcelService {
           return;
         }
 
-        questions.push({
-          id: `q_${Date.now()}_${index + 1}`,
+        addQuestion(rowNum, {
+          id: randomUUID(),
           text: questionText,
           type: 'true_false',
           options,
           correctOptionIndex: correctIndex,
           points,
+          explanation:
+            this.cleanString(row.explanation ?? row['الشرح']) || undefined,
+          ...(v2 ? { source: 'excel' } : {}),
         });
       } else {
         // MCQ: 4 options required
@@ -184,22 +207,26 @@ export class QuizQuestionExcelService {
           return;
         }
 
-        questions.push({
-          id: `q_${Date.now()}_${index + 1}`,
+        addQuestion(rowNum, {
+          id: randomUUID(),
           text: questionText,
           type: 'mcq',
           options,
           correctOptionIndex: correctIndex,
           points,
+          explanation:
+            this.cleanString(row.explanation ?? row['الشرح']) || undefined,
+          ...(v2 ? { source: 'excel' } : {}),
         });
       }
     });
 
     return {
-      questions,
+      questions: parsedRows.map(({ question }) => question),
       errors,
       totalRows: rows.length,
-      validCount: questions.length,
+      validCount: parsedRows.length,
+      rows: parsedRows,
     };
   }
 
@@ -208,6 +235,7 @@ export class QuizQuestionExcelService {
    */
   async generateSampleTemplate(
     format: 'xlsx' | 'csv' = 'xlsx',
+    v2 = false,
   ): Promise<{ buffer: Buffer; contentType: string; filename: string }> {
     const headers = [
       'question_text',
@@ -243,13 +271,21 @@ export class QuizQuestionExcelService {
       ],
       [
         'Points / الدرجات',
-        'Use a positive points value (at least 0.5). A blank points cell defaults to 1.',
-        'أدخل درجة موجبة لا تقل عن 0.5؛ الخانة الفارغة درجتها 1.',
+        v2
+          ? 'Use 1, 0.5 or 0.25. A blank points cell defaults to 1.'
+          : 'Use a positive points value (at least 0.5). A blank points cell defaults to 1.',
+        v2
+          ? 'استخدم 1 أو 0.5 أو 0.25. الخانة الفارغة درجتها 1.'
+          : 'أدخل درجة موجبة لا تقل عن 0.5؛ الخانة الفارغة درجتها 1.',
       ],
       [
         'Upload / الرفع',
-        'A valid file replaces ALL questions in the editor. Re-uploading does not append. Save the quiz to apply. Files with row errors leave existing questions unchanged.',
-        'الملف الصالح يستبدل جميع أسئلة المحرر ولا يضيف إليها عند إعادة الرفع. احفظ الاختبار لتطبيق التحديث. عند وجود أخطاء لا تتغير الأسئلة الحالية.',
+        v2
+          ? 'Review the valid, duplicate and invalid rows. Choose to save to the bank, append to the quiz, or confirm replacing the current selection.'
+          : 'A valid file replaces ALL questions in the editor. Re-uploading does not append. Save the quiz to apply. Files with row errors leave existing questions unchanged.',
+        v2
+          ? 'راجع الصفوف الصالحة والمكررة والخاطئة، ثم اختر الحفظ في البنك أو الإضافة للاختبار أو تأكيد الاستبدال.'
+          : 'الملف الصالح يستبدل جميع أسئلة المحرر ولا يضيف إليها عند إعادة الرفع. احفظ الاختبار لتطبيق التحديث. عند وجود أخطاء لا تتغير الأسئلة الحالية.',
       ],
       [
         'CSV',
@@ -359,7 +395,7 @@ export class QuizQuestionExcelService {
     return String(val).trim();
   }
 
-  private async parseExcel(buffer: Buffer): Promise<Record<string, any>[]> {
+  private async parseExcel(buffer: Buffer): Promise<SpreadsheetRow[]> {
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as any);
     const sheet =
@@ -367,7 +403,7 @@ export class QuizQuestionExcelService {
       workbook.worksheets.find((tab) => tab.name !== 'Instructions');
     if (!sheet || sheet.rowCount <= 1) return [];
 
-    const rows: Record<string, any>[] = [];
+    const rows: SpreadsheetRow[] = [];
     let headers: string[] = [];
 
     sheet.eachRow((row, rowNumber) => {
@@ -394,14 +430,14 @@ export class QuizQuestionExcelService {
       });
 
       if (hasData) {
-        rows.push(rowData);
+        rows.push({ number: rowNumber, fields: rowData });
       }
     });
 
     return rows;
   }
 
-  private async parseCsv(buffer: Buffer): Promise<Record<string, unknown>[]> {
+  private async parseCsv(buffer: Buffer): Promise<SpreadsheetRow[]> {
     const text = buffer.toString('utf-8').replace(/^\uFEFF/, '');
     const header = text.split(/\r?\n/, 1)[0];
     const delimiter = header.includes('\t')
@@ -424,14 +460,14 @@ export class QuizQuestionExcelService {
     const headers = (sheet.getRow(1).values as ExcelJS.CellValue[])
       .slice(1)
       .map((value) => this.cleanString(value).toLowerCase());
-    const rows: Record<string, unknown>[] = [];
+    const rows: SpreadsheetRow[] = [];
     sheet.eachRow((row, index) => {
       if (index === 1) return;
       const record: Record<string, unknown> = {};
       headers.forEach((key, column) => {
         if (key) record[key] = row.getCell(column + 1).value ?? '';
       });
-      rows.push(record);
+      rows.push({ number: index, fields: record });
     });
     return rows;
   }
@@ -459,6 +495,7 @@ export class QuizQuestionExcelService {
       isPassed: boolean;
       submittedAt: Date;
     }>,
+    analytics?: QuizAnalytics,
   ): Promise<{ buffer: Buffer; filename: string; contentType: string }> {
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'BH47A Student Portal';
@@ -471,8 +508,9 @@ export class QuizQuestionExcelService {
     const passRate =
       totalStudents > 0 ? Math.round((passedCount / totalStudents) * 100) : 0;
     const scores = list.map((s) => (typeof s.score === 'number' ? s.score : 0));
-    const avgScore =
-      totalStudents > 0
+    const avgScore = analytics
+      ? analytics.averageScore.toFixed(2)
+      : totalStudents > 0
         ? (scores.reduce((a, b) => a + b, 0) / totalStudents).toFixed(1)
         : '0';
     const maxScore =
@@ -574,7 +612,7 @@ export class QuizQuestionExcelService {
       'الدرجة الكلية:',
       quiz.totalMarks,
       'درجة النجاح:',
-      `${quiz.passingMarks} (50%)`,
+      analytics ? quiz.passingMarks : `${quiz.passingMarks} (50%)`,
     );
     addInfoRow(
       5,
@@ -631,15 +669,17 @@ export class QuizQuestionExcelService {
     const kpiDataRow = summarySheet.getRow(9);
     const kpiValues = [
       totalStudents,
-      `${passedCount} طالب`,
-      `${failedCount} طالب`,
-      `${passRate}%`,
-      `${avgScore} / ${quiz.totalMarks}`,
-      `${maxScore} / ${quiz.totalMarks}`,
+      analytics ? passedCount : `${passedCount} طالب`,
+      analytics ? failedCount : `${failedCount} طالب`,
+      analytics ? analytics.passRate / 100 : `${passRate}%`,
+      analytics ? analytics.averageScore : `${avgScore} / ${quiz.totalMarks}`,
+      analytics ? analytics.maxScore : `${maxScore} / ${quiz.totalMarks}`,
     ];
     kpiValues.forEach((val, i) => {
       const cell = kpiDataRow.getCell(i + 1);
       cell.value = val;
+      if (analytics && i === 3) cell.numFmt = '0.00%';
+      if (analytics && i >= 4) cell.numFmt = '0.00';
       cell.font = { bold: true, size: 11 };
       cell.alignment = { vertical: 'middle', horizontal: 'center' };
       cell.border = {
@@ -777,7 +817,7 @@ export class QuizQuestionExcelService {
 
     // ── Sheet 2: Submissions Roster ──────────────────────────────────
     const rosterSheet = workbook.addWorksheet('قائمة تسليمات الطلاب', {
-      views: [{ rightToLeft: true }],
+      views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }],
     });
 
     rosterSheet.columns = [
@@ -812,7 +852,7 @@ export class QuizQuestionExcelService {
         studentNameEn,
         score: sub.score,
         totalMarks: sub.totalMarks,
-        percentage: `${sub.percentage}%`,
+        percentage: analytics ? sub.percentage / 100 : `${sub.percentage}%`,
         result: sub.isPassed ? 'ناجح' : 'راسب',
         submittedAt: sub.submittedAt
           ? new Date(sub.submittedAt).toLocaleString('ar-EG', {
@@ -860,6 +900,100 @@ export class QuizQuestionExcelService {
       });
     });
 
+    if (analytics) {
+      rosterSheet.autoFilter = 'A1:I1';
+      rosterSheet.getColumn('score').numFmt = '0.00';
+      rosterSheet.getColumn('totalMarks').numFmt = '0.00';
+      rosterSheet.getColumn('percentage').numFmt = '0.00%';
+      const sections = analytics.sections;
+      summarySheet.addRow([]);
+      for (const [title, value, format] of [
+        ['أقل درجة', analytics.minScore, '0.00'],
+        ['وسيط الدرجات', analytics.medianScore, '0.00'],
+        ['نسبة الرسوب', analytics.failRate / 100, '0.00%'],
+        ['الطلاب المؤهلون', analytics.eligibleStudents, '0'],
+        [
+          'نسبة المشاركة',
+          analytics.participationRate === undefined
+            ? undefined
+            : analytics.participationRate / 100,
+          '0.00%',
+        ],
+      ] as const) {
+        const row = summarySheet.addRow([title, value ?? '—']);
+        row.getCell(2).numFmt = format;
+      }
+      const analysisSheets = [
+        { name: 'تحليل الأسئلة', questions: analytics.questions },
+        {
+          name: 'الاختيار من متعدد',
+          questions: analytics.questions.filter(
+            (question) => question.type === 'mcq',
+          ),
+          section: sections[0],
+        },
+        {
+          name: 'صح أم خطأ',
+          questions: analytics.questions.filter(
+            (question) => question.type === 'true_false',
+          ),
+          section: sections[1],
+        },
+      ];
+      for (const { name, questions, section } of analysisSheets) {
+        const sheet = workbook.addWorksheet(name, {
+          views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }],
+        });
+        sheet.columns = [
+          { header: 'السؤال', width: 54 },
+          { header: 'النوع', width: 18 },
+          { header: 'الدرجة', width: 12 },
+          { header: 'عدد الطلاب', width: 16 },
+          { header: 'صحيح', width: 12 },
+          { header: 'خطأ', width: 12 },
+          { header: 'بلا إجابة', width: 14 },
+          { header: 'الدقة', width: 14 },
+        ];
+        sheet.autoFilter = 'A1:H1';
+        for (const question of questions)
+          sheet.addRow([
+            question.text,
+            question.type === 'mcq' ? 'اختيار من متعدد' : 'صح أم خطأ',
+            question.points,
+            question.assigned,
+            question.correct,
+            question.incorrect,
+            question.unanswered,
+            question.accuracy / 100,
+          ]);
+        sheet.getColumn(3).numFmt = '0.00';
+        sheet.getColumn(8).numFmt = '0.00%';
+        sheet.eachRow((row, index) => {
+          row.alignment = { vertical: 'middle', wrapText: true };
+          if (index === 1)
+            row.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+          row.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: {
+              argb:
+                index === 1 ? 'FF0D9488' : index % 2 ? 'FFF0FDFA' : 'FFFFFFFF',
+            },
+          };
+        });
+        if (section)
+          sheet.addRow([
+            'متوسط الدرجة',
+            section.averageScore,
+            section.averagePossible,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            section.averagePercentage / 100,
+          ]);
+      }
+    }
     const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
     const safeTitle = (quiz.title || 'quiz').replace(/[/\\?%*:|"<>]/g, '_');
     return {

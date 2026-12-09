@@ -7,13 +7,14 @@ import type { QuizReleaseMode } from '@student-portal/shared';
 import { Checkbox } from '@/components/ui/checkbox';
 import { toCairoDateTimeLocal as toDateTimeLocal, cairoDateTimeToIso } from '@/lib/cairo-time';
 import { replaceImportedQuestions } from '@/features/quizzes/import-utils';
-import { getQuizCourseOptions } from '@/features/quizzes/api';
+import { getQuizAnalytics, getQuizCourseOptions } from '@/features/quizzes/api';
+import { QuizSectionAnalytics } from '@/features/quizzes/components/quiz-section-analytics';
 import { QuizRandomizationControls } from '@/features/quizzes/components/quiz-randomization-controls';
 import { QuizReleaseControls } from '@/features/quizzes/components/quiz-release-controls';
 import { releaseStatus } from '@/features/quizzes/release-utils';
 import { useQuizReleaseRefresh } from '@/features/quizzes/use-quiz-release-refresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams, useSearchParams } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
   HelpCircle,
   Plus,
@@ -1548,6 +1549,11 @@ function SubmissionsModal({
   });
 
   const activeQuiz = fullQuizQuery.data || quiz;
+  const analytics = useQuery({
+    queryKey: ['quiz-section-analytics', quiz?._id],
+    queryFn: () => getQuizAnalytics(quiz!._id),
+    enabled: Boolean(open && activeTab === 'analytics' && quiz?.presentationVersion === 2),
+  });
 
   const submissions = useMemo(() => submissionsQuery.data || [], [submissionsQuery.data]);
 
@@ -1559,7 +1565,7 @@ function SubmissionsModal({
   const scores = submissions.map((s) => s.score);
   const avgScore =
     total > 0
-      ? (scores.reduce((a, b) => a + b, 0) / total).toFixed(1)
+      ? (analytics.data?.averageScore ?? scores.reduce((a, b) => a + b, 0) / total).toFixed(quiz?.presentationVersion === 2 ? 2 : 1)
       : '0';
   const maxScore = total > 0 ? Math.max(...scores) : 0;
   const minScore = total > 0 ? Math.min(...scores) : 0;
@@ -1745,6 +1751,11 @@ function SubmissionsModal({
           </div>
         ) : activeTab === 'analytics' ? (
           <div className="space-y-6 pt-3">
+            {quiz?.presentationVersion === 2 && (
+              analytics.data ? <QuizSectionAnalytics analytics={analytics.data} isAr={isAr} /> :
+              analytics.isError ? <p role="alert" className="text-sm">{getApiErrorMessage(analytics.error)}</p> :
+              <p role="status" className="text-sm">{isAr ? 'جاري تحميل تحليل الأقسام…' : 'Loading section analysis…'}</p>
+            )}
             {/* KPI Summary Cards */}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-xl border border-white/10 bg-secondary/30 p-3.5 shadow-sm">
@@ -2116,6 +2127,7 @@ function AdminQuizzesContent() {
   const tRelease = useTranslations('quizRelease');
   const params = useParams();
   const searchParams = useSearchParams();
+  const router = useRouter();
   const locale = (params.locale as string) || 'ar';
   const isAr = locale === 'ar';
   const queryClient = useQueryClient();
@@ -2130,15 +2142,15 @@ function AdminQuizzesContent() {
 
   const urlCourseId = searchParams?.get('courseId') || 'ALL';
   const autoCreate = searchParams?.get('create') === 'true';
-  const createQuizValues = useMemo(
-    () => urlCourseId === 'ALL' ? EMPTY_QUIZ_VALUES : { courseId: urlCourseId },
-    [urlCourseId],
-  );
+  const builderPath = `/${locale}/admin/quizzes/new`;
+  const initialBuilderPath = urlCourseId === 'ALL' ? builderPath : `${builderPath}?courseId=${encodeURIComponent(urlCourseId)}`;
+  React.useEffect(() => {
+    if (autoCreate && canWrite) router.replace(initialBuilderPath);
+  }, [autoCreate, canWrite, initialBuilderPath, router]);
 
   const [page] = useState(1);
   const [search, setSearch] = useState('');
   const [courseFilter, setCourseFilter] = useState(urlCourseId);
-  const [isAddOpen, setIsAddOpen] = useState(autoCreate && canWrite);
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [selectedQuiz, setSelectedQuiz] = useState<QuizItem | null>(null);
   const [submissionsQuiz, setSubmissionsQuiz] = useState<QuizItem | null>(null);
@@ -2153,6 +2165,10 @@ function AdminQuizzesContent() {
       setLoadingQuizId(quiz._id);
       const full = await getQuiz(quiz._id);
       if (!(full.canEdit ?? user?.role === 'admin')) return;
+      if (full.presentationVersion === 2) {
+        router.push(`/${locale}/admin/quizzes/${full._id}/edit`);
+        return;
+      }
       setSelectedQuiz(full);
       setIsEditOpen(true);
     } catch (err) {
@@ -2222,6 +2238,10 @@ function AdminQuizzesContent() {
   };
 
   const handleTogglePublish = async (quiz: QuizItem) => {
+    if (quiz.presentationVersion === 2 && !quiz.publishedAt) {
+      router.push(`/${locale}/admin/quizzes/${quiz._id}/edit`);
+      return;
+    }
     try {
       await updateQuiz(quiz._id, { isPublished: !quiz.isPublished });
       toast.success(
@@ -2555,7 +2575,7 @@ function AdminQuizzesContent() {
         size: 'default',
         variant: 'default',
         className: 'font-semibold text-white hover:bg-primary-hover',
-        onSelect: () => setIsAddOpen(true),
+         onSelect: () => router.push(courseFilter === 'ALL' ? builderPath : `${builderPath}?courseId=${encodeURIComponent(courseFilter)}`),
       }]} />
 
       {/* Filter Bar */}
@@ -2597,16 +2617,15 @@ function AdminQuizzesContent() {
 
       {/* Create / Edit Dialog */}
       <QuizFormDialog
-        open={isAddOpen || isEditOpen}
+        open={isEditOpen}
         onOpenChange={(open) => {
           if (!open) {
-            setIsAddOpen(false);
             setIsEditOpen(false);
             setSelectedQuiz(null);
           }
         }}
-        mode={isAddOpen ? 'add' : 'edit'}
-        initialValues={selectedQuiz || createQuizValues}
+        mode="edit"
+        initialValues={selectedQuiz || EMPTY_QUIZ_VALUES}
         courses={coursesList}
         coursesLoading={coursesQuery.isLoading}
         coursesError={coursesQuery.isError}

@@ -55,7 +55,6 @@ import {
   CONTROL_RESTRICTED_STATES,
   CONTROL_SCORELESS_STATES,
   GRADE_STATUS_VALUES,
-  computeCoursework,
   computeCourseResult,
   parseMarkInput,
   validateMark,
@@ -145,8 +144,6 @@ import type { ControlCheckpoint } from "../types";
 
 type Draft = GradeChangeInput & {
   raw: string;
-  attendance: string;
-  quizzes: string;
   error?: string;
 };
 type BulkMarkAction = "fill" | "clear" | (typeof CONTROL_MIDTERM_STATES)[number];
@@ -224,10 +221,6 @@ function getBulkMarkChanges({
       continue;
 
     if (current?.score != null && score === null) removedMarks++;
-    const attendanceMark =
-      score === null ? undefined : (source?.attendanceMark ?? undefined);
-    const quizzesMark =
-      score === null ? undefined : (source?.quizzesMark ?? undefined);
     changes.set(
       row.studentId,
       clearing && !saved?.status
@@ -237,11 +230,7 @@ function getBulkMarkChanges({
             expectedRev: draft?.expectedRev ?? saved?.rev ?? 0,
             status: nextStatus,
             score,
-            attendanceMark,
-            quizzesMark,
             raw: score == null ? "" : String(score),
-            attendance: String(attendanceMark ?? ""),
-            quizzes: String(quizzesMark ?? ""),
             reason: note,
           },
     );
@@ -319,6 +308,7 @@ export function ControlWorkbookGrid({
   ));
   const canEdit = capabilities.canEdit && !workflowChanged && !accessLost;
   const caps = { ...capabilities, canEdit };
+  const showExamStates = key !== "coursework" && !caps.numericOnly;
   useEffect(() => {
     if (accessLost || workflowChanged || (currentStatus && currentStatus.revision > sheet.revision)) {
       void query.invalidateQueries({
@@ -750,7 +740,7 @@ export function ControlWorkbookGrid({
         if (!partialAllowedSet.has(row.studentId)) return false;
         const current = row.components[key];
         if (
-          current?.isApproved &&
+          current?.isApproved && !current.canReenter &&
           !CONTROL_PARTIAL_REENTRY_STATUSES.includes(current.status ?? "")
         ) {
           return false;
@@ -789,7 +779,9 @@ export function ControlWorkbookGrid({
     partialAllowedSet,
   ]);
   const filtered = useMemo(() => {
-    if (filter === "all" || filter === "partial") return searchableRows;
+    if (filter === "all" || filter === "partial" ||
+        (!showExamStates && (filter === "absent" || filter === "banned")))
+      return searchableRows;
     if (filter === "invalid" || filter === "dirty" || filter === "errors") {
       return searchableRows.filter((row) =>
         filter === "invalid"
@@ -818,6 +810,7 @@ export function ControlWorkbookGrid({
       return true;
     });
   }, [
+    showExamStates,
     searchableRows,
     filter,
     drafts,
@@ -853,7 +846,7 @@ export function ControlWorkbookGrid({
       ? t("fillDown")
       : bulkMarkAction === "clear"
         ? t("CLEAR")
-        : t("bulkStatus");
+        : t(key === "final" ? "bulkFinalStatus" : "bulkStatus");
   const targets =
     bulkMarkAction === "fill" ? selectedRows.slice(1) : selectedRows;
   const { changes: bulkChanges, removedMarks } = getBulkMarkChanges({
@@ -864,7 +857,7 @@ export function ControlWorkbookGrid({
     component: key,
     rules: detail.rules,
     canEditRow,
-    canManageStates: caps.canManageStates,
+    canManageStates: showExamStates && caps.canManageStates,
     reason,
   });
 
@@ -951,7 +944,7 @@ export function ControlWorkbookGrid({
       );
       if (!row) return;
       const input = row.querySelector<HTMLInputElement>(
-        `input[data-cell="${key}-${index % 100}-${restore.field}"]`,
+        `input[data-cell="${key}-${index % 100}-raw"]`,
       );
       // Scroll within the table so restoration doesn't jump the entire screen.
       const viewport = tableViewport.current;
@@ -1078,6 +1071,7 @@ export function ControlWorkbookGrid({
       if (code === "tuition_blocked") return t("tuitionEntryLocked");
       if (code === "ic_carried_locked") return t("icCarriedLocked");
       if (code === "midterm_status") return t("midtermStatusOnly");
+      if (code === "numeric_grade_only") return t("numericGradeOnly");
       if (code === "score_required" || msg.includes("a mark is required")) {
         return t("scoreRequired");
       }
@@ -1128,8 +1122,6 @@ export function ControlWorkbookGrid({
         changes: snapshot.map(
           ({
             studentId,
-            attendanceMark,
-            quizzesMark,
             score,
             status,
             expectedRev,
@@ -1137,8 +1129,6 @@ export function ControlWorkbookGrid({
             reason,
           }) => ({
             studentId,
-            attendanceMark,
-            quizzesMark,
             score,
             status,
             expectedRev,
@@ -1204,8 +1194,6 @@ export function ControlWorkbookGrid({
                 status: prior?.status as GradeStatus | undefined,
                 expectedRev: accepted.get(d.studentId)!.rev,
                 opId: crypto.randomUUID(),
-                attendanceMark: prior?.attendanceMark ?? undefined,
-                quizzesMark: prior?.quizzesMark ?? undefined,
               };
             }),
         );
@@ -1220,9 +1208,6 @@ export function ControlWorkbookGrid({
               current.componentVersions?.some(
                 (entry) => entry.sheetId === sheet.id && entry.revision === previousRevision,
               );
-            const sent = new Map(
-              snapshot.map((item) => [item.studentId, item]),
-            );
             return {
               ...current,
               ...(advanceRevision && {
@@ -1234,30 +1219,12 @@ export function ControlWorkbookGrid({
               rows: current.rows.map((row) => {
                 const entry = accepted.get(row.studentId);
                 if (!entry || (row.components[key]?.rev ?? 0) > entry.rev) return row;
-                const draft = sent.get(row.studentId);
-                const scoreless =
-                  entry.status === null ||
-                  (CONTROL_SCORELESS_STATES as readonly string[]).includes(
-                    entry.status,
-                  );
                 const components = {
                   ...row.components,
                   [key]: {
                     ...row.components[key],
                     ...entry,
                     isApproved: entry.isApproved ?? false,
-                    attendanceMark:
-                      key === "coursework"
-                        ? scoreless
-                          ? null
-                          : (draft?.attendanceMark ?? null)
-                        : (row.components[key]?.attendanceMark ?? null),
-                    quizzesMark:
-                      key === "coursework"
-                        ? scoreless
-                          ? null
-                          : (draft?.quizzesMark ?? null)
-                        : (row.components[key]?.quizzesMark ?? null),
                   },
                 };
                 return {
@@ -1355,7 +1322,7 @@ export function ControlWorkbookGrid({
 
   function edit(
     row: WorkbookRow,
-    field: "raw" | "attendance" | "quizzes" | "status",
+    field: "raw" | "status",
     value: string,
   ) {
     if (!canEditRow(row)) return;
@@ -1371,9 +1338,6 @@ export function ControlWorkbookGrid({
         expectedRev: prior?.rev ?? 0,
         opId: crypto.randomUUID(),
         raw: prior?.score == null ? "" : String(prior.score),
-        attendance:
-          prior?.attendanceMark == null ? "" : String(prior.attendanceMark),
-        quizzes: prior?.quizzesMark == null ? "" : String(prior.quizzesMark),
         status: prior?.status as GradeStatus | undefined,
       };
       const next: Draft = {
@@ -1382,10 +1346,7 @@ export function ControlWorkbookGrid({
         reason: reason.trim() || undefined,
       };
       next.opId = crypto.randomUUID();
-      const blankMark =
-        key === "coursework"
-          ? field !== "status" && !next.attendance.trim() && !next.quizzes.trim()
-          : field === "raw" && !value.trim();
+      const blankMark = field === "raw" && !value.trim();
       const effectiveStatus = previous ? previous.status : prior?.status;
       const clearing =
         clearRequested ||
@@ -1413,41 +1374,17 @@ export function ControlWorkbookGrid({
             status: undefined,
             score: null,
             raw: "",
-            attendance: "",
-            quizzes: "",
-            attendanceMark: undefined,
-            quizzesMark: undefined,
             error: undefined,
           },
         };
       }
       if (blankMark) return current;
-      let parsed = parseMarkInput(next.raw);
-      if (key === "coursework") {
-        const a = parseMarkInput(next.attendance),
-          q = parseMarkInput(next.quizzes);
-        const score =
-          a.ok && q.ok && a.value !== null && q.value !== null
-            ? computeCoursework(a.value, q.value)
-            : null;
-        next.attendanceMark = a.ok ? (a.value ?? undefined) : undefined;
-        next.quizzesMark = q.ok ? (q.value ?? undefined) : undefined;
-        parsed = { ok: true, value: score };
-        next.error =
-          score === null ||
-          (score !== null && Boolean(validateMark(score, detail.rules))) ||
-          (next.attendanceMark ?? 0) >
-            (workbook.data?.scheme.courseworkAttendanceMax ?? 5) ||
-          (next.quizzesMark ?? 0) >
-            (workbook.data?.scheme.courseworkQuizzesMax ?? 15)
-            ? t("invalidCoursework")
-            : undefined;
-      } else
-        next.error =
-          !parsed.ok ||
-          (parsed.value !== null && validateMark(parsed.value, detail.rules))
-            ? t("invalidMark")
-            : undefined;
+      const parsed = parseMarkInput(next.raw);
+      next.error =
+        !parsed.ok ||
+        (parsed.value !== null && validateMark(parsed.value, detail.rules))
+          ? t("invalidMark")
+          : undefined;
       if (field !== "status") next.status = "present";
       if (
         (CONTROL_SCORELESS_STATES as readonly string[]).includes(
@@ -1654,7 +1591,6 @@ export function ControlWorkbookGrid({
   }
   const cell = (
     row: WorkbookRow,
-    field: "raw" | "attendance" | "quizzes",
     component: ControlComponentKey,
     index: number,
   ) => {
@@ -1670,22 +1606,18 @@ export function ControlWorkbookGrid({
         ? 0
         : ""
       : component === key && draft
-        ? draft[field]
-        : field === "attendance"
-          ? (entry?.attendanceMark ?? "")
-          : field === "quizzes"
-            ? (entry?.quizzesMark ?? "")
-            : (entry?.score ?? "");
+        ? draft.raw
+        : (entry?.score ?? "");
     return (
       <Input
-        aria-label={`${row.studentCode} ${field === "raw" ? t(component) : t(field)}`}
-        data-cell={`${component}-${index}-${field}`}
+        aria-label={`${row.studentCode} ${t(component)}`}
+        data-cell={`${component}-${index}-raw`}
         onFocus={(event) => {
           if (restoringFocus.current || event.currentTarget.readOnly) return;
           setHiddenCheckpoint(null);
           remember({
             studentId: row.studentId,
-            field,
+            field: "raw",
             sort,
             descending,
             filter: filter === "absent" ? "absent" : "all",
@@ -1715,10 +1647,10 @@ export function ControlWorkbookGrid({
           busy ||
           !canEditRow(row)
         }
-        onChange={(e) => edit(row, field, e.target.value)}
+        onChange={(e) => edit(row, "raw", e.target.value)}
         onPaste={(e) => {
           if (
-            key !== "coursework" &&
+            component === key &&
             /[\t\n]/.test(e.clipboardData.getData("text"))
           ) {
             e.preventDefault();
@@ -1734,7 +1666,7 @@ export function ControlWorkbookGrid({
             e.preventDefault();
             const cells = Array.from(
               tableViewport.current?.querySelectorAll<HTMLInputElement>(
-                `[data-cell^="${component}-"][data-cell$="-${field}"]`,
+                `[data-cell^="${component}-"][data-cell$="-raw"]`,
               ) ?? [],
             );
             const direction = e.key === "ArrowUp" ? -1 : 1;
@@ -2179,6 +2111,7 @@ export function ControlWorkbookGrid({
       )}
       {!sheet.locked && importOpen && (
         <ControlImportLauncher
+          showExamStates={showExamStates}
           sheetId={sheet.id}
           rows={rows}
           locale={locale}
@@ -2198,7 +2131,6 @@ export function ControlWorkbookGrid({
           onOpenChange={setPetitionCreateOpen}
           locale={locale}
           detail={detail}
-          scheme={workbook.data?.scheme}
           rows={rows}
           initialSelectedStudentIds={selected}
           onSubmitted={() => {
@@ -2677,7 +2609,7 @@ export function ControlWorkbookGrid({
           />
         </div>
         <div className="w-full sm:w-56">
-          <Select value={filter} onValueChange={setFilter}>
+          <Select value={!showExamStates && (filter === "absent" || filter === "banned") ? "all" : filter} onValueChange={setFilter}>
             <SelectTrigger
               className={cn(
                 "h-9 w-full rounded-squircle text-xs",
@@ -2767,12 +2699,16 @@ export function ControlWorkbookGrid({
               >
                 {t("filters.zero")}
               </SelectItem>
-              <SelectItem value="absent" group={t("filters.groupStatus")}>
-                {t("filters.absent")}
-              </SelectItem>
-              <SelectItem value="banned" group={t("filters.groupStatus")}>
-                {t("filters.banned")}
-              </SelectItem>
+              {showExamStates && (
+                <>
+                  <SelectItem value="absent" group={t("filters.groupStatus")}>
+                    {t("filters.absent")}
+                  </SelectItem>
+                  <SelectItem value="banned" group={t("filters.groupStatus")}>
+                    {t("filters.banned")}
+                  </SelectItem>
+                </>
+              )}
               <SelectItem value="invalid" group={t("filters.groupStatus")}>
                 {t("filters.invalid")}
               </SelectItem>
@@ -2856,7 +2792,7 @@ export function ControlWorkbookGrid({
           workbook.data &&
           !workbook.isError && (
             <div className="mr-auto flex max-w-full flex-wrap items-center gap-2 ltr:order-first">
-              {passRate && (
+              {passRate && showExamStates && (
                 <div
                   role="group"
                   aria-label={t("passRate", {
@@ -2950,7 +2886,7 @@ export function ControlWorkbookGrid({
                 </span>
               )}
 
-              {passRate && (
+              {passRate && showExamStates && (
                 <div
                   aria-label={
                     rtl
@@ -3079,7 +3015,7 @@ export function ControlWorkbookGrid({
             className="flex flex-wrap items-center gap-2 rounded-xl border p-2"
           >
             <span>{t("selected", { count: selected.length })}</span>
-            {key === "midterm" && caps.canEdit && (
+            {showExamStates && caps.canEdit && (
               <DropdownMenu dir={rtl ? "rtl" : "ltr"}>
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -3088,14 +3024,14 @@ export function ControlWorkbookGrid({
                         type="button"
                         size="icon"
                         variant="outline"
-                        aria-label={t("bulkStatus")}
+                        aria-label={t(key === "final" ? "bulkFinalStatus" : "bulkStatus")}
                         disabled={!canApplyBulkMarks}
                       >
                         <UserCheck aria-hidden="true" />
                       </Button>
                     </DropdownMenuTrigger>
                   </TooltipTrigger>
-                  <TooltipContent>{t("bulkStatus")}</TooltipContent>
+                  <TooltipContent>{t(key === "final" ? "bulkFinalStatus" : "bulkStatus")}</TooltipContent>
                 </Tooltip>
                 <DropdownMenuPortal>
                   <DropdownMenuContent
@@ -3218,8 +3154,6 @@ export function ControlWorkbookGrid({
                     ...change,
                     opId: crypto.randomUUID(),
                     raw: change.score == null ? "" : String(change.score),
-                    attendance: String(change.attendanceMark ?? ""),
-                    quizzes: String(change.quizzesMark ?? ""),
                   };
                   return [change.studentId, d];
                 }),
@@ -3237,7 +3171,7 @@ export function ControlWorkbookGrid({
         className="flex flex-wrap items-center justify-between gap-2"
       >
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-          {caps.canEdit && (
+          {caps.canEdit && showExamStates && (
             <div className="relative w-full sm:w-80 md:w-96 max-w-full">
               <Input
                 aria-label={t("stateReasonOptional")}
@@ -3344,13 +3278,6 @@ export function ControlWorkbookGrid({
                 {t("code")}
               </th>
               <th data-workbook-identity="name" scope="col" className="p-3 text-start min-w-48">{t("name")}</th>
-              <th className="p-3">
-                {t("attendance")} /
-                {workbook.data?.scheme.courseworkAttendanceMax}
-              </th>
-              <th className="p-3">
-                {t("quizzes")} /{workbook.data?.scheme.courseworkQuizzesMax}
-              </th>
               <th className="p-3">{t("coursework")} /20</th>
               <th className="p-3">
                 {t("midterm")} /
@@ -3369,9 +3296,11 @@ export function ControlWorkbookGrid({
                 }
               </th>
               <th className="p-3">{t("total")}</th>
-              <th className="p-3 min-w-40">
-                {t("status")} — {t(key)}
-              </th>
+              {showExamStates && (
+                <th className="p-3 min-w-40">
+                  {t("status")} — {t(key)}
+                </th>
+              )}
               <th className="p-3">{t("actions")}</th>
             </tr>
           </thead>
@@ -3522,33 +3451,26 @@ export function ControlWorkbookGrid({
                   )}
                 </td>
                 <td className="p-1 border-s">
-                  {cell(row, "attendance", "coursework", index)}
-                </td>
-                <td className="p-1">
-                  {cell(row, "quizzes", "coursework", index)}
-                </td>
-                <td className="p-3 text-center font-mono">
-                  {key === "coursework" && drafts[row.studentId]
-                    ? (drafts[row.studentId].score ?? "—")
-                    : (row.components.coursework?.score ?? "—")}
+                  {cell(row, "coursework", index)}
                 </td>
                 <td className="p-1 border-s">
-                  {cell(row, "raw", "midterm", index)}
+                  {cell(row, "midterm", index)}
                 </td>
                 <td className="p-1 border-s">
-                  {cell(row, "raw", "final", index)}
+                  {cell(row, "final", index)}
                 </td>
                 <td className="p-3 font-mono text-center">
                   {row.result.total ?? t("pending")}
                 </td>
-                <td className="p-2">
+                {showExamStates && <td className="p-2">
                   <Select
                     value={
                       (drafts[row.studentId]
                         ? drafts[row.studentId].status
                         : row.components[key]?.status) ?? NOT_ENTERED
                     }
-                    disabled={!canEditRow(row)}
+                    disabled={!canEditRow(row) || (!caps.canManageStates &&
+                      restrictedStates.includes(row.components[key]?.status ?? ""))}
                     onValueChange={(value) => edit(row, "status", value)}
                   >
                     <SelectTrigger
@@ -3599,7 +3521,7 @@ export function ControlWorkbookGrid({
                       ))}
                     </SelectContent>
                   </Select>
-                </td>
+                </td>}
                 <td className="p-2">
                   <DropdownMenu dir={rtl ? "rtl" : "ltr"}>
                     <DropdownMenuTrigger asChild>
@@ -3919,7 +3841,7 @@ export function ControlWorkbookGrid({
                   className="h-3.5 w-3.5 shrink-0 text-primary rtl:rotate-180"
                   aria-hidden="true"
                 />
-                <span>{change.score ?? t("states." + change.status)}</span>
+                <span>{change.score ?? (showExamStates ? t("states." + change.status) : "—")}</span>
               </p>
             ))}
           </div>

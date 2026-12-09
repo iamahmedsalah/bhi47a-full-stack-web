@@ -43,7 +43,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { controlKeys, createControlPetition } from "../api";
 import type {
   ControlSheetDetails,
-  ResolvedGradingScheme,
   WorkbookRow,
 } from "../types";
 
@@ -52,7 +51,6 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   locale: string;
   detail: ControlSheetDetails;
-  scheme?: ResolvedGradingScheme;
   rows: WorkbookRow[];
   initialSelectedStudentIds: string[];
   onSubmitted?: () => void;
@@ -62,8 +60,6 @@ interface DraftPetitionRow {
   studentId: string;
   proposedStatus: GradeStatus;
   proposedScore: string;
-  proposedAttendanceMark: string;
-  proposedQuizzesMark: string;
   studentReason: string;
 }
 
@@ -92,7 +88,6 @@ export function ControlPetitionCreateDialog({
   onOpenChange,
   locale,
   detail,
-  scheme,
   rows,
   initialSelectedStudentIds,
   onSubmitted,
@@ -101,8 +96,6 @@ export function ControlPetitionCreateDialog({
   const queryClient = useQueryClient();
   const component = detail.sheet.component;
   const rules = detail.rules;
-  const attendanceMax = scheme?.courseworkAttendanceMax ?? 5;
-  const quizzesMax = scheme?.courseworkQuizzesMax ?? 15;
 
   const partialAllowedSet = useMemo(
     () =>
@@ -118,7 +111,7 @@ export function ControlPetitionCreateDialog({
         if (r.notRegistered || r.tuition?.isBlocked) return false;
         if (partialAllowedSet?.has(r.studentId)) return false;
         const entry = r.components[component];
-        if (!entry || !entry.status) return false;
+        if (!entry || (!entry.status && !entry.isApproved)) return false;
         // Only approved (non-draft) grades may be petitioned
         return entry.isApproved !== false;
       }),
@@ -132,15 +125,13 @@ export function ControlPetitionCreateDialog({
   const buildInitialItem = (studentId: string): DraftPetitionRow => {
     const row = rowById.get(studentId);
     const current = row?.components[component];
-    const currentStatus = (current?.status as GradeStatus | null) ?? "present";
+    const currentStatus = component === "coursework"
+      ? "present"
+      : ((current?.status as GradeStatus | null) ?? "present");
     return {
       studentId,
       proposedStatus: currentStatus,
       proposedScore: current?.score != null ? String(current.score) : "",
-      proposedAttendanceMark:
-        current?.attendanceMark != null ? String(current.attendanceMark) : "",
-      proposedQuizzesMark:
-        current?.quizzesMark != null ? String(current.quizzesMark) : "",
       studentReason: "",
     };
   };
@@ -179,29 +170,7 @@ export function ControlPetitionCreateDialog({
     studentId: string,
     patch: Partial<DraftPetitionRow>,
   ) => {
-    setItems((prev) =>
-      prev.map((it) => {
-        if (it.studentId !== studentId) return it;
-        const next = { ...it, ...patch };
-        if (
-          component === "coursework" &&
-          (patch.proposedAttendanceMark !== undefined ||
-            patch.proposedQuizzesMark !== undefined)
-        ) {
-          const att = Number(next.proposedAttendanceMark);
-          const qz = Number(next.proposedQuizzesMark);
-          if (
-            next.proposedAttendanceMark.trim() !== "" &&
-            next.proposedQuizzesMark.trim() !== "" &&
-            Number.isFinite(att) &&
-            Number.isFinite(qz)
-          ) {
-            next.proposedScore = String(Math.round((att + qz) * 100) / 100);
-          }
-        }
-        return next;
-      }),
-    );
+    setItems((prev) => prev.map((it) => it.studentId === studentId ? { ...it, ...patch } : it));
   };
 
   const validationByStudent = useMemo(() => {
@@ -240,29 +209,6 @@ export function ControlPetitionCreateDialog({
         }
         numScore = parsed;
 
-        if (component === "coursework") {
-          const att = Number(item.proposedAttendanceMark);
-          const qz = Number(item.proposedQuizzesMark);
-          if (
-            item.proposedAttendanceMark.trim() === "" ||
-            item.proposedQuizzesMark.trim() === "" ||
-            !Number.isFinite(att) ||
-            !Number.isFinite(qz) ||
-            att < 0 ||
-            qz < 0 ||
-            att > attendanceMax ||
-            qz > quizzesMax ||
-            Math.round((att + qz) * 100) / 100 !== numScore
-          ) {
-            errors.set(
-              item.studentId,
-              isAr
-                ? `تأكد من توزيع الحضور (/${attendanceMax}) والاختبارات (/${quizzesMax})`
-                : `Verify attendance (/${attendanceMax}) + quizzes (/${quizzesMax})`,
-            );
-            continue;
-          }
-        }
       }
 
       const curScore = current?.score ?? null;
@@ -283,8 +229,6 @@ export function ControlPetitionCreateDialog({
     component,
     isAr,
     rules,
-    attendanceMax,
-    quizzesMax,
   ]);
 
   const canSubmit =
@@ -303,12 +247,6 @@ export function ControlPetitionCreateDialog({
             studentId: it.studentId,
             proposedStatus: it.proposedStatus,
             proposedScore: scoreless ? null : Number(it.proposedScore),
-            ...(component === "coursework" && !scoreless
-              ? {
-                  proposedAttendanceMark: Number(it.proposedAttendanceMark),
-                  proposedQuizzesMark: Number(it.proposedQuizzesMark),
-                }
-              : {}),
             studentReason: it.studentReason.trim() || undefined,
           };
         }),
@@ -481,8 +419,8 @@ export function ControlPetitionCreateDialog({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <div className="space-y-1">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        {component !== "coursework" && <div className="space-y-1">
                           <Label className="text-[11px] text-muted-foreground">
                             {isAr ? "الحالة الجديدة" : "New Status"}
                           </Label>
@@ -494,8 +432,6 @@ export function ControlPetitionCreateDialog({
                                 ...(SCORELESS.includes(v)
                                   ? {
                                       proposedScore: "",
-                                      proposedAttendanceMark: "",
-                                      proposedQuizzesMark: "",
                                     }
                                   : {}),
                               })
@@ -514,55 +450,9 @@ export function ControlPetitionCreateDialog({
                               ))}
                             </SelectContent>
                           </Select>
-                        </div>
+                        </div>}
 
-                        {component === "coursework" && !scoreless ? (
-                          <>
-                            <div className="space-y-1">
-                              <Label className="text-[11px] text-muted-foreground">
-                                {isAr
-                                  ? `الحضور (/${attendanceMax})`
-                                  : `Attendance (/${attendanceMax})`}
-                              </Label>
-                              <Input
-                                dir="ltr"
-                                type="number"
-                                min={0}
-                                max={attendanceMax}
-                                step={rules.step}
-                                value={item.proposedAttendanceMark}
-                                onChange={(e) =>
-                                  updateItem(item.studentId, {
-                                    proposedAttendanceMark: e.target.value,
-                                  })
-                                }
-                                className="h-8 rounded-squircle text-left font-mono text-xs"
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <Label className="text-[11px] text-muted-foreground">
-                                {isAr
-                                  ? `الاختبارات (/${quizzesMax}) · المجموع: ${item.proposedScore || 0}`
-                                  : `Quizzes (/${quizzesMax}) · Sum: ${item.proposedScore || 0}`}
-                              </Label>
-                              <Input
-                                dir="ltr"
-                                type="number"
-                                min={0}
-                                max={quizzesMax}
-                                step={rules.step}
-                                value={item.proposedQuizzesMark}
-                                onChange={(e) =>
-                                  updateItem(item.studentId, {
-                                    proposedQuizzesMark: e.target.value,
-                                  })
-                                }
-                                className="h-8 rounded-squircle text-left font-mono text-xs"
-                              />
-                            </div>
-                          </>
-                        ) : (
-                          !scoreless && (
+                        {!scoreless && (
                             <div className="space-y-1">
                               <Label className="text-[11px] text-muted-foreground">
                                 {isAr
@@ -585,8 +475,7 @@ export function ControlPetitionCreateDialog({
                                 className="h-8 rounded-squircle text-left font-mono text-xs"
                               />
                             </div>
-                          )
-                        )}
+                          )}
 
                         <div className="space-y-1">
                           <Label className="text-[11px] text-muted-foreground">

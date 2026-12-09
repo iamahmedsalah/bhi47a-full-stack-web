@@ -84,8 +84,11 @@ export class GradesController {
   @Get('admin/grades/control-release-history/:id')
   @Roles('admin', 'staff')
   @RequirePermissions(PERMISSIONS.GRADES_READ)
-  releaseHistory(@Param('id', ParseObjectIdPipe) id: string) {
-    return this.gradesService.controlReleaseHistory(id);
+  releaseHistory(
+    @Param('id', ParseObjectIdPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.gradesService.controlReleaseHistory(id, user);
   }
 
   @Post('admin/grades/control-jobs/retry')
@@ -151,7 +154,10 @@ export class GradesController {
 
   @Get('admin/grades/settings')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.GRADES_VISIBILITY_MANAGE)
+  @RequirePermissions(
+    PERMISSIONS.GRADES_VISIBILITY_MANAGE,
+    PERMISSIONS.CONTROL_SCOPE_ALL,
+  )
   @ApiOperation({
     summary: 'Get current grades system publishing window and settings',
   })
@@ -161,7 +167,10 @@ export class GradesController {
 
   @Patch('admin/grades/settings')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.GRADES_VISIBILITY_MANAGE)
+  @RequirePermissions(
+    PERMISSIONS.GRADES_VISIBILITY_MANAGE,
+    PERMISSIONS.CONTROL_SCOPE_ALL,
+  )
   @ApiOperation({
     summary: 'Update grades system publishing window and settings',
   })
@@ -176,8 +185,21 @@ export class GradesController {
   @Roles('admin', 'staff')
   @RequirePermissions(PERMISSIONS.GRADES_READ)
   @ApiOperation({ summary: 'List and filter all grades (Admin/Staff)' })
-  async findAll(@Query() query: QueryGradeDto) {
-    return this.gradesService.findAll(query);
+  async findAll(
+    @Query() query: QueryGradeDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.gradesService.findAll(query, user);
+  }
+
+  @Get('admin/grades/export')
+  @Roles('admin', 'staff')
+  @RequirePermissions(PERMISSIONS.GRADES_READ, PERMISSIONS.GRADES_EXPORT)
+  exportRows(
+    @Query() query: QueryGradeDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.gradesService.findAll(query, user);
   }
 
   @Post('admin/grades')
@@ -189,7 +211,7 @@ export class GradesController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     this.assertPublicationField(dto, user);
-    return this.gradesService.saveGrade(dto);
+    return this.gradesService.saveGrade(dto, user);
   }
 
   @Patch('admin/grades/:id')
@@ -202,7 +224,7 @@ export class GradesController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     this.assertPublicationField(dto, user);
-    return this.gradesService.update(id, dto);
+    return this.gradesService.update(id, dto, user);
   }
 
   private assertPublicationField(
@@ -222,8 +244,11 @@ export class GradesController {
   @Roles('admin', 'staff')
   @RequirePermissions(PERMISSIONS.GRADES_DELETE)
   @ApiOperation({ summary: 'Delete specific grade (Admin)' })
-  async remove(@Param('id', ParseObjectIdPipe) id: string) {
-    return this.gradesService.remove(id);
+  async remove(
+    @Param('id', ParseObjectIdPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.gradesService.remove(id, user);
   }
 
   @Post('admin/grades/publish')
@@ -246,12 +271,13 @@ export class GradesController {
           : {}),
       },
       user._id,
+      user,
     );
   }
 
   @Post('admin/grades/recalculate-progress')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.GRADES_WRITE)
+  @RequirePermissions(PERMISSIONS.GRADES_WRITE, PERMISSIONS.CONTROL_SCOPE_ALL)
   @ApiOperation({
     summary:
       'Recalculate GPA, completed courses, and automatic level promotion',
@@ -268,7 +294,7 @@ export class GradesController {
 
   @Post('admin/grades/audit-warnings')
   @Roles('admin', 'staff')
-  @RequirePermissions(PERMISSIONS.GRADES_WRITE)
+  @RequirePermissions(PERMISSIONS.GRADES_WRITE, PERMISSIONS.CONTROL_SCOPE_ALL)
   @ApiOperation({
     summary:
       'Audit student CGPA under 2.00 threshold and update academic warnings',

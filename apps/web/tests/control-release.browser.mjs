@@ -18,7 +18,21 @@ const messages = Object.fromEntries(await Promise.all(['ar','en'].map(async loca
 await fs.mkdir(output,{recursive:true});
 const write = (name, value) => fs.writeFile(path.join(output,name),value);
 await write('loader.cjs',`const ts=require(${JSON.stringify(requireWeb.resolve('typescript'))});module.exports=function(source){return ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText};`);
-await write('auth.ts',`export const useAuth=()=>{const role=new URLSearchParams(location.search).get('role');return {user:{_id:'fixture-admin',role:role?'staff':'admin',permissions:role==='visibility'?['grades.visibility.manage']:role==='editor'?['grades.write']:role==='publisher'?['grades.publish']:role==='results-manager'?['grades.visibility.manage','grades.publish']:[]}}};`);
+await write('auth.ts',`
+const publisher = ['grades.publish', 'control.access', 'control.sheets.view'];
+const visibility = ['grades.visibility.manage', 'control.scope.all'];
+const permissionsByRole = {
+  publisher,
+  visibility,
+  editor: ['grades.write'],
+  'scoped-visibility': ['grades.visibility.manage'],
+  'results-manager': [...publisher, ...visibility, 'grades.read'],
+};
+export const useAuth = () => {
+  const role = new URLSearchParams(location.search).get('role');
+  return { user: { _id: 'fixture-admin', role: role ? 'staff' : 'admin', permissions: permissionsByRole[role] ?? [] } };
+};
+`);
 // Render the real panel outside Next while retaining observable navigation.
 await write('navigation.ts',`window.__controlNavigations=[];const router={push:url=>window.__controlNavigations.push(url)};export const useSearchParams=()=>new URLSearchParams(location.search);export const useRouter=()=>router;export const useParams=()=>({locale:location.pathname.includes('/ar/')?'ar':'en'});`);
 const local = relative => path.join(web, relative).replaceAll('\\', '/');
@@ -60,6 +74,7 @@ const batchCourses=Array.from({length:5},(_,index)=>({
 const primary={courseId,sheetId,code:'SYNTH101',level:'1',name:'Synthetic course',nameAr:'SYNTH101'};
 const catalog=[primary,...batchCourses];
 const publishedBatch=new Set();
+const activationTime='2026-12-09T12:00:00Z';
 let lastApproved=false;
 let policy={version:0,rules:{passPercentage:50,finalMinimumPercentage:0,retake:'latest'}};
 let activations=0, withdrawals=0, resets=0, resetConflict=true, active=false, stale=true;
@@ -155,10 +170,20 @@ const server=http.createServer(async(req,res)=>{
         assert.ok(selected.every(Boolean));
         const blocked=selected.filter(course=>course.code==='SYNTH106'&&!lastApproved);
         const ready=selected.filter(course=>!blocked.includes(course));
-        return send({sheets:ready.map(course=>({
-          courseId:course.courseId,sheetId:course.sheetId,courseCode:course.code,component:body.examType,students:1,
-          activeReleaseId:(course===primary?active:publishedBatch.has(course.courseId))?'release-1':null,
-        })),blocked:blocked.map(course=>({courseId:course.courseId,courseCode:course.code,reason:'unapproved'})),
+        return send({sheets:ready.map(course=>{
+          const isActive=course===primary?active:publishedBatch.has(course.courseId);
+          const wasWithdrawn=course===primary&&!active&&withdrawals>0;
+          const state=isActive?'unchanged':wasWithdrawn?'withdrawn':'first';
+          return {
+            courseId:course.courseId,sheetId:course.sheetId,courseCode:course.code,component:body.examType,students:1,
+            publication:{
+              state,baseline:isActive?'active:release-1':wasWithdrawn?'withdrawn:release-1':'none',
+              previous:isActive||wasWithdrawn?{id:'release-1'}:null,
+              lastActivatedAt:isActive||wasWithdrawn?activationTime:null,
+              changes:{added:state==='first'?1:0,changed:0,removed:0},
+            },
+          };
+        }),blocked:blocked.map(course=>({courseId:course.courseId,courseCode:course.code,reason:'unapproved'})),
         releaseDigests:Object.fromEntries(ready.map(course=>[course.sheetId,stale?'old-digest':'new-digest']))});
       }
       if(url.pathname.endsWith('/release-preview/student')){
@@ -193,19 +218,26 @@ const server=http.createServer(async(req,res)=>{
           const targets=catalog.filter(course=>body.courseIds.includes(course.courseId));
           assert.equal(targets.length,body.courseIds.length);
           assert.equal(Object.keys(body.releaseDigests).length,targets.length);
+          assert.equal(Object.keys(body.releaseBaselines).length,targets.length);
           for(const course of targets){
             assert.equal(body.releaseDigests[course.sheetId],'new-digest');
+            assert.equal(body.releaseBaselines[course.sheetId],course===primary&&withdrawals>0?'withdrawn:release-1':'none');
             assert.ok(course.code!=='SYNTH106'||lastApproved);
             if(course===primary)active=true;else publishedBatch.add(course.courseId);
           }
           activations++;
+          return send({count:1,published:targets.map(course=>({
+            courseId:course.courseId,courseCode:course.code,releaseId:'release-1',
+            activatedAt:activationTime,publishedBy:'Test publisher',
+          }))});
         }else{withdrawals++;active=false;}
         return send({count:1});
       }
       if(url.pathname.includes('/control-release-history/')){
         historyReads++;
         if(historyUnavailable){historyUnavailable=false;return send({message:'Unable to load release history'},503);}
-        return send({releases:active?[{_id:'release-1',createdAt:'2026-11-06T12:00:00Z',digest:'new-digest'}]:[],activeReleaseId:active?'release-1':null,pendingJobs:0});
+        return send({releases:active?[{_id:'release-1',createdAt:'2026-11-06T12:00:00Z',digest:'new-digest',
+          activatedAt:activationTime,publishedBy:{en:'Test publisher',ar:'موظف النشر'}}]:[],activeReleaseId:active?'release-1':null,pendingJobs:0});
       }
     }
     if(url.pathname.endsWith('.js')||url.pathname.endsWith('.css')){res.setHeader('Content-Type',url.pathname.endsWith('.js')?'text/javascript':'text/css');return res.end(await fs.readFile(path.join(output,path.basename(url.pathname))));}
@@ -264,10 +296,10 @@ try{
   await page.getByRole('button',{name:en.preview,exact:true}).click();
   await page.getByRole('button',{name:en.activate,exact:true}).click();
   await confirmPublication(en);
-  await page.getByText('Release preview changed; please click Preview Release again before activating',{exact:true}).waitFor();
+  await page.getByText(en.publicationDetails.recheck,{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:en.activate,exact:true}).isEnabled(),false);
   await page.getByRole('button',{name:en.preview,exact:true}).click();
-  await page.getByRole('status').getByText(en.newRelease,{exact:true}).waitFor();
+  await page.getByRole('status').getByText(en.publicationDetails.state.first,{exact:true}).waitFor();
   await page.getByRole('button',{name:en.studentPreview.title,exact:true}).click();
   const studentPreview=page.getByRole('dialog',{name:en.studentPreview.title});
   await studentPreview.getByLabel(en.studentPreview.studentCode).fill('260002');
@@ -283,6 +315,9 @@ try{
   await page.getByRole('button',{name:en.activate,exact:true}).click();
   await confirmPublication(en);
   await page.getByText(en.activated,{exact:true}).waitFor();assert.equal(activations,1);
+  const receipt=page.getByRole('status').filter({hasText:en.publicationDetails.receipt});
+  await receipt.getByText(/Published by Test publisher/).waitFor();
+  assert.equal(await receipt.getByRole('button',{name:en.publicationDetails.viewHistory,exact:true}).isEnabled(),true);
   await page.goto(`${base}/en/admin/grades`);
   assert.equal(await page.getByRole('button',{name:en.studentPreview.title,exact:true}).count(),0);
   await page.getByRole('button',{name:en.tools}).click();
@@ -331,6 +366,7 @@ try{
   await page.getByRole('alert').getByText('Unable to load release history',{exact:true}).waitFor();
   await page.getByRole('button',{name:en.retryTool,exact:true}).click();
   await page.getByText(en.active,{exact:true}).waitFor();
+  await page.getByText('Test publisher',{exact:true}).waitFor();
   await page.locator('main > section').screenshot({path:path.join(output,'english-release.png')});
   await showTool(page,en,en.withdrawTool);
   await page.getByRole('button',{name:en.withdraw,exact:true}).click();assert.equal(withdrawals,0);await page.getByRole('button',{name:en.confirmWithdraw,exact:true}).click();await page.getByText(en.withdrawn,{exact:true}).waitFor();assert.equal(withdrawals,1);
@@ -479,6 +515,9 @@ try{
   await page.goto(`${base}/en/admin/grades?view=visibility&role=editor`);
   await page.getByTestId('fixture-ready').waitFor({state:'attached'});
   assert.equal(await page.getByRole('dialog').count(),0,'grade editing alone must not grant visibility management');
+  await page.goto(`${base}/en/admin/grades?view=visibility&role=scoped-visibility`);
+  await page.getByTestId('fixture-ready').waitFor({state:'attached'});
+  assert.equal(await page.getByRole('dialog').count(),0,'visibility settings require institute-wide scope');
   await page.goto(`${base}/en/admin/grades?view=visibility&role=visibility`);
   await page.getByRole('dialog').waitFor();
   assert.equal(await page.getByRole('button',{name:en.activate,exact:true}).count(),0,'visibility permission must not grant publication');
@@ -717,6 +756,18 @@ try{
   await confirmPublication(en);
   await page.getByText('Selected courses (0)',{exact:true}).waitFor();
   assert.equal(publishedBatch.size,5);
+  await page.setViewportSize({width:390,height:844});
+  const arRelease=messages.ar.controlRelease;
+  await page.goto(`${base}/ar/admin/grades?releaseCourse=${batchCourses[0].courseId}&releaseYear=2026-2027`);
+  await page.getByRole('button',{name:arRelease.preview,exact:true}).click();
+  await page.getByText(arRelease.publicationDetails.state.unchanged,{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:arRelease.activate,exact:true}).isEnabled(),false);
+  await page.goto(`${base}/ar/admin/grades?releaseCourse=${courseId}&releaseYear=2026-2027`);
+  await page.getByRole('button',{name:arRelease.preview,exact:true}).click();
+  await page.getByText(arRelease.publicationDetails.state.withdrawn,{exact:true}).waitFor();
+  await page.getByRole('button',{name:arRelease.publicationDetails.republish,exact:true}).click();
+  await page.getByRole('alertdialog').getByText(arRelease.publicationDetails.state.withdrawn,{exact:false}).waitFor();
+  await page.screenshot({path:path.join(output,'publication-reactivation-ar-mobile.png')});
   assert.deepEqual(errors,[]);
   console.log('Control release browser acceptance passed: real API envelopes, scoped course selection, policy editing, stale preview recovery, activation, withdrawal, history, Arabic/English desktop/mobile.');
 }catch(error){if(page){await page.screenshot({path:path.join(output,'failure.png'),fullPage:true});await write('failure-dom.html',await page.content());}await write('runtime-errors.json',JSON.stringify(errors));if(errors.length)throw new AggregateError([error],`Control release runtime errors: ${errors.join('; ')}`);throw error;}

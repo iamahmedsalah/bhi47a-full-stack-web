@@ -84,7 +84,12 @@ export function ControlPartialOpenDialog({
   }, [candidates, search]);
 
   const deferredCount = candidates.filter((candidate) => candidate.tuitionBlocked).length;
-  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const eligibleSelection = useMemo(() => {
+    const eligible = new Set(selectableCandidates.map(({ studentId }) => studentId));
+    return selectedIds.filter((id) => eligible.has(id));
+  }, [selectableCandidates, selectedIds]);
+  const selectedSet = useMemo(() => new Set(eligibleSelection), [eligibleSelection]);
+  const canOpenCycle = eligibleSelection.length > 0 && !candidatesQuery.isFetching && !candidatesQuery.isError;
   const selectableFilteredIds = useMemo(
     () => filteredCandidates.filter((c) => !c.tuitionBlocked).map((c) => c.studentId),
     [filteredCandidates],
@@ -115,9 +120,10 @@ export function ControlPartialOpenDialog({
   };
 
   const mutation = useMutation({
-    mutationFn: () =>
-      openControlPartialEntry(detail.sheet.id, {
-        studentIds: selectedIds,
+    mutationFn: () => {
+      if (!canOpenCycle) throw new Error('No eligible students selected');
+      return openControlPartialEntry(detail.sheet.id, {
+        studentIds: eligibleSelection,
         includeExcused,
         reason: openReason.trim() || undefined,
         studentReasons: Object.fromEntries(
@@ -127,7 +133,8 @@ export function ControlPartialOpenDialog({
         ),
         expectedRevision:
           candidatesQuery.data?.revision ?? detail.sheet.revision,
-      }),
+      });
+    },
     onSuccess: async () => {
       toast.success(
         isAr
@@ -139,6 +146,7 @@ export function ControlPartialOpenDialog({
       onOpenChange(false);
     },
     onError: (err) => {
+      void candidatesQuery.refetch();
       toast.error(getApiErrorMessage(err));
     },
   });
@@ -209,7 +217,7 @@ export function ControlPartialOpenDialog({
               </div>
               <div className="rounded-lg border border-primary/30 bg-primary/10 px-1 py-2">
                 <dt className="text-muted-foreground">{isAr ? "محدّد" : "Selected"}</dt>
-                <dd className="mt-1 text-lg font-semibold tabular-nums text-primary" aria-live="polite">{selectedIds.length}</dd>
+                <dd className="mt-1 text-lg font-semibold tabular-nums text-primary" aria-live="polite">{eligibleSelection.length}</dd>
               </div>
               <div className="rounded-lg border border-border/70 bg-background/40 px-1 py-2">
                 <dt className="text-muted-foreground">{isAr ? "محجوب" : "On hold"}</dt>
@@ -418,31 +426,36 @@ export function ControlPartialOpenDialog({
           </div>
         </DialogBody>
 
-        <DialogFooter className="gap-2 rtl:sm:justify-start">
-          <Button
-            type="button"
-            disabled={(selectedIds.length === 0 && deferredCount === 0) || candidatesQuery.isFetching || candidatesQuery.isError || mutation.isPending}
-            onClick={() => mutation.mutate()}
-            className="rounded-squircle gap-1.5"
-          >
-            {mutation.isPending && (
-              <Loader2 className="size-4 animate-spin" />
-            )}
-            <span>
+        <DialogFooter className="flex-col items-stretch">
+          <div className="flex flex-wrap items-center justify-end gap-2 rtl:justify-start">
+            <Button
+              type="button"
+              disabled={!canOpenCycle || mutation.isPending}
+              onClick={() => mutation.mutate()}
+              className="rounded-squircle gap-1.5"
+            >
+              {mutation.isPending && (
+                <Loader2 className="size-4 animate-spin" />
+              )}
+              <span>{isAr ? "فتح دورة الرصد" : "Open partial entry"}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={mutation.isPending}
+              onClick={() => onOpenChange(false)}
+              className="rounded-squircle"
+            >
+              {isAr ? "إلغاء" : "Cancel"}
+            </Button>
+          </div>
+          {!eligibleSelection.length && !selectableCandidates.length && deferredCount > 0 && (
+            <p className="text-end text-xs leading-relaxed text-muted-foreground rtl:text-start">
               {isAr
-                ? "فتح دورة الرصد"
-                : `Open partial entry`}
-            </span>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={mutation.isPending}
-            onClick={() => onOpenChange(false)}
-            className="rounded-squircle"
-          >
-            {isAr ? "إلغاء" : "Cancel"}
-          </Button>
+                ? "ارفع الحجب عن طالب واختَرْه لفتح دورة الرصد."
+                : "Clear a student's tuition hold and select them to open the cycle."}
+            </p>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

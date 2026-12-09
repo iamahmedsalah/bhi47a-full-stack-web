@@ -1,12 +1,7 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import {
-  CONTROL_OFFICER_REMOVED_PERMISSIONS,
-  PERMISSIONS,
-  isControlStaff,
-  type ControlCourseScope,
-} from '@student-portal/shared';
+import { PERMISSIONS, type ControlCourseScope } from '@student-portal/shared';
 import { User, type UserDocument } from '../../users/schemas/user.schema';
 import type { AuthenticatedUser } from '../../auth/types/authenticated-request';
 import { Course, CourseDocument } from '../../courses/schemas/course.schema';
@@ -55,6 +50,31 @@ export interface ControlCapabilities {
   scopeAll: boolean;
 }
 
+export function isFacultyGradeEntry(
+  user: AuthenticatedUser,
+  sheet: { workflowState?: string; partialCycle?: { phase: string } | null },
+): boolean {
+  if (
+    user.role !== 'staff' ||
+    !isFacultyMember(user.staffType) ||
+    user.permissions?.includes(PERMISSIONS.CONTROL_STATES_MANAGE)
+  )
+    return false;
+  return sheet.workflowState === 'PARTIAL_OPEN'
+    ? ['EDITING', 'RETURNED'].includes(sheet.partialCycle?.phase ?? '')
+    : ['DRAFT', 'RETURNED'].includes(sheet.workflowState ?? 'DRAFT');
+}
+
+export function hasAllCourseScope(
+  user: Pick<AuthenticatedUser, 'role' | 'permissions'>,
+): boolean {
+  return (
+    user.role === 'admin' ||
+    (user.role === 'staff' &&
+      Boolean(user.permissions?.includes(PERMISSIONS.CONTROL_SCOPE_ALL)))
+  );
+}
+
 @Injectable()
 export class ControlAccessService {
   constructor(
@@ -66,13 +86,10 @@ export class ControlAccessService {
     private readonly users?: Model<UserDocument>,
   ) {}
 
-  private isScopedControlOfficer(user: AuthenticatedUser) {
-    return user.role === 'staff' && isControlStaff(user.staffType);
-  }
-
-  private async controlOfficerScopes(
+  private async assignedScopes(
     user: AuthenticatedUser,
   ): Promise<ControlCourseScope[]> {
+    if (user.role !== 'staff') return [];
     const record = await this.users
       ?.findById(user._id)
       .select('controlCourseScopes')
@@ -81,16 +98,10 @@ export class ControlAccessService {
   }
 
   private has(user: AuthenticatedUser, permission: string): boolean {
-    if (user.role === 'admin') return true;
-    if (
-      user.staffType === 'control' &&
-      CONTROL_OFFICER_REMOVED_PERMISSIONS.some(
-        (restricted) => restricted === permission,
-      )
-    ) {
-      return false;
-    }
-    return Boolean(user.permissions?.includes(permission));
+    return (
+      user.role === 'admin' ||
+      (user.role === 'staff' && Boolean(user.permissions?.includes(permission)))
+    );
   }
 
   /**
@@ -128,14 +139,10 @@ export class ControlAccessService {
       canUnlock: gated(PERMISSIONS.CONTROL_SHEETS_UNLOCK),
       canManageSchemes: gated(PERMISSIONS.CONTROL_SCHEMES_MANAGE),
       canManageStaffEntry:
-        user.role === 'admin' ||
-        (gated(PERMISSIONS.CONTROL_STAFF_ENTRY_MANAGE) &&
-          gated(PERMISSIONS.CONTROL_SCOPE_ALL) &&
-          !this.isScopedControlOfficer(user)),
+        gated(PERMISSIONS.CONTROL_STAFF_ENTRY_MANAGE) &&
+        hasAllCourseScope(user),
       canViewAudit: gated(PERMISSIONS.CONTROL_AUDIT_VIEW),
-      scopeAll:
-        gated(PERMISSIONS.CONTROL_SCOPE_ALL) &&
-        !this.isScopedControlOfficer(user),
+      scopeAll: hasAllCourseScope(user),
     };
   }
 
@@ -162,15 +169,22 @@ export class ControlAccessService {
     academicYear: string,
     semester: string,
   ): Promise<boolean> {
-    if (this.getCapabilities(user).scopeAll) return true;
-    if (this.isScopedControlOfficer(user)) {
-      return (await this.controlOfficerScopes(user)).some(
+    if (hasAllCourseScope(user)) return true;
+    const scopes = await this.assignedScopes(user);
+    if (
+      scopes.some(
         (scope) =>
           scope.courseId === String(course._id) &&
           scope.academicYear === academicYear &&
           scope.semester === semester,
-      );
-    }
+      )
+    )
+      return true;
+    if (
+      user.role !== 'staff' ||
+      (user.staffType && !isTeachingStaff(user.staffType))
+    )
+      return false;
     const staffId = new Types.ObjectId(user._id);
     const [assignment, owned] = await Promise.all([
       this.assignmentModel
@@ -237,6 +251,7 @@ export class ControlAccessService {
   async canWriteCourseGrades(
     user: AuthenticatedUser,
     courseId: string | Types.ObjectId,
+    term?: { academicYear: string; semester: string },
   ) {
     if (
       user.role === 'admin' ||
@@ -245,6 +260,16 @@ export class ControlAccessService {
     )
       return true;
     if (user.role !== 'staff') return false;
+    if (
+      term &&
+      (await this.assignedScopes(user)).some(
+        (scope) =>
+          scope.courseId === String(courseId) &&
+          scope.academicYear === term.academicYear &&
+          scope.semester === term.semester,
+      )
+    )
+      return true;
     const staffId = new Types.ObjectId(user._id);
 
     if (isFacultyMember(user.staffType)) {
@@ -316,8 +341,9 @@ export class ControlAccessService {
   async assertCourseGradeWrite(
     user: AuthenticatedUser,
     courseId: string | Types.ObjectId,
+    term?: { academicYear: string; semester: string },
   ) {
-    if (!(await this.canWriteCourseGrades(user, courseId))) {
+    if (!(await this.canWriteCourseGrades(user, courseId, term))) {
       throw new ForbiddenException(
         'Grade entry is not assigned for this course',
       );
@@ -328,22 +354,23 @@ export class ControlAccessService {
     user: AuthenticatedUser,
     term: { academicYear?: string; semester?: string },
   ): Promise<Record<string, unknown>> {
-    if (this.getCapabilities(user).scopeAll) return {};
-    if (this.isScopedControlOfficer(user)) {
-      const scopes = (await this.controlOfficerScopes(user)).filter(
+    if (hasAllCourseScope(user)) return {};
+    const explicit = (await this.assignedScopes(user))
+      .filter(
         (scope) =>
           (!term.academicYear || scope.academicYear === term.academicYear) &&
           (!term.semester || scope.semester === term.semester),
-      );
-      return scopes.length
-        ? {
-            $or: scopes.map(({ courseId, academicYear, semester }) => ({
-              courseId: new Types.ObjectId(courseId),
-              academicYear,
-              semester,
-            })),
-          }
-        : { courseId: { $in: [] } };
+      )
+      .map(({ courseId, academicYear, semester }) => ({
+        courseId: new Types.ObjectId(courseId),
+        academicYear,
+        semester,
+      }));
+    if (
+      user.role !== 'staff' ||
+      (user.staffType && !isTeachingStaff(user.staffType))
+    ) {
+      return explicit.length ? { $or: explicit } : { courseId: { $in: [] } };
     }
     const staffId = new Types.ObjectId(user._id);
     const assignmentFilter = {
@@ -396,7 +423,9 @@ export class ControlAccessService {
       entry.courseId.$in.push(id);
       byTerm.set(key, entry);
     }
-    return { $or: [{ courseId: { $in: directIds } }, ...byTerm.values()] };
+    return {
+      $or: [...explicit, { courseId: { $in: directIds } }, ...byTerm.values()],
+    };
   }
 
   private requiresSupportingGrant(user: AuthenticatedUser) {
@@ -413,15 +442,18 @@ export class ControlAccessService {
     academicYear: string,
     semester: string,
   ): Promise<Types.ObjectId[] | null> {
-    if (this.getCapabilities(user).scopeAll) return null;
-    if (this.isScopedControlOfficer(user)) {
-      return (await this.controlOfficerScopes(user))
-        .filter(
-          (scope) =>
-            scope.academicYear === academicYear && scope.semester === semester,
-        )
-        .map((scope) => new Types.ObjectId(scope.courseId));
-    }
+    if (hasAllCourseScope(user)) return null;
+    const explicit = (await this.assignedScopes(user))
+      .filter(
+        (scope) =>
+          scope.academicYear === academicYear && scope.semester === semester,
+      )
+      .map(({ courseId }) => new Types.ObjectId(courseId));
+    if (
+      user.role !== 'staff' ||
+      (user.staffType && !isTeachingStaff(user.staffType))
+    )
+      return explicit;
     const staffId = new Types.ObjectId(user._id);
     const [assignments, owned] = await Promise.all([
       this.assignmentModel
@@ -437,11 +469,12 @@ export class ControlAccessService {
           .select('_id')
           .lean()
       : [];
+    const explicitIds = new Map(explicit.map((id) => [String(id), id]));
     const ids = new Map<string, Types.ObjectId>();
     for (const c of [...owned, ...byCode]) ids.set(String(c._id), c._id);
     const scopedIds = [...ids.values()];
     if (this.requiresSupportingGrant(user)) {
-      if (scopedIds.length === 0) return [];
+      if (scopedIds.length === 0) return explicit;
       const granted = await this.courseModel
         .find({
           _id: { $in: scopedIds },
@@ -449,8 +482,10 @@ export class ControlAccessService {
         })
         .select('_id')
         .lean();
-      return granted.map((c) => c._id);
+      for (const { _id } of granted) explicitIds.set(String(_id), _id);
+      return [...explicitIds.values()];
     }
-    return scopedIds;
+    for (const id of scopedIds) explicitIds.set(String(id), id);
+    return [...explicitIds.values()];
   }
 }

@@ -13,7 +13,9 @@ import {
   UploadedFile,
   BadRequestException,
   Res,
+  StreamableFile,
 } from '@nestjs/common';
+import { Readable } from 'node:stream';
 import {
   ApiTags,
   ApiOperation,
@@ -49,6 +51,29 @@ import type { AuthenticatedUser } from '../auth/types/authenticated-request';
 @Controller()
 export class QuizzesController {
   constructor(private readonly quizzesService: QuizzesService) {}
+
+  @Get('students/me/quizzes/:id/:stage/images/:questionId')
+  @Roles('student')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async questionImage(
+    @Param('id') quizId: string,
+    @Param('questionId') questionId: string,
+    @Param('stage') stage: string,
+    @CurrentUser('_id') studentId: string,
+  ) {
+    if (stage !== 'take' && stage !== 'review')
+      throw new BadRequestException('Invalid quiz image context');
+    const image = await this.quizzesService.getStudentQuestionImage(
+      quizId,
+      studentId,
+      questionId,
+      stage === 'review',
+    );
+    return new StreamableFile(Readable.from(image.stream), {
+      type: image.contentType,
+    });
+  }
 
   // ─── Student Endpoints ───────────────────────────────────────────
 
@@ -187,10 +212,13 @@ export class QuizzesController {
   async downloadQuestionsTemplate(
     @Query('format') format: 'xlsx' | 'csv' = 'xlsx',
     @Res() res: Response,
+    @Query('version') version?: string,
   ) {
     const selectedFormat = format === 'csv' ? 'csv' : 'xlsx';
-    const result =
-      await this.quizzesService.generateQuestionsTemplate(selectedFormat);
+    const result = await this.quizzesService.generateQuestionsTemplate(
+      selectedFormat,
+      version === '2',
+    );
     res.setHeader('Content-Type', result.contentType);
     res.setHeader(
       'Content-Disposition',
@@ -292,6 +320,14 @@ export class QuizzesController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<unknown[]> {
     return this.quizzesService.getSubmissions(id, user);
+  }
+
+  @Get('admin/quizzes/:id/analytics')
+  @Roles('admin', 'staff')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions(PERMISSIONS.QUIZZES_SUBMISSIONS_READ)
+  analytics(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.quizzesService.getQuizAnalytics(id, user);
   }
 
   @Get('admin/quizzes/:id/export-analysis')

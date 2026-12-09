@@ -23,7 +23,10 @@ import {
   CourseRegistration,
   type CourseRegistrationDocument,
 } from '../../registrations/schemas/course-registration.schema';
-import { ControlAccessService } from './control-access.service';
+import {
+  ControlAccessService,
+  isFacultyGradeEntry,
+} from './control-access.service';
 import { ControlSheetsService } from './control-sheets.service';
 import { ControlWorkbookService } from './control-workbook.service';
 import {
@@ -121,6 +124,7 @@ export class ControlReportsService {
       query.semester !== detail.sheet.semester
     )
       throw new BadRequestException('Report term must match the open workbook');
+    const showExamStates = !isFacultyGradeEntry(user, detail.sheet);
     const book = new ExcelJS.Workbook();
     if (query.type === 'course') {
       const { rows } = await this.workbook.workbook(user, sheetId);
@@ -138,11 +142,10 @@ export class ControlReportsService {
         'كود المقرر',
         'اسم المقرر',
         'أعمال السنة',
-        'حالة أعمال السنة',
         'الميدتيرم',
-        'حالة الميدتيرم',
+        ...(showExamStates ? ['حالة الميدتيرم'] : []),
         'النهائي',
-        'حالة النهائي',
+        ...(showExamStates ? ['حالة النهائي'] : []),
         'المجموع',
         'التسجيل',
         'المصروفات',
@@ -163,11 +166,14 @@ export class ControlReportsService {
           detail.course.code,
           detail.course.nameAr || detail.course.name,
           value(row.components.coursework),
-          states[row.components.coursework?.status ?? ''] ?? 'لم يرصد',
           value(row.components.midterm),
-          states[row.components.midterm?.status ?? ''] ?? 'لم يرصد',
+          ...(showExamStates
+            ? [states[row.components.midterm?.status ?? ''] ?? 'لم يرصد']
+            : []),
           value(row.components.final),
-          states[row.components.final?.status ?? ''] ?? 'لم يرصد',
+          ...(showExamStates
+            ? [states[row.components.final?.status ?? ''] ?? 'لم يرصد']
+            : []),
           row.result.total ?? '',
           row.notRegistered ? 'غير مسجل' : 'مسجل',
           fees(profile?.tuitionFeesStatus),
@@ -246,7 +252,7 @@ export class ControlReportsService {
               : '',
           ],
         ]);
-        if (key === 'midterm' || key === 'final') {
+        if (showExamStates && key !== 'coursework') {
           const threshold =
             thresholds.get(key) ?? defaultPassThresholdForComponent(key);
           const presentCount = rows.filter(
@@ -274,13 +280,13 @@ export class ControlReportsService {
             eligible ? passed / eligible : 0,
           ]);
           percentage.getCell(2).numFmt = '0.00%';
+          for (const [state, name] of Object.entries(states))
+            analysis.addRow([
+              `${label} - ${name}`,
+              entered.filter((row) => row.components[key]?.status === state)
+                .length,
+            ]);
         }
-        for (const [state, name] of Object.entries(states))
-          analysis.addRow([
-            `${label} - ${name}`,
-            entered.filter((row) => row.components[key]?.status === state)
-              .length,
-          ]);
       }
       style(analysis);
       analysis.getColumn(1).width = 42;
@@ -383,11 +389,10 @@ export class ControlReportsService {
           [
             'التسجيل',
             'أعمال السنة',
-            'حالة أعمال السنة',
             'الميدتيرم',
-            'حالة الميدتيرم',
+            ...(showExamStates ? ['حالة الميدتيرم'] : []),
             'النهائي',
-            'حالة النهائي',
+            ...(showExamStates ? ['حالة النهائي'] : []),
           ].map(
             (label) =>
               `${course.code} - ${course.nameAr || course.name} - ${label}`,
@@ -410,13 +415,19 @@ export class ControlReportsService {
               );
               return [
                 mark
-                  ? ['absent', 'banned'].includes(mark.status)
+                  ? showExamStates &&
+                    key !== 'coursework' &&
+                    ['absent', 'banned'].includes(mark.status)
                     ? 0
-                    : ['excused', 'incomplete'].includes(mark.status)
+                    : ['absent', 'banned', 'excused', 'incomplete'].includes(
+                          mark.status,
+                        )
                       ? ''
                       : mark.grade
                   : '',
-                mark ? (states[mark.status] ?? mark.status) : 'لم يرصد',
+                ...(showExamStates && key !== 'coursework'
+                  ? [mark ? (states[mark.status] ?? mark.status) : 'لم يرصد']
+                  : []),
               ];
             }),
           ]),

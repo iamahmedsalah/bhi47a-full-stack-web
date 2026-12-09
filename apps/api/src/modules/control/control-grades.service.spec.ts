@@ -341,6 +341,36 @@ describe('ControlGradesService.applyChanges', () => {
     expect(auditModel.insertMany).not.toHaveBeenCalled();
   });
 
+  it('requires special-state permission for absence and keeps faculty grade entry numeric', async () => {
+    const unprivileged = build({});
+    const doctor = build({ caps: { canManageStates: true } });
+    const absent = { score: null, status: 'absent' as const };
+    await expect(
+      unprivileged.service.applyChanges(
+        unprivileged.user,
+        unprivileged.sheetId,
+        {
+          changes: [unprivileged.change(absent)],
+        },
+      ),
+    ).resolves.toMatchObject({ results: [{ code: 'states_permission' }] });
+    const faculty = {
+      ...doctor.user,
+      role: 'staff' as const,
+      staffType: 'doctor' as const,
+    };
+    await expect(
+      doctor.service.applyChanges(faculty, doctor.sheetId, {
+        changes: [doctor.change(absent)],
+      }),
+    ).resolves.toMatchObject({ results: [{ code: 'numeric_grade_only' }] });
+    await expect(
+      doctor.service.applyChanges(faculty, doctor.sheetId, {
+        changes: [doctor.change({ score: 0, status: 'present' })],
+      }),
+    ).resolves.toMatchObject({ summary: { ok: 1 } });
+  });
+
   it('keeps blank, zero and absent distinct', async () => {
     const zero = build({});
     const zeroRes = await zero.service.applyChanges(zero.user, zero.sheetId, {
@@ -352,7 +382,7 @@ describe('ControlGradesService.applyChanges', () => {
     )[1] as Record<string, any>;
     expect(zeroUpdate.$set).toMatchObject({ grade: 0, status: 'present' });
 
-    const absent = build({});
+    const absent = build({ caps: { canManageStates: true } });
     await absent.service.applyChanges(absent.user, absent.sheetId, {
       changes: [absent.change({ score: undefined, status: 'absent' })],
     });

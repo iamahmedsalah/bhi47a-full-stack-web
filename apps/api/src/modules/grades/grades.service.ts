@@ -74,7 +74,10 @@ import {
   PERMISSIONS,
 } from '@student-portal/shared';
 import { coursesForDepartment } from '../courses/utils/course-curriculum.util';
-import { ControlAccessService } from '../control/services/control-access.service';
+import {
+  ControlAccessService,
+  hasAllCourseScope,
+} from '../control/services/control-access.service';
 import { isConsecutiveAcademicYear } from '../registrations/utils/academic-year.util';
 import type { CourseRegistration } from '../registrations/schemas/course-registration.schema';
 
@@ -734,7 +737,37 @@ export class GradesService implements OnModuleInit {
     };
   }
 
-  async saveGrade(dto: SaveGradeDto): Promise<GradeDocument> {
+  private async gradeScope(
+    user?: AuthenticatedUser,
+    term: { academicYear?: string; semester?: string } = {},
+  ): Promise<Record<string, unknown>> {
+    if (!user || hasAllCourseScope(user)) return {};
+    if (!this.controlAccess) throw new ForbiddenException();
+    return this.controlAccess.petitionScope(user, term);
+  }
+
+  private async assertGradeScope(
+    user: AuthenticatedUser | undefined,
+    courseId: Types.ObjectId,
+    academicYear: string,
+    semester: string,
+  ) {
+    if (!user || hasAllCourseScope(user)) return;
+    if (!this.controlAccess || !Types.ObjectId.isValid(courseId)) {
+      throw new ForbiddenException();
+    }
+    await this.controlAccess.assertCourseIdScope(
+      user,
+      String(courseId),
+      academicYear,
+      semester,
+    );
+  }
+
+  async saveGrade(
+    dto: SaveGradeDto,
+    user?: AuthenticatedUser,
+  ): Promise<GradeDocument> {
     // 1. Resolve student (user)
     const student = await this.userModel.findOne({
       studentCode: dto.studentCode,
@@ -752,6 +785,12 @@ export class GradesService implements OnModuleInit {
       throw new NotFoundException('المادة غير موجودة'); // Course not found
     }
 
+    await this.assertGradeScope(
+      user,
+      course._id,
+      dto.academicYear,
+      dto.semester,
+    );
     await this.assertSheetEditable(
       course._id,
       dto.academicYear,
@@ -760,6 +799,7 @@ export class GradesService implements OnModuleInit {
     );
 
     const filter = {
+      ...(user && !hasAllCourseScope(user) ? { courseId: course._id } : {}),
       studentCode: dto.studentCode,
       courseCode: dto.courseCode.toUpperCase(),
       examType: dto.examType,
@@ -786,20 +826,28 @@ export class GradesService implements OnModuleInit {
       status: dto.status || 'present',
       academicYear: dto.academicYear,
       semester: dto.semester,
-      isPublished: dto.isPublished !== undefined ? dto.isPublished : false,
+      ...(dto.isPublished !== undefined
+        ? { isPublished: dto.isPublished }
+        : {}),
     };
 
     // Upsert (insert or update)
     const gradeDoc = await this.gradeModel.findOneAndUpdate(
       filter,
-      { $set: updateData },
+      {
+        $set: updateData,
+        ...(dto.isPublished === undefined
+          ? { $setOnInsert: { isPublished: false } }
+          : {}),
+      },
       { new: true, upsert: true },
     );
 
     if (gradeDoc) await this.bumpPublicationRevision();
-    if (gradeDoc && gradeDoc.isPublished) {
-      if (gradeDoc.examType === 'final')
-        await this.syncPublishedAcademicProgress([gradeDoc.studentId]);
+    if (gradeDoc?.isPublished && gradeDoc.examType === 'final') {
+      await this.syncPublishedAcademicProgress([gradeDoc.studentId]);
+    }
+    if (gradeDoc?.isPublished && dto.isPublished === true) {
       try {
         const profile = await this.studentProfileModel
           .findOne({ userId: gradeDoc.studentId })
@@ -839,29 +887,21 @@ export class GradesService implements OnModuleInit {
     return gradeDoc as any;
   }
 
-  async findAll(query: QueryGradeDto) {
+  async findAll(query: QueryGradeDto, user?: AuthenticatedUser) {
     const { page, limit, skip } = buildPaginationOptions(query);
-    const filter: any = { cleared: { $ne: true } };
-
-    if (query.studentCode) {
-      filter.studentCode = query.studentCode;
-    }
-
-    if (query.courseCode) {
-      filter.courseCode = query.courseCode.toUpperCase();
-    }
-
-    if (query.examType) {
-      filter.examType = query.examType;
-    }
-
-    if (query.isPublished !== undefined) {
-      filter.isPublished = query.isPublished;
-    }
-
-    if (query.status) {
-      filter.status = query.status;
-    }
+    const filter = {
+      ...(await this.gradeScope(user)),
+      cleared: { $ne: true },
+      ...(query.studentCode ? { studentCode: query.studentCode } : {}),
+      ...(query.courseCode
+        ? { courseCode: query.courseCode.toUpperCase() }
+        : {}),
+      ...(query.examType ? { examType: query.examType } : {}),
+      ...(query.isPublished !== undefined
+        ? { isPublished: query.isPublished }
+        : {}),
+      ...(query.status ? { status: query.status } : {}),
+    };
 
     let sortField = 'createdAt';
     if (query.sortBy === 'studentCode' || query.sortBy === 'studentName')
@@ -926,17 +966,55 @@ export class GradesService implements OnModuleInit {
     return grade;
   }
 
-  async update(id: string, updateData: Partial<Grade>): Promise<GradeDocument> {
+  async update(
+    id: string,
+    updateData: Partial<Grade>,
+    user?: AuthenticatedUser,
+  ): Promise<GradeDocument> {
     const existing = await this.gradeModel.findById(id);
     if (!existing) {
       throw new NotFoundException('الدرجة غير موجودة');
     }
+    await this.assertGradeScope(
+      user,
+      existing.courseId,
+      existing.academicYear,
+      existing.semester,
+    );
     await this.assertSheetEditable(
       existing.courseId,
       existing.academicYear,
       existing.semester,
       existing.examType,
     );
+    const academicYear = updateData.academicYear ?? existing.academicYear;
+    const semester = updateData.semester ?? existing.semester;
+    const examType = updateData.examType ?? existing.examType;
+    const courseCode =
+      updateData.courseCode?.toUpperCase() ?? existing.courseCode;
+    const course =
+      courseCode === existing.courseCode
+        ? undefined
+        : await this.courseModel.findOne({ code: courseCode });
+    if (courseCode !== existing.courseCode && !course) {
+      throw new NotFoundException('Course not found');
+    }
+    if (
+      course ||
+      academicYear !== existing.academicYear ||
+      semester !== existing.semester ||
+      examType !== existing.examType
+    ) {
+      const courseId = course?._id ?? existing.courseId;
+      await this.assertGradeScope(user, courseId, academicYear, semester);
+      await this.assertSheetEditable(
+        courseId,
+        academicYear,
+        semester,
+        examType,
+      );
+    }
+
     const finalGrade =
       updateData.grade !== undefined ? updateData.grade : existing.grade;
     const finalMax =
@@ -951,16 +1029,32 @@ export class GradesService implements OnModuleInit {
 
     const mergedData = {
       ...updateData,
+      ...(course
+        ? { courseId: course._id, courseCode, courseName: course.name }
+        : {}),
       percentage,
       letterGrade: scale.letter,
       gradePoints: scale.points,
     };
 
-    const updated = await this.gradeModel.findByIdAndUpdate(
-      id,
-      { $set: mergedData },
-      { new: true },
-    );
+    const updated =
+      user && !hasAllCourseScope(user)
+        ? await this.gradeModel.findOneAndUpdate(
+            {
+              _id: id,
+              courseId: existing.courseId,
+              academicYear: existing.academicYear,
+              semester: existing.semester,
+              examType: existing.examType,
+            },
+            { $set: mergedData },
+            { new: true },
+          )
+        : await this.gradeModel.findByIdAndUpdate(
+            id,
+            { $set: mergedData },
+            { new: true },
+          );
     if (!updated) {
       throw new NotFoundException('الدرجة غير موجودة');
     }
@@ -974,17 +1068,34 @@ export class GradesService implements OnModuleInit {
     return updated;
   }
 
-  async remove(id: string): Promise<{ message: string }> {
+  async remove(
+    id: string,
+    user?: AuthenticatedUser,
+  ): Promise<{ message: string }> {
     const target = await this.gradeModel.findById(id).lean();
-    if (target) {
-      await this.assertSheetEditable(
-        target.courseId,
-        target.academicYear,
-        target.semester,
-        target.examType,
-      );
-    }
-    const deleted = await this.gradeModel.findByIdAndDelete(id);
+    if (!target) throw new NotFoundException('الدرجة غير موجودة');
+    await this.assertGradeScope(
+      user,
+      target.courseId,
+      target.academicYear,
+      target.semester,
+    );
+    await this.assertSheetEditable(
+      target.courseId,
+      target.academicYear,
+      target.semester,
+      target.examType,
+    );
+    const deleted =
+      user && !hasAllCourseScope(user)
+        ? await this.gradeModel.findOneAndDelete({
+            _id: id,
+            courseId: target.courseId,
+            academicYear: target.academicYear,
+            semester: target.semester,
+            examType: target.examType,
+          })
+        : await this.gradeModel.findByIdAndDelete(id);
     if (deleted?.isPublished) await this.bumpPublicationRevision();
     if (!deleted) {
       throw new NotFoundException('الدرجة غير موجودة');
@@ -1014,6 +1125,7 @@ export class GradesService implements OnModuleInit {
       PublishGradesDto,
       'academicYear' | 'semester' | 'examType' | 'level' | 'courseCode'
     >,
+    user?: AuthenticatedUser,
   ) {
     if (dto.examType && !CONTROL_RESULT_EXAM_TYPES.includes(dto.examType)) {
       throw new BadRequestException(
@@ -1024,7 +1136,7 @@ export class GradesService implements OnModuleInit {
       throw new ConflictException(
         'Use the level visibility settings for access. Release Control results by course and term.',
       );
-    const filter: Record<string, unknown> = {};
+    const filter = await this.gradeScope(user, dto);
     if (dto.academicYear) filter.academicYear = dto.academicYear;
     if (dto.semester) filter.semester = dto.semester;
     if (dto.courseCode) filter.courseCode = dto.courseCode.toUpperCase();
@@ -1107,6 +1219,9 @@ export class GradesService implements OnModuleInit {
       component: string;
       students: number;
       activeReleaseId: string | null;
+      publication: Awaited<
+        ReturnType<ControlReleaseStore['describePublication']>
+      > & { lastActivatedAt: string | null };
     }> = [];
     const releaseDigests: Record<string, string> = {};
     const blocked: Array<{
@@ -1125,7 +1240,27 @@ export class GradesService implements OnModuleInit {
             return { courseId, courseCode, reason: 'missingSheet' } as const;
           try {
             const preview = await releases.preview(sheet);
-            return { sheet, preview };
+            const publication = await releases.describePublication(
+              sheet._id,
+              preview,
+            );
+            const activations = publication.previous
+              ? await this.releaseActivations(sheet._id, [
+                  publication.previous.id,
+                ])
+              : null;
+            return {
+              sheet,
+              preview,
+              publication: {
+                ...publication,
+                lastActivatedAt: publication.previous
+                  ? (activations
+                      ?.get(publication.previous.id)
+                      ?.at.toISOString() ?? null)
+                  : null,
+              },
+            };
           } catch (error) {
             if (!(error instanceof ConflictException)) throw error;
             return { courseId, courseCode, reason: releaseBlocker(error) };
@@ -1137,7 +1272,7 @@ export class GradesService implements OnModuleInit {
           blocked.push(result);
           continue;
         }
-        const { sheet, preview } = result;
+        const { sheet, preview, publication } = result;
         const sheetId = String(sheet._id);
         ready.push({
           courseId: String(sheet.courseId),
@@ -1146,6 +1281,7 @@ export class GradesService implements OnModuleInit {
           component: sheet.component,
           students: preview.count,
           activeReleaseId: preview.activeReleaseId,
+          publication,
         });
         releaseDigests[sheetId] = preview.digest;
       }
@@ -1156,7 +1292,7 @@ export class GradesService implements OnModuleInit {
   async previewControlRelease(dto: PublishGradesDto, user?: AuthenticatedUser) {
     if (dto.courseIds !== undefined)
       return this.previewSelectedControlReleases(dto, user);
-    const sheets = await this.controlReleaseSheets(dto);
+    const sheets = await this.controlReleaseSheets(dto, user);
     const items: Array<{
       sheetId: string;
       courseCode: string;
@@ -1200,7 +1336,7 @@ export class GradesService implements OnModuleInit {
   ): Promise<StudentReleasePreview> {
     const sheets =
       dto.courseIds === undefined
-        ? await this.controlReleaseSheets(dto)
+        ? await this.controlReleaseSheets(dto, user)
         : await this.controlSheetModel
             .find(await this.selectedReleaseScope(dto, user))
             .lean();
@@ -1250,12 +1386,29 @@ export class GradesService implements OnModuleInit {
     const status = simulateOpenWindow
       ? await this.getStudentResultsStatus(studentId, true)
       : liveStatus;
+    const resultScope = ({
+      courseId,
+      academicYear,
+      semester,
+    }: {
+      courseId: unknown;
+      academicYear?: string;
+      semester?: string;
+    }) => `${String(courseId)}|${academicYear}|${semester}`;
+    const allowedCourses =
+      user && !hasAllCourseScope(user)
+        ? new Set(sheets.map(resultScope))
+        : null;
     const grades = status.isOpen
-      ? await this.loadStudentResultRows(
-          studentId,
-          drafts,
-          dto,
-          simulateOpenWindow,
+      ? (
+          await this.loadStudentResultRows(
+            studentId,
+            drafts,
+            dto,
+            simulateOpenWindow,
+          )
+        ).filter(
+          (grade) => !allowedCourses || allowedCourses.has(resultScope(grade)),
         )
       : [];
     const hasVisibleFinal = grades.some(
@@ -1264,7 +1417,7 @@ export class GradesService implements OnModuleInit {
     let academic: StudentReleasePreview['academic'] = {
       level: status.studentLevel,
     };
-    if (hasVisibleFinal && !status.provisional) {
+    if (!allowedCourses && hasVisibleFinal && !status.provisional) {
       if (dto.examType === 'final') {
         const [projected] = await this.syncPublishedAcademicProgress(
           [studentId],
@@ -1657,9 +1810,45 @@ export class GradesService implements OnModuleInit {
     };
   }
 
-  async controlReleaseHistory(id: string) {
+  private async releaseActivations(
+    sheetId: Types.ObjectId,
+    releaseIds: string[],
+  ) {
+    type Activation = {
+      _id: string;
+      actorId: Types.ObjectId;
+      at: Date;
+    };
+    if (!releaseIds.length) return new Map<string, Activation>();
+    const activations = await this.controlAudit.aggregate<Activation>([
+      {
+        $match: {
+          sheetId,
+          action: 'PUBLISH',
+          'newValue.releaseId': { $in: releaseIds },
+        },
+      },
+      { $sort: { at: -1, _id: -1 } },
+      {
+        $group: {
+          _id: '$newValue.releaseId',
+          actorId: { $first: '$actorId' },
+          at: { $first: '$at' },
+        },
+      },
+    ]);
+    return new Map(activations.map((entry) => [entry._id, entry]));
+  }
+
+  async controlReleaseHistory(id: string, user?: AuthenticatedUser) {
     const sheet = await this.controlSheetModel.findById(id).lean();
     if (!sheet) throw new NotFoundException('Control sheet not found');
+    await this.assertGradeScope(
+      user,
+      sheet.courseId,
+      sheet.academicYear,
+      sheet.semester,
+    );
     const db = this.gradeModel.db;
     const releases = await db
       .collection('control_releases')
@@ -1685,17 +1874,46 @@ export class GradesService implements OnModuleInit {
     const pendingByRelease = new Map(
       pendingCounts.map((entry) => [String(entry._id), entry.count]),
     );
+    const activations = await this.releaseActivations(
+      sheet._id,
+      releases.map((release) => String(release._id)),
+    );
+    const actorIds = [
+      ...new Set(
+        [...activations.values()].map(({ actorId }) => String(actorId)),
+      ),
+    ];
+    const actors = actorIds.length
+      ? await this.userModel
+          .find({ _id: { $in: actorIds } })
+          .select('name nameAr')
+          .lean()
+      : [];
+    const publisherNames = new Map(
+      actors.map((actor) => [
+        String(actor._id),
+        { ar: actor.nameAr || actor.name, en: actor.name },
+      ]),
+    );
     const pendingJobs = pendingCounts.reduce(
       (total, entry) => total + entry.count,
       0,
     );
     return {
-      releases: releases.map((r) => ({
-        _id: String(r._id),
-        createdAt: new Date(r.createdAt).toISOString(),
-        digest: String(r.digest),
-        pendingJobs: pendingByRelease.get(String(r._id)) ?? 0,
-      })),
+      releases: releases.map((r) => {
+        const id = String(r._id);
+        const activation = activations.get(id);
+        return {
+          _id: id,
+          createdAt: new Date(r.createdAt).toISOString(),
+          digest: String(r.digest),
+          pendingJobs: pendingByRelease.get(id) ?? 0,
+          activatedAt: activation?.at.toISOString() ?? null,
+          publishedBy: activation
+            ? (publisherNames.get(String(activation.actorId)) ?? null)
+            : null,
+        };
+      }),
       activeReleaseId: pointer?.active ? String(pointer.releaseId) : null,
       pendingJobs,
     };
@@ -1710,6 +1928,7 @@ export class GradesService implements OnModuleInit {
     session: ClientSession,
     isPublished: boolean,
     releaseEvidence: { _id: Types.ObjectId; digest: string } | null,
+    at?: Date,
   ) {
     await this.controlSheetModel.updateOne(
       { _id: sheet._id },
@@ -1727,6 +1946,7 @@ export class GradesService implements OnModuleInit {
           action: isPublished ? 'PUBLISH' : 'HIDE',
           source: 'SYSTEM',
           actorId: new Types.ObjectId(actorId),
+          at,
           newValue: {
             isPublished,
             ...(releaseEvidence
@@ -1750,10 +1970,19 @@ export class GradesService implements OnModuleInit {
       throw new BadRequestException('Select a publication preview');
     const scope = await this.selectedReleaseScope(dto, user);
     const digests = dto.releaseDigests ?? {};
+    const baselines = dto.releaseBaselines;
     const releases = this.controlReleases;
     await releases.prepare();
     const session = await this.gradeModel.db.startSession();
     let count = 0;
+    type Receipt = {
+      courseId: string;
+      courseCode: string;
+      releaseId: string;
+      activatedAt: string;
+      publishedBy: string;
+    };
+    let published: Receipt[] = [];
     try {
       await session.withTransaction(async () => {
         await this.bumpPublicationRevision(session);
@@ -1770,6 +1999,11 @@ export class GradesService implements OnModuleInit {
           new Set(sheets.map((sheet) => String(sheet.courseId))).size !==
             sheets.length ||
           Object.keys(digests).length !== sheets.length ||
+          (baselines !== undefined &&
+            (Object.keys(baselines).length !== sheets.length ||
+              sheets.some(
+                (sheet) => typeof baselines[String(sheet._id)] !== 'string',
+              ))) ||
           sheets.some(
             (sheet) =>
               typeof digests[String(sheet._id)] !== 'string' ||
@@ -1778,20 +2012,32 @@ export class GradesService implements OnModuleInit {
         ) {
           throw new ConflictException('Release preview changed; preview again');
         }
+        const receipts: Receipt[] = [];
         for (const sheet of sheets) {
           const evidence = await releases.activate(
             sheet,
             user._id,
             session,
             digests[String(sheet._id)],
+            undefined,
+            baselines?.[String(sheet._id)],
           );
+          const activatedAt = new Date();
           await this.recordControlPublication(
             sheet,
             user._id,
             session,
             true,
             evidence,
+            activatedAt,
           );
+          receipts.push({
+            courseId: String(sheet.courseId),
+            courseCode: sheet.courseCode,
+            releaseId: String(evidence._id),
+            activatedAt: activatedAt.toISOString(),
+            publishedBy: user.name,
+          });
         }
         const result = await this.gradeModel.updateMany(
           {
@@ -1805,24 +2051,28 @@ export class GradesService implements OnModuleInit {
           { session },
         );
         count = result.modifiedCount;
+        published = receipts;
       });
     } finally {
       await session.endSession();
     }
     this.scheduleControlReleases();
-    return { count };
+    return { count, published };
   }
 
   async publishGrades(
     dto: PublishGradesDto,
     actorId?: string,
+    user?: AuthenticatedUser,
   ): Promise<{ count: number }> {
     if (dto.examType && !CONTROL_RESULT_EXAM_TYPES.includes(dto.examType)) {
       throw new BadRequestException(
         'Only coursework, midterm and final results are managed here',
       );
     }
-    const filter: any = {
+    const authorizationScope = await this.gradeScope(user, dto);
+    const filter: Record<string, unknown> = {
+      ...authorizationScope,
       cleared: { $ne: true },
       examType: { $in: CONTROL_RESULT_EXAM_TYPES },
     };
@@ -1921,7 +2171,7 @@ export class GradesService implements OnModuleInit {
         }
         // Cleared draft rows must not prevent withdrawal of an older snapshot.
         if (!dto.isPublished && !dto.level) {
-          const sheetFilter: Record<string, unknown> = {};
+          const sheetFilter = { ...authorizationScope };
           if (dto.academicYear) sheetFilter.academicYear = dto.academicYear;
           if (dto.semester) sheetFilter.semester = dto.semester;
           if (dto.courseCode)

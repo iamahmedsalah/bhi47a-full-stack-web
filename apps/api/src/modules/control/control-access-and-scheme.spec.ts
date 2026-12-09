@@ -209,13 +209,14 @@ describe('ControlAccessService', () => {
       tokenVersion: 1,
       permissions: [
         PERMISSIONS.CONTROL_ACCESS,
-        PERMISSIONS.CONTROL_SCOPE_ALL,
+        PERMISSIONS.CONTROL_SHEETS_APPROVE,
         PERMISSIONS.CONTROL_STAFF_ENTRY_MANAGE,
       ],
     };
     const course = { _id: courseId, code: 'CS101' };
     expect(service.getCapabilities(user)).toMatchObject({
       canAccess: true,
+      canApprove: true,
       scopeAll: false,
       canManageStaffEntry: false,
     });
@@ -242,6 +243,23 @@ describe('ControlAccessService', () => {
     await expect(service.petitionScope(user, {})).resolves.toEqual({
       $or: [{ courseId, academicYear: '2026-2027', semester: 'first' }],
     });
+    await expect(
+      service.listScopedCourseIds(
+        {
+          ...user,
+          permissions: [...user.permissions, PERMISSIONS.CONTROL_SCOPE_ALL],
+        },
+        '2026-2027',
+        'second',
+      ),
+    ).resolves.toBeNull();
+    await expect(
+      service.listScopedCourseIds(
+        { ...user, staffType: 'administrative' },
+        '2026-2027',
+        'first',
+      ),
+    ).resolves.toEqual([courseId]);
     users.findById.mockReturnValue(chain({ controlCourseScopes: [] }));
     await expect(
       service.listScopedCourseIds(user, '2026-2027', 'first'),

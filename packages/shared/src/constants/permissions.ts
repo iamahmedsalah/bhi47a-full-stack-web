@@ -256,11 +256,7 @@ export const STAFF_ASSIGNABLE_PERMISSIONS = [
 export type StaffAssignablePermission =
   (typeof STAFF_ASSIGNABLE_PERMISSIONS)[number];
 
-/**
- * Course-scoped Control grade-entry permissions automatically granted to supporting
- * academic staff (TA / Assistant Lecturer) when at least one course has grade entry
- * enabled for them, and revoked when zero courses remain enabled.
- */
+/** Permissions commonly needed for course-scoped Control grade entry. */
 export const CONTROL_COURSE_ENTRY_PERMISSIONS = [
   PERMISSIONS.CONTROL_ACCESS,
   PERMISSIONS.CONTROL_SHEETS_VIEW,
@@ -271,35 +267,17 @@ export const CONTROL_COURSE_ENTRY_PERMISSIONS = [
   PERMISSIONS.CONTROL_EXPORT,
 ] as const satisfies readonly StaffAssignablePermission[];
 
-/**
- * Default Control permissions for faculty doctors (mandatory grade entry + petitions).
- */
+/** Suggested Control permissions for faculty doctors. */
 export const DOCTOR_CONTROL_DEFAULT_PERMISSIONS = [
   ...CONTROL_COURSE_ENTRY_PERMISSIONS,
   PERMISSIONS.CONTROL_PETITIONS_CREATE,
 ] as const satisfies readonly StaffAssignablePermission[];
-
-export const CONTROL_OFFICER_UNSCOPED_PERMISSIONS: readonly Permission[] = [
-  PERMISSIONS.CONTROL_SCOPE_ALL,
-  PERMISSIONS.CONTROL_STAFF_ENTRY_MANAGE,
-  PERMISSIONS.GRADES_READ,
-  PERMISSIONS.GRADES_WRITE,
-  PERMISSIONS.GRADES_DELETE,
-  PERMISSIONS.GRADES_PUBLISH,
-  PERMISSIONS.GRADES_VISIBILITY_MANAGE,
-  PERMISSIONS.GRADES_EXPORT,
-];
 
 export const CONTROL_HEAD_WORKFLOW_PERMISSIONS = [
   PERMISSIONS.CONTROL_SHEETS_RETURN,
   PERMISSIONS.CONTROL_SHEETS_APPROVE,
   PERMISSIONS.CONTROL_FINAL_APPROVE,
   PERMISSIONS.CONTROL_SHEETS_APPROVE_OWN,
-] as const;
-
-export const CONTROL_OFFICER_REMOVED_PERMISSIONS = [
-  ...CONTROL_HEAD_WORKFLOW_PERMISSIONS,
-  PERMISSIONS.CONTROL_SHEETS_REOPEN,
 ] as const;
 
 const CONTROL_OFFICER_DEFAULT_PERMISSIONS = [
@@ -354,7 +332,6 @@ export const STAFF_TYPE_DEFAULT_PERMISSIONS = {
     PERMISSIONS.COMPLAINTS_READ,
     PERMISSIONS.CONTROL_ACCESS,
     PERMISSIONS.CONTROL_SHEETS_VIEW,
-    PERMISSIONS.CONTROL_SCOPE_ALL,
     PERMISSIONS.CONTROL_SHEETS_APPROVE,
     PERMISSIONS.CONTROL_FINAL_APPROVE,
     PERMISSIONS.CONTROL_SHEETS_PASS_THRESHOLD,

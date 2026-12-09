@@ -11,7 +11,10 @@ import { HistoricalPublicationService } from './historical-publication.service';
 
 @Controller('admin/grades/historical-publication')
 @Roles('admin', 'staff')
-@RequirePermissions(PERMISSIONS.GRADES_HISTORICAL_PUBLISH)
+@RequirePermissions(
+  PERMISSIONS.GRADES_HISTORICAL_PUBLISH,
+  PERMISSIONS.CONTROL_SCOPE_ALL,
+)
 export class HistoricalPublicationController {
   constructor(private readonly publication: HistoricalPublicationService) {}
 

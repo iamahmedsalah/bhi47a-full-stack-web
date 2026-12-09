@@ -13,7 +13,6 @@ import {
   PERMISSIONS,
   COURSE_LEVEL_VALUES,
   calculateGradeScale,
-  computeCoursework,
   validateMark,
   type GradeStatus,
 } from '@student-portal/shared';
@@ -88,20 +87,13 @@ export class ControlPetitionsService {
       user,
       dto.sheetId,
     );
-    await this.access.assertCourseGradeWrite(user, sheet.courseId);
-    const [scheme, rules] = await Promise.all([
-      this.schemes.getScheme(
-        String(sheet.courseId),
-        sheet.academicYear,
-        sheet.semester,
-      ),
-      this.schemes.requireEnabledComponent(
-        String(sheet.courseId),
-        sheet.academicYear,
-        sheet.semester,
-        sheet.component,
-      ),
-    ]);
+    await this.access.assertCourseGradeWrite(user, sheet.courseId, sheet);
+    const rules = await this.schemes.requireEnabledComponent(
+      String(sheet.courseId),
+      sheet.academicYear,
+      sheet.semester,
+      sheet.component,
+    );
 
     const seenStudents = new Set<string>();
     for (const item of dto.items) {
@@ -189,6 +181,10 @@ export class ControlPetitionsService {
       }
 
       const proposedStatus: GradeStatus = item.proposedStatus ?? 'present';
+      if (sheet.component === 'coursework' && proposedStatus !== 'present')
+        throw new BadRequestException(
+          'أعمال السنة تقبل درجة رقمية فقط / Coursework accepts a numeric mark only',
+        );
       const hasScore =
         item.proposedScore !== undefined && item.proposedScore !== null;
 
@@ -202,8 +198,6 @@ export class ControlPetitionsService {
       }
 
       let proposedScore: number | null = null;
-      let proposedAttendanceMark: number | null = null;
-      let proposedQuizzesMark: number | null = null;
 
       if (SCORELESS.includes(proposedStatus)) {
         if (hasScore) {
@@ -224,36 +218,6 @@ export class ControlPetitionsService {
           );
         }
         proposedScore = round2(item.proposedScore as number);
-
-        if (sheet.component === 'coursework') {
-          if (
-            item.proposedAttendanceMark == null ||
-            item.proposedQuizzesMark == null
-          ) {
-            throw new BadRequestException(
-              `يجب إدخال درجتي الحضور والاختبارات لأعمال السنة للطالب ${student.studentCode}`,
-            );
-          }
-          if (
-            item.proposedAttendanceMark > scheme.courseworkAttendanceMax ||
-            item.proposedQuizzesMark > scheme.courseworkQuizzesMax
-          ) {
-            throw new BadRequestException(
-              `تجاوز الحد المخصص للحضور (${scheme.courseworkAttendanceMax}) أو الاختبارات (${scheme.courseworkQuizzesMax}) للطالب ${student.studentCode}`,
-            );
-          }
-          const computed = computeCoursework(
-            item.proposedAttendanceMark,
-            item.proposedQuizzesMark,
-          );
-          if (computed !== proposedScore) {
-            throw new BadRequestException(
-              `مجموع الحضور والاختبارات لا يساوي الدرجة المقترحة للطالب ${student.studentCode}`,
-            );
-          }
-          proposedAttendanceMark = round2(item.proposedAttendanceMark);
-          proposedQuizzesMark = round2(item.proposedQuizzesMark);
-        }
       }
 
       const existing = gradeByStudent.get(item.studentId);
@@ -289,11 +253,7 @@ export class ControlPetitionsService {
           : null;
 
       const isUnchanged =
-        currentStatus === proposedStatus &&
-        currentScore === proposedScore &&
-        (sheet.component !== 'coursework' ||
-          (currentAttendanceMark === proposedAttendanceMark &&
-            currentQuizzesMark === proposedQuizzesMark));
+        currentStatus === proposedStatus && currentScore === proposedScore;
 
       if (isUnchanged) {
         throw new BadRequestException(
@@ -313,8 +273,8 @@ export class ControlPetitionsService {
         baselineRev: existing?.rev ?? 0,
         proposedScore,
         proposedStatus,
-        proposedAttendanceMark,
-        proposedQuizzesMark,
+        proposedAttendanceMark: null,
+        proposedQuizzesMark: null,
         studentReason: item.studentReason?.trim() || null,
         decision: 'PENDING',
         decisionNote: null,
@@ -826,7 +786,10 @@ export class ControlPetitionsService {
               ...(keepApproved
                 ? { controlApprovedRev: newRev, controlApprovedStatus: status }
                 : {}),
-              ...(petition.component === 'coursework' && score !== null
+              ...(petition.component === 'coursework' &&
+              score !== null &&
+              item.proposedAttendanceMark != null &&
+              item.proposedQuizzesMark != null
                 ? {
                     attendanceMark: item.proposedAttendanceMark,
                     quizzesMark: item.proposedQuizzesMark,
@@ -836,7 +799,10 @@ export class ControlPetitionsService {
 
             const unsetPayload: Record<string, unknown> = {
               ...(!keepApproved ? { controlApprovedRev: '' } : {}),
-              ...(petition.component !== 'coursework' || score === null
+              ...(petition.component !== 'coursework' ||
+              score === null ||
+              item.proposedAttendanceMark == null ||
+              item.proposedQuizzesMark == null
                 ? { attendanceMark: '', quizzesMark: '' }
                 : {}),
             };

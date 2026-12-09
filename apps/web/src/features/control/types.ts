@@ -199,6 +199,7 @@ export interface ControlSheetDetails {
     canEditReview?: boolean;
     canEditPublished: boolean;
     canManageStates: boolean;
+    numericOnly?: boolean;
     canLock: boolean;
     canUnlock: boolean;
     canManageSchemes: boolean;
@@ -386,6 +387,7 @@ export interface ControlAuditRow {
 }
 
 export interface WorkbookEntry extends ControlEntry {
+  canReenter?: boolean;
   attendanceMark: number | null;
   quizzesMark: number | null;
   grace?: {

@@ -9,6 +9,12 @@ export type QuizDocument = Quiz & Document;
 
 export type QuestionType = 'mcq' | 'true_false';
 
+export interface QuizDeliveryQuota {
+  type: QuestionType;
+  points: number;
+  count: number;
+}
+
 export class QuizQuestion {
   @Prop({ required: true })
   id!: string;
@@ -30,6 +36,15 @@ export class QuizQuestion {
 
   @Prop({ trim: true })
   explanation?: string;
+
+  @Prop({ type: String })
+  bankQuestionId?: string;
+
+  @Prop({ type: String, enum: ['manual', 'excel'] })
+  source?: 'manual' | 'excel';
+
+  @Prop({ type: String })
+  imageId?: string;
 }
 
 @Schema({
@@ -37,7 +52,27 @@ export class QuizQuestion {
   timestamps: true,
 })
 export class Quiz {
-  @Prop({ required: true, trim: true })
+  @Prop({ type: Number, enum: [2] })
+  presentationVersion?: 2;
+
+  @Prop({ type: String })
+  draftKey?: string;
+
+  @Prop({ type: Number })
+  revision?: number;
+
+  @Prop({ type: Date })
+  publishedAt?: Date;
+
+  @Prop({ type: Array, default: undefined })
+  deliveryQuotas?: QuizDeliveryQuota[];
+
+  @Prop({
+    trim: true,
+    required(this: Quiz) {
+      return this.presentationVersion !== 2 || this.isPublished;
+    },
+  })
   title!: string;
 
   @Prop({ trim: true })
@@ -124,3 +159,10 @@ QuizSchema.index({ courseId: 1, isPublished: 1 });
 QuizSchema.index({ courseId: 1, isPublished: 1, createdAt: -1 });
 QuizSchema.index({ courseId: 1, isPublished: 1, startsAt: 1, endsAt: 1 });
 QuizSchema.index({ creatorId: 1 });
+QuizSchema.index(
+  { creatorId: 1, draftKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { draftKey: { $type: 'string' } },
+  },
+);

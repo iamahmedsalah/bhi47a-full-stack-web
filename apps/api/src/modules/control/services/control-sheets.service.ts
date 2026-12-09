@@ -49,7 +49,10 @@ import type {
   ControlTermQueryDto,
   OpenSheetDto,
 } from '../dto/control.dto';
-import { ControlAccessService } from './control-access.service';
+import {
+  ControlAccessService,
+  isFacultyGradeEntry,
+} from './control-access.service';
 import { GradingSchemeService } from './grading-scheme.service';
 import { toControlEntry, type ControlEntry } from '../utils/control-entry.util';
 
@@ -510,7 +513,7 @@ export class ControlSheetsService {
 
     this.access.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_CREATE);
     if (typeof this.access.assertCourseGradeWrite === 'function') {
-      await this.access.assertCourseGradeWrite(user, course._id);
+      await this.access.assertCourseGradeWrite(user, course._id, dto);
     }
     const sheet = await this.sheetModel.findOneAndUpdate(
       filter,
@@ -540,6 +543,7 @@ export class ControlSheetsService {
     const canWriteGrades = await this.access.canWriteCourseGrades(
       user,
       sheet.courseId,
+      sheet,
     );
     const locker = sheet.lockedBy
       ? await this.userModel
@@ -652,7 +656,13 @@ export class ControlSheetsService {
         canImport: caps.canImport && canWriteGrades,
         canExport: caps.canExport,
         canEditPublished: caps.canEditPublished && canWriteGrades,
-        canManageStates: caps.canManageStates && canWriteGrades,
+        canManageStates:
+          caps.canManageStates &&
+          canWriteGrades &&
+          sheet.component !== 'coursework' &&
+          !isFacultyGradeEntry(user, sheet),
+        numericOnly:
+          sheet.component === 'coursework' || isFacultyGradeEntry(user, sheet),
         canLock: caps.canLock && !sheet.locked,
         canUnlock: caps.canUnlock && sheet.locked,
         canManageSchemes: caps.canManageSchemes,
@@ -732,7 +742,12 @@ export class ControlSheetsService {
         notRegistered: !rosterIds.has(id) || enrollment.get(id) === 'CANCELLED',
         ...(enrollment.get(id) === 'PROVISIONAL' ? { provisional: true } : {}),
         score: entry?.score ?? null,
-        status: entry?.status ?? null,
+        status:
+          sheet.component === 'coursework' || isFacultyGradeEntry(user, sheet)
+            ? entry?.score == null
+              ? null
+              : 'present'
+            : (entry?.status ?? null),
         rev: entry?.rev ?? 0,
         isPublished: entry?.isPublished ?? null,
         updatedAt: entry?.updatedAt ?? null,

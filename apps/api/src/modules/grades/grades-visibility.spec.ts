@@ -20,6 +20,7 @@ import { PERMISSIONS_KEY } from '../auth/decorators/permissions.decorator';
 import { GradesController } from './grades.controller';
 import { GradesService } from './grades.service';
 import { PublishGradesDto, UpdateGradesSettingsDto } from './dto/grade.dto';
+import { ControlAccessService } from '../control/services/control-access.service';
 
 const student = { level: '1', studentCode: '260001' };
 const midterm = { courseCode: 'CS101', examType: 'midterm' };
@@ -32,6 +33,143 @@ beforeEach(() => {
 });
 afterEach(() => {
   jest.restoreAllMocks();
+});
+
+describe('Staff grade permissions and course scope', () => {
+  const courseId = new Types.ObjectId();
+  const academicYear = '2026-2027';
+  const staff: AuthenticatedUser = {
+    _id: String(new Types.ObjectId()),
+    role: 'staff',
+    staffType: 'control',
+    name: 'Scoped staff',
+    permissions: [PERMISSIONS.GRADES_READ, PERMISSIONS.GRADES_EXPORT],
+    mustChangePassword: false,
+    tokenVersion: 1,
+  };
+  const courseScopes = [
+    { courseId: String(courseId), academicYear, semester: 'first' },
+  ];
+
+  function fixture(scopes = courseScopes) {
+    const course = { _id: courseId, code: 'CS101' };
+    const target = {
+      ...courseScopes[0],
+      courseId,
+      examType: 'midterm',
+      courseCode: course.code,
+    };
+    const query = (value: unknown) => {
+      const result = {
+        select: () => result,
+        sort: () => result,
+        skip: () => result,
+        limit: () => result,
+        populate: () => result,
+        lean: () => Promise.resolve(value),
+      };
+      return result;
+    };
+    const gradeModel = {
+      find: jest.fn(() => query([])),
+      countDocuments: jest.fn().mockResolvedValue(0),
+      findById: jest.fn(() =>
+        Object.assign(Promise.resolve(target), query(target)),
+      ),
+      findOneAndUpdate: jest.fn(),
+      findOneAndDelete: jest.fn(),
+    };
+    const controlAccess = new ControlAccessService(
+      { findById: () => query(course) } as never,
+      {} as never,
+      { findById: () => query({ controlCourseScopes: scopes }) } as never,
+    );
+    const service = Object.assign(
+      Object.create(GradesService.prototype) as GradesService,
+      {
+        gradeModel,
+        controlAccess,
+        courseModel: { findOne: () => Promise.resolve(course) },
+        userModel: {
+          findOne: () => Promise.resolve({ _id: new Types.ObjectId() }),
+        },
+        bumpPublicationRevision: jest.fn().mockResolvedValue(undefined),
+        assertSheetEditable: jest.fn().mockResolvedValue(undefined),
+      },
+    );
+    return { service, gradeModel, controller: new GradesController(service) };
+  }
+
+  it('uses the same course, year and term filter for the list, count and export', async () => {
+    const { controller, gradeModel } = fixture();
+    const filter = {
+      $or: [{ courseId, academicYear, semester: 'first' }],
+      courseCode: 'CS102',
+    };
+    await controller.findAll({ courseCode: 'cs102' }, staff);
+    await controller.exportRows({ courseCode: 'cs102' }, staff);
+    expect(gradeModel.find).toHaveBeenCalledTimes(2);
+    expect(gradeModel.find).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining(filter),
+    );
+    expect(gradeModel.find).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining(filter),
+    );
+    expect(gradeModel.countDocuments).toHaveBeenCalledWith(
+      expect.objectContaining(filter),
+    );
+    expect(
+      Reflect.getMetadata(
+        PERMISSIONS_KEY,
+        Reflect.get(GradesController.prototype, 'exportRows'),
+      ),
+    ).toEqual([PERMISSIONS.GRADES_READ, PERMISSIONS.GRADES_EXPORT]);
+  });
+
+  it('rejects moves to an unassigned term and deletion when no course is assigned', async () => {
+    const { service, gradeModel } = fixture();
+    await expect(
+      service.update('synthetic', { semester: 'second' }, staff),
+    ).rejects.toThrow(ForbiddenException);
+    expect(gradeModel.findOneAndUpdate).not.toHaveBeenCalled();
+
+    const unassigned = fixture([]);
+    await expect(unassigned.service.remove('synthetic', staff)).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(unassigned.gradeModel.findOneAndDelete).not.toHaveBeenCalled();
+    await unassigned.controller.findAll({}, staff);
+    expect(unassigned.gradeModel.find).toHaveBeenCalledWith(
+      expect.objectContaining({ courseId: { $in: [] } }),
+    );
+  });
+
+  it('preserves publication when a scoped grade writer saves without a publication choice', async () => {
+    const { service, gradeModel } = fixture();
+    gradeModel.findOneAndUpdate.mockResolvedValue({
+      isPublished: true,
+      examType: 'midterm',
+    });
+    await service.saveGrade(
+      {
+        studentCode: '260001',
+        courseCode: 'CS101',
+        academicYear,
+        semester: 'first',
+        examType: 'midterm',
+        grade: 15,
+        maxGrade: 20,
+      },
+      staff,
+    );
+    expect(gradeModel.findOneAndUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ courseId }),
+      expect.objectContaining({ $setOnInsert: { isPublished: false } }),
+      { new: true, upsert: true },
+    );
+  });
 });
 
 describe('Selected Control releases', () => {
@@ -49,6 +187,7 @@ describe('Selected Control releases', () => {
     const actor = {
       _id: String(new Types.ObjectId()),
       role: 'staff',
+      name: 'Test publisher',
     } as AuthenticatedUser;
     const dto = {
       academicYear: '2026-2027',
@@ -66,6 +205,12 @@ describe('Selected Control releases', () => {
           count: 2,
           activeReleaseId: null,
         });
+      }),
+      describePublication: jest.fn().mockResolvedValue({
+        state: 'first',
+        baseline: 'none',
+        previous: null,
+        changes: { added: 2, changed: 0, removed: 0 },
       }),
       prepare: jest.fn().mockResolvedValue(undefined),
       activate: jest.fn().mockResolvedValue({
@@ -148,12 +293,9 @@ describe('Selected Control releases', () => {
     );
     expect(session.withTransaction).toHaveBeenCalledTimes(1);
     expect(releases.activate).toHaveBeenCalledTimes(4);
-    expect(releases.activate).not.toHaveBeenCalledWith(
-      sheets[4],
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-    );
+    expect(
+      releases.activate.mock.calls.some(([sheet]) => sheet === sheets[4]),
+    ).toBe(false);
     expect(updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         courseId: { $in: readyIds.map((id) => new Types.ObjectId(id)) },
@@ -1026,6 +1168,10 @@ describe('Released grade visibility', () => {
       const guard = new PermissionsGuard(new Reflector());
       expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
       permissions = [permission];
+      if (method === 'updateSettings') {
+        expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
+        permissions.push(PERMISSIONS.CONTROL_SCOPE_ALL);
+      }
       expect(guard.canActivate(context)).toBe(true);
       permissions = [];
       expect(() => guard.canActivate(context)).toThrow(ForbiddenException);

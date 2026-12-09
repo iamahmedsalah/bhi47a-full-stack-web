@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -42,7 +43,8 @@ export function StaffPermissionsDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         dir={locale === "ar" ? "rtl" : "ltr"}
-        className="flex max-h-[88vh] max-w-3xl flex-col overflow-hidden border-border bg-card"
+        flush
+        className="max-w-3xl"
       >
         <DialogHeader>
           <DialogTitle>
@@ -52,15 +54,14 @@ export function StaffPermissionsDialog({
           </DialogTitle>
           <DialogDescription>{t("permissions.description")}</DialogDescription>
         </DialogHeader>
-        <div className="flex-1 space-y-4 overflow-y-auto py-2">
+        <DialogBody>
           <StaffPermissionFields
             value={selected}
             onChange={setSelected}
-            currentStaffType={staff.staffType}
             disabled={pending}
           />
-        </div>
-        <DialogFooter className="rtl:sm:justify-start">
+        </DialogBody>
+        <DialogFooter>
           <Button type="button" variant="secondary" onClick={onClose}>
             {t("cancel")}
           </Button>
@@ -68,7 +69,7 @@ export function StaffPermissionsDialog({
             type="button"
             disabled={pending}
             onClick={() => onSave(selected)}
-            className="gap-2"
+            className="gap-2 rtl:order-first"
           >
             {pending && <Loader2 className="h-4 w-4 animate-spin" />}
             {t("save")}

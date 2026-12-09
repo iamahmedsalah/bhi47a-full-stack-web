@@ -1,6 +1,5 @@
 import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import {
-  CONTROL_COURSE_ENTRY_PERMISSIONS,
   MAX_COURSE_DOCTORS,
   type ControlCourseScope,
 } from '@student-portal/shared';
@@ -20,8 +19,6 @@ import {
   CourseStaffAssignment,
   type CourseStaffAssignmentDocument,
 } from '../attendance/schemas/course-staff-assignment.schema';
-import type { UserDocument } from '../users/schemas/user.schema';
-import { syncCourseEntryPermissions } from '../courses/utils/control-course-grants';
 
 interface Member {
   _id: Types.ObjectId;
@@ -200,50 +197,6 @@ export class StaffCourseAssignmentsService {
         { session },
       );
     }
-  }
-
-  reconcileEntryPermissions(
-    staff: Member,
-    users: Model<UserDocument>,
-    session: ClientSession,
-  ) {
-    return syncCourseEntryPermissions(
-      [String(staff._id)],
-      users,
-      this.courses,
-      this.attendanceAssignments,
-      session,
-    );
-  }
-
-  async restoreStoredCourseGrants(users: Model<UserDocument>) {
-    const storedIds = await this.courses.distinct('gradeEntryStaffIds');
-    const ids = [...new Set(storedIds.map(String))].filter((id) =>
-      Types.ObjectId.isValid(id),
-    );
-    if (!ids.length) return 0;
-    const staff = await users
-      .find({
-        _id: { $in: ids },
-        role: 'staff',
-        staffType: { $in: ['teaching_assistant', 'assistant_lecturer'] },
-        permissions: { $not: { $all: [...CONTROL_COURSE_ENTRY_PERMISSIONS] } },
-      })
-      .select('_id')
-      .lean();
-    for (const member of staff) {
-      await users.db.transaction((session) =>
-        syncCourseEntryPermissions(
-          [String(member._id)],
-          users,
-          this.courses,
-          this.attendanceAssignments,
-          session,
-          true,
-        ),
-      );
-    }
-    return staff.length;
   }
 
   async sync(staff: Member, courseIds: string[], session: ClientSession) {

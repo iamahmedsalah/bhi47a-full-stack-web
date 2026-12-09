@@ -84,6 +84,7 @@ export interface GradeItem {
   academicYear: string;
   semester: string;
   isPublished: boolean;
+  controlManaged?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -113,6 +114,13 @@ export async function listAdminGrades(
   return response.data;
 }
 
+export async function listGradeExportRows(
+  params: Record<string, unknown>,
+): Promise<ListGradesResponse> {
+  const response = await api.get<ListGradesResponse>("/admin/grades/export", { params });
+  return response.data;
+}
+
 export async function saveGrade(
   dto: Record<string, unknown>,
 ): Promise<GradeItem> {
@@ -133,9 +141,17 @@ export async function deleteGrade(id: string): Promise<{ message: string }> {
   return response.data;
 }
 
+export interface PublishedControlRelease {
+  courseId: string;
+  courseCode: string;
+  releaseId: string;
+  activatedAt: string;
+  publishedBy: string;
+}
+
 export async function publishGradesBulk(
   dto: Record<string, unknown>,
-): Promise<{ count: number }> {
+): Promise<{ count: number; published?: PublishedControlRelease[] }> {
   if (dto.isPublished && !dto.releaseDigests) {
     if (dto.courseIds !== undefined)
       throw new Error("Preview selected Control courses before publishing");
@@ -145,7 +161,10 @@ export async function publishGradesBulk(
     );
     dto = { ...dto, releaseDigests: preview.data.releaseDigests };
   }
-  const response = await api.post<{ count: number }>(
+  const response = await api.post<{
+    count: number;
+    published?: PublishedControlRelease[];
+  }>(
     "/admin/grades/publish",
     dto,
   );

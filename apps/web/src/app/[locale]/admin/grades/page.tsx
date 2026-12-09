@@ -17,6 +17,7 @@ import {
   FileCheck2,
   FileEdit,
   Loader2,
+  MoreVertical,
   RefreshCw,
   UploadCloud,
 } from "lucide-react";
@@ -31,6 +32,8 @@ import {
   type ColumnDef,
 } from "@/components/ui/data-table-shell";
 import { DataUploadDialog } from "@/components/ui/data-upload-dialog";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { FilterBar } from "@/components/ui/filter-bar";
 import { PageSkeletonLoader } from "@/components/ui/page-suspense-fallback";
 import { AdminActionGroup } from '@/components/admin/action-group';
@@ -45,12 +48,14 @@ import {
 } from "@/components/ui/select";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { TableCell } from "@/components/ui/table";
-import { listAdminGrades, type GradeItem } from "@/features/grades/api";
+import { deleteGrade, listAdminGrades, listGradeExportRows, saveGrade, updateGrade, type GradeItem } from "@/features/grades/api";
+import { GradeFormDialog } from "@/features/grades/components/grade-form-dialog";
 import { RecalculateLevelsModal } from "@/features/grades/components/recalculate-levels-modal";
 import { AuditWarningsModal } from "@/features/grades/components/audit-warnings-modal";
 import { GradesPublishingModal } from "@/features/grades/components/grades-publishing-modal";
 import { HistoricalPublicationModal } from "@/features/grades/components/historical-publication-modal";
-import { calculateGradeScale, STUDENT_READ_PERMISSIONS } from "@student-portal/shared";
+import { getGradeAccess } from "@/features/grades/access";
+import { calculateGradeScale, PERMISSIONS, STUDENT_READ_PERMISSIONS } from "@student-portal/shared";
 
 interface CourseOption {
   _id: string;
@@ -93,19 +98,11 @@ function GradesPageContent() {
     "coursework",
     "total",
   ].includes(activeTab);
-  // Academic maintenance is independent of Control's restriction on mark editing.
-  const canManageAcademicProgress =
-    isAdmin ||
-    (user?.role === "staff" &&
-      Boolean(user.permissions?.includes("grades.write")));
-  const canManageVisibility =
-    isAdmin || Boolean(user?.permissions?.includes("grades.visibility.manage"));
-  const canPublishHistorical =
-    isAdmin ||
-    (user?.role === "staff" &&
-      Boolean(user.permissions?.includes("grades.historical.publish")));
-  const canUploadGrades =
-    isAdmin || Boolean(user?.permissions?.includes("uploads.import"));
+  const access = getGradeAccess(user);
+  const canUploadGrades = isAdmin;
+  const canListCourses = isAdmin || Boolean(user?.permissions?.includes(PERMISSIONS.COURSES_READ));
+  const canAddGrade = access.write && canListCourses;
+
 
   const [search, setSearch] = useState("");
   const settledSearch = normalizeSearchText(search);
@@ -118,12 +115,17 @@ function GradesPageContent() {
   const [isAuditWarningsOpen, setIsAuditWarningsOpen] = useState(false);
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
   const [isHistoricalPublishOpen, setIsHistoricalPublishOpen] = useState(false);
+  const [gradeDraft, setGradeDraft] = useState<GradeItem | "new" | null>(null);
+  const [gradeToRemove, setGradeToRemove] = useState<GradeItem | null>(null);
+  const [savingGrade, setSavingGrade] = useState(false);
+  const [removingGrade, setRemovingGrade] = useState(false);
   const [sortBy, setSortBy] = useState<string>("studentCode");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
   const limit = 10;
 
   const coursesQuery = useQuery({
-    queryKey: ["grade-courses"],
+    queryKey: ["grade-courses", user?._id],
+    enabled: (access.read || access.write) && canListCourses,
     queryFn: async () => {
       const response = await api.get<PaginatedResponse<CourseOption>>(
         "/admin/courses",
@@ -147,7 +149,8 @@ function GradesPageContent() {
   };
 
   const gradesQuery = useQuery({
-    queryKey: ["grades", queryParams],
+    queryKey: ["grades", user?._id, queryParams],
+    enabled: access.read,
     queryFn: ({ signal }) => listAdminGrades(queryParams, signal),
   });
 
@@ -170,6 +173,19 @@ function GradesPageContent() {
   const refreshGrades = () =>
     queryClient.invalidateQueries({ queryKey: ["grades"] });
 
+  const removeSelectedGrade = async (item: GradeItem) => {
+    setRemovingGrade(true);
+    try {
+      await deleteGrade(item._id);
+      await refreshGrades();
+      toast.success(isAr ? "تم حذف الدرجة" : "Grade deleted");
+    } catch (error) {
+      toast.error(getApiErrorMessage(error));
+    } finally {
+      setRemovingGrade(false);
+    }
+  };
+
   const handleExport = async () => {
     setIsExporting(true);
     try {
@@ -177,7 +193,7 @@ function GradesPageContent() {
       let exportPage = 1;
       let exportTotalPages = 1;
       do {
-        const result = await listAdminGrades({
+        const result = await listGradeExportRows({
           ...queryParams,
           page: exportPage,
           limit: 100,
@@ -371,6 +387,43 @@ function GradesPageContent() {
     },
   ];
 
+  if (access.write || access.remove) {
+    columns.push({
+      key: "actions",
+      header: isAr ? "الإجراءات" : "Actions",
+      render: (item) => (
+        <TableCell className="p-4">
+          {!item.controlManaged && (
+            <DropdownMenu.Root dir={isAr ? "rtl" : "ltr"}>
+              <DropdownMenu.Trigger asChild>
+                <Button type="button" variant="ghost" size="icon"
+                  aria-label={isAr ? "إجراءات الدرجة" : "Grade actions"}>
+                  <MoreVertical className="size-4" />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content align="end" className="z-50 min-w-40 space-y-0.5 rounded-xl border bg-popover p-1 text-popover-foreground shadow-xl">
+                  {access.write && (
+                    <DropdownMenu.Item onSelect={() => setGradeDraft(item)}
+                      className="cursor-pointer rounded-md px-2.5 py-2 text-sm outline-none data-highlighted:bg-secondary">
+                      {t("form.editTitle")}
+                    </DropdownMenu.Item>
+                  )}
+                  {access.remove && (
+                    <DropdownMenu.Item disabled={removingGrade} onSelect={() => setGradeToRemove(item)}
+                      className="cursor-pointer rounded-md px-2.5 py-2 text-sm text-danger outline-none data-highlighted:bg-secondary data-disabled:opacity-50">
+                      {isAr ? "حذف الدرجة" : "Delete grade"}
+                    </DropdownMenu.Item>
+                  )}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+          )}
+        </TableCell>
+      ),
+    });
+  }
+
   return (
     <div className="animate-fade-in space-y-6 p-2 md:p-6">
       <PageTitleBanner
@@ -382,45 +435,54 @@ function GradesPageContent() {
             : "Manage exam grades, results, and student academic progress."
         }
       />
-      <div data-admin-tab-strip="" role="group" aria-label={isAr ? "مكوّنات الدرجات" : "Grade components"}>
-        {[
-          {
-            key: "final",
-            label: isAr ? "الامتحان النهائي" : "Final Exam",
-            shortLabel: isAr ? "النهائي" : "Final",
-            icon: FileCheck2,
-          },
-          {
-            key: "midterm",
-            label: isAr ? "الميدتيرم" : "Midterm Exam",
-            shortLabel: isAr ? "الميدتيرم" : "Midterm",
-            icon: FileEdit,
-          },
-          {
-            key: "coursework",
-            label: isAr ? "أعمال السنة" : "Coursework",
-            shortLabel: isAr ? "أعمال السنة" : "Coursework",
-            icon: ClipboardList,
-          },
-        ].map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            aria-pressed={activeTab === tab.key}
-            aria-label={tab.label}
-            onClick={() => {
-              setActiveTab(tab.key);
-              setPage(1);
-            }}
-          >
-            <tab.icon aria-hidden="true" className="size-4 shrink-0" />
-            <span className="md:hidden">{tab.shortLabel}</span>
-            <span className="hidden md:inline">{tab.label}</span>
-          </button>
-        ))}
-      </div>
+      {access.read && (
+        <div data-admin-tab-strip="" role="group" aria-label={isAr ? "مكوّنات الدرجات" : "Grade components"}>
+          {[
+            {
+              key: "final",
+              label: isAr ? "الامتحان النهائي" : "Final Exam",
+              shortLabel: isAr ? "النهائي" : "Final",
+              icon: FileCheck2,
+            },
+            {
+              key: "midterm",
+              label: isAr ? "الميدتيرم" : "Midterm Exam",
+              shortLabel: isAr ? "الميدتيرم" : "Midterm",
+              icon: FileEdit,
+            },
+            {
+              key: "coursework",
+              label: isAr ? "أعمال السنة" : "Coursework",
+              shortLabel: isAr ? "أعمال السنة" : "Coursework",
+              icon: ClipboardList,
+            },
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              aria-pressed={activeTab === tab.key}
+              aria-label={tab.label}
+              onClick={() => {
+                setActiveTab(tab.key);
+                setPage(1);
+              }}
+            >
+              <tab.icon aria-hidden="true" className="size-4 shrink-0" />
+              <span className="md:hidden">{tab.shortLabel}</span>
+              <span className="hidden md:inline">{tab.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       <AdminActionGroup rtl={isAr} actions={[
+        canAddGrade && {
+          id: "add-grade",
+          label: t("form.addTitle"),
+          icon: <FileEdit />,
+          size: "default",
+          onSelect: () => setGradeDraft("new"),
+        },
         canUploadGrades && !isControlComponent && {
           id: "upload",
           label: isAr ? "رفع الدرجات" : "Upload Grades",
@@ -429,7 +491,7 @@ function GradesPageContent() {
           size: "default",
           onSelect: () => setIsUploadOpen(true),
         },
-        {
+        access.exportRows && {
           id: "export",
           label: isAr ? "تصدير" : "Export",
           icon: isExporting ? <Loader2 className="animate-spin" /> : <Download />,
@@ -437,21 +499,21 @@ function GradesPageContent() {
           disabled: isExporting,
           onSelect: handleExport,
         },
-        canPublishHistorical && {
+        access.historical && {
           id: "publish-history",
           label: isAr ? "نشر الدرجات التاريخية" : "Publish historical grades",
           icon: <UploadCloud />,
           size: "default",
           onSelect: () => setIsHistoricalPublishOpen(true),
         },
-        canManageVisibility && {
+        access.visibility && {
           id: "visibility",
           label: isAr ? "إتاحة النتائج وجدولتها" : "Results visibility and schedule",
           icon: <CalendarClock />,
           size: "default",
           onSelect: () => setIsPublishModalOpen(true),
         },
-        canManageAcademicProgress && {
+        access.academicProgress && {
           id: "recalculate",
           label: isAr ? "إعادة حساب المعدل والمستويات" : "Recalculate GPA and levels",
           icon: <RefreshCw className="text-sky-400" />,
@@ -459,7 +521,7 @@ function GradesPageContent() {
           className: "border-sky-500/30 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20",
           onSelect: () => setIsRecalculateOpen(true),
         },
-        canManageAcademicProgress && {
+        access.academicProgress && {
           id: "audit",
           label: isAr ? "تدقيق إنذارات الـ CGPA" : "Audit CGPA Warnings",
           icon: <AlertTriangle className="text-amber-400" />,
@@ -468,171 +530,232 @@ function GradesPageContent() {
           onSelect: () => setIsAuditWarningsOpen(true),
         },
       ]} />
-      {canPublishHistorical && (
+      {access.historical && (
         <HistoricalPublicationModal
           open={isHistoricalPublishOpen}
           onOpenChange={setIsHistoricalPublishOpen}
           isAr={isAr}
         />
       )}
-      <ControlReleasePanel locale={locale} />
-      <HelpNote
-        title={isAr ? "ملاحظات إتاحة النتائج" : "Result visibility notes"}
-      >
-        {tControl("visibilityNote")}
-      </HelpNote>
+      {access.publish && <ControlReleasePanel locale={locale} />}
+      {access.read && (
+        <>
+          <HelpNote
+            title={isAr ? "ملاحظات إتاحة النتائج" : "Result visibility notes"}
+          >
+            {tControl("visibilityNote")}
+          </HelpNote>
 
-      <FilterBar
-        compact
-        search={search}
-        onSearchChange={(value) => {
-          setSearch(value);
-          setPage(1);
-        }}
-        searchPlaceholder={
-          isAr ? "بحث بكود الطالب..." : "Search by student code..."
-        }
-      >
-        <Select
-          value={selectedStatus}
-          onValueChange={(value) => {
-            setSelectedStatus(value);
-            setPage(1);
+          <FilterBar
+            compact
+            search={search}
+            onSearchChange={(value) => {
+              setSearch(value);
+              setPage(1);
+            }}
+            searchPlaceholder={
+              isAr ? "بحث بكود الطالب..." : "Search by student code..."
+            }
+          >
+            <Select
+              value={selectedStatus}
+              onValueChange={(value) => {
+                setSelectedStatus(value);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="w-full sm:w-45">
+                <SelectValue placeholder={t("status")} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">
+                  {isAr ? "كل الحالات" : "All statuses"}
+                </SelectItem>
+                <SelectItem value="present">{isAr ? "حاضر" : "Present"}</SelectItem>
+                <SelectItem value="absent">{isAr ? "غائب" : "Absent"}</SelectItem>
+                <SelectItem value="banned">{isAr ? "محروم" : "Banned"}</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select
+              value={selectedCourse}
+              onValueChange={(value) => {
+                setSelectedCourse(value);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="w-full sm:w-60">
+                <SelectValue placeholder={isAr ? "المقرر" : "Course"} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">
+                  {isAr ? "كل المقررات" : "All courses"}
+                </SelectItem>
+                {(coursesQuery.data ?? []).map((course) => (
+                  <SelectItem key={course._id} value={course.code}>
+                    {course.code} -{" "}
+                    {isAr
+                      ? course.nameAr || course.name
+                      : course.nameEn || course.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={`${sortBy}:${sortOrder}`}
+              onValueChange={(val) => {
+                const [f, o] = val.split(":");
+                setSortBy(f);
+                setSortOrder(o as "asc" | "desc");
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="w-full sm:w-56">
+                <SelectValue placeholder={isAr ? "الترتيب" : "Sort by"} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="studentCode:asc">
+                  {isAr ? "كود الطالب (تصاعدي 1-9)" : "Student Code (Asc 1-9)"}
+                </SelectItem>
+                <SelectItem value="studentCode:desc">
+                  {isAr ? "كود الطالب (تنازلي 9-1)" : "Student Code (Desc 9-1)"}
+                </SelectItem>
+                <SelectItem value="studentName:asc">
+                  {isAr ? "اسم الطالب (أ - ي)" : "Student Name (A - Z)"}
+                </SelectItem>
+                <SelectItem value="studentName:desc">
+                  {isAr ? "اسم الطالب (ي - أ)" : "Student Name (Z - A)"}
+                </SelectItem>
+                <SelectItem value="grade:desc">
+                  {isAr ? "الدرجة (الأعلى أولاً)" : "Grade (Highest first)"}
+                </SelectItem>
+                <SelectItem value="grade:asc">
+                  {isAr ? "الدرجة (الأقل أولاً)" : "Grade (Lowest first)"}
+                </SelectItem>
+                <SelectItem value="createdAt:desc">
+                  {isAr ? "تاريخ الإضافة (الأحدث أولاً)" : "Date Added (Newest)"}
+                </SelectItem>
+                <SelectItem value="createdAt:asc">
+                  {isAr ? "تاريخ الإضافة (الأقدم أولاً)" : "Date Added (Oldest)"}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </FilterBar>
+
+          <p className="text-sm text-muted-foreground">
+            {isAr ? "عرض" : "Showing"}{" "}
+            <span className="font-bold text-foreground">
+              {fromRow}-{toRow}
+            </span>{" "}
+            {isAr ? "من" : "of"}{" "}
+            <span className="font-bold text-foreground">{total}</span>
+          </p>
+
+          <DataTableShell
+            mobileCards={{ identity: "studentName", summary: ["studentName","studentCode","course","grade","status"] }}
+            columns={columns}
+            data={grades}
+            keyExtractor={(item) => item._id}
+            isLoading={gradesQuery.isLoading}
+            isError={gradesQuery.isError}
+            error={gradesQuery.error}
+            sortBy={sortBy}
+            sortOrder={sortOrder}
+            onSortChange={(field, order) => {
+              setSortBy(field);
+              setSortOrder(order);
+              setPage(1);
+            }}
+            emptyMessage={
+              isAr
+                ? "لا توجد درجات مطابقة للفلاتر."
+                : "No grades match the selected filters."
+            }
+            onRetry={() => void gradesQuery.refetch()}
+            retryLabel={tCommon("retry")}
+          />
+
+          <div className="flex items-center justify-between rounded-xl border border-border/70 bg-card/70 p-3">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page === 1 || gradesQuery.isLoading}
+              onClick={() => setPage((value) => Math.max(1, value - 1))}
+            >
+              {tCommon("previous")}
+            </Button>
+            <span className="font-mono text-sm text-muted-foreground">
+              {isAr ? "صفحة" : "Page"} {page} / {totalPages}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page >= totalPages || gradesQuery.isLoading}
+              onClick={() => setPage((value) => Math.min(totalPages, value + 1))}
+            >
+              {tCommon("next")}
+            </Button>
+          </div>
+        </>
+      )}
+
+      {access.write && gradeDraft && (
+        <GradeFormDialog
+          open
+          isEditing={gradeDraft !== "new"}
+          onOpenChange={(open) => { if (!open && !savingGrade) setGradeDraft(null); }}
+          courses={gradeDraft === "new" ? coursesQuery.data ?? [] : [{
+            _id: gradeDraft.courseCode,
+            code: gradeDraft.courseCode,
+            name: gradeDraft.courseName ?? gradeDraft.courseCode,
+          }]}
+          defaultValues={gradeDraft === "new" ? undefined : gradeDraft}
+          isSubmitting={savingGrade}
+          onSubmit={async (values) => {
+            setSavingGrade(true);
+            try {
+              if (gradeDraft === "new") {
+                await saveGrade({
+                  studentCode: values.studentCode,
+                  courseCode: values.courseCode,
+                  academicYear: values.academicYear,
+                  semester: values.semester,
+                  examType: values.examType,
+                  grade: values.grade,
+                  maxGrade: values.maxGrade,
+                  status: values.status,
+                });
+              } else {
+                await updateGrade(gradeDraft._id, {
+                  grade: values.grade,
+                  maxGrade: values.maxGrade,
+                  status: values.status,
+                });
+              }
+              await refreshGrades();
+              setGradeDraft(null);
+              toast.success(isAr ? "تم حفظ الدرجة" : "Grade saved");
+            } catch (error) {
+              toast.error(getApiErrorMessage(error));
+            } finally {
+              setSavingGrade(false);
+            }
           }}
-        >
-          <SelectTrigger className="w-full sm:w-45">
-            <SelectValue placeholder={t("status")} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">
-              {isAr ? "كل الحالات" : "All statuses"}
-            </SelectItem>
-            <SelectItem value="present">{isAr ? "حاضر" : "Present"}</SelectItem>
-            <SelectItem value="absent">{isAr ? "غائب" : "Absent"}</SelectItem>
-            <SelectItem value="banned">{isAr ? "محروم" : "Banned"}</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select
-          value={selectedCourse}
-          onValueChange={(value) => {
-            setSelectedCourse(value);
-            setPage(1);
-          }}
-        >
-          <SelectTrigger className="w-full sm:w-60">
-            <SelectValue placeholder={isAr ? "المقرر" : "Course"} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">
-              {isAr ? "كل المقررات" : "All courses"}
-            </SelectItem>
-            {(coursesQuery.data ?? []).map((course) => (
-              <SelectItem key={course._id} value={course.code}>
-                {course.code} -{" "}
-                {isAr
-                  ? course.nameAr || course.name
-                  : course.nameEn || course.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Select
-          value={`${sortBy}:${sortOrder}`}
-          onValueChange={(val) => {
-            const [f, o] = val.split(":");
-            setSortBy(f);
-            setSortOrder(o as "asc" | "desc");
-            setPage(1);
-          }}
-        >
-          <SelectTrigger className="w-full sm:w-56">
-            <SelectValue placeholder={isAr ? "الترتيب" : "Sort by"} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="studentCode:asc">
-              {isAr ? "كود الطالب (تصاعدي 1-9)" : "Student Code (Asc 1-9)"}
-            </SelectItem>
-            <SelectItem value="studentCode:desc">
-              {isAr ? "كود الطالب (تنازلي 9-1)" : "Student Code (Desc 9-1)"}
-            </SelectItem>
-            <SelectItem value="studentName:asc">
-              {isAr ? "اسم الطالب (أ - ي)" : "Student Name (A - Z)"}
-            </SelectItem>
-            <SelectItem value="studentName:desc">
-              {isAr ? "اسم الطالب (ي - أ)" : "Student Name (Z - A)"}
-            </SelectItem>
-            <SelectItem value="grade:desc">
-              {isAr ? "الدرجة (الأعلى أولاً)" : "Grade (Highest first)"}
-            </SelectItem>
-            <SelectItem value="grade:asc">
-              {isAr ? "الدرجة (الأقل أولاً)" : "Grade (Lowest first)"}
-            </SelectItem>
-            <SelectItem value="createdAt:desc">
-              {isAr ? "تاريخ الإضافة (الأحدث أولاً)" : "Date Added (Newest)"}
-            </SelectItem>
-            <SelectItem value="createdAt:asc">
-              {isAr ? "تاريخ الإضافة (الأقدم أولاً)" : "Date Added (Oldest)"}
-            </SelectItem>
-          </SelectContent>
-        </Select>
-      </FilterBar>
-
-      <p className="text-sm text-muted-foreground">
-        {isAr ? "عرض" : "Showing"}{" "}
-        <span className="font-bold text-foreground">
-          {fromRow}-{toRow}
-        </span>{" "}
-        {isAr ? "من" : "of"}{" "}
-        <span className="font-bold text-foreground">{total}</span>
-      </p>
-
-      <DataTableShell
-        mobileCards={{ identity: "studentName", summary: ["studentName","studentCode","course","grade","status"] }}
-        columns={columns}
-        data={grades}
-        keyExtractor={(item) => item._id}
-        isLoading={gradesQuery.isLoading}
-        isError={gradesQuery.isError}
-        error={gradesQuery.error}
-        sortBy={sortBy}
-        sortOrder={sortOrder}
-        onSortChange={(field, order) => {
-          setSortBy(field);
-          setSortOrder(order);
-          setPage(1);
-        }}
-        emptyMessage={
-          isAr
-            ? "لا توجد درجات مطابقة للفلاتر."
-            : "No grades match the selected filters."
-        }
-        onRetry={() => void gradesQuery.refetch()}
-        retryLabel={tCommon("retry")}
-      />
-
-      <div className="flex items-center justify-between rounded-xl border border-border/70 bg-card/70 p-3">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={page === 1 || gradesQuery.isLoading}
-          onClick={() => setPage((value) => Math.max(1, value - 1))}
-        >
-          {tCommon("previous")}
-        </Button>
-        <span className="font-mono text-sm text-muted-foreground">
-          {isAr ? "صفحة" : "Page"} {page} / {totalPages}
-        </span>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={page >= totalPages || gradesQuery.isLoading}
-          onClick={() => setPage((value) => Math.min(totalPages, value + 1))}
-        >
-          {tCommon("next")}
-        </Button>
-      </div>
-
+        />
+      )}
+      {access.remove && gradeToRemove && (
+        <ConfirmDialog
+          open
+          dir={isAr ? "rtl" : "ltr"}
+          onOpenChange={(open) => { if (!open) setGradeToRemove(null); }}
+          title={isAr ? "حذف الدرجة" : "Delete grade"}
+          description={isAr ? "هل تريد حذف الدرجة المحددة؟" : "Delete the selected grade?"}
+          confirmLabel={isAr ? "حذف" : "Delete"}
+          cancelLabel={tCommon("cancel")}
+          disabled={removingGrade}
+          onConfirm={() => void removeSelectedGrade(gradeToRemove)}
+        />
+      )}
       <DataUploadDialog
         open={isUploadOpen}
         onOpenChange={setIsUploadOpen}
@@ -678,11 +801,16 @@ function GradesPageContent() {
 }
 
 export default function GradesPage() {
+  const { user } = useAuth();
   return (
     <Suspense fallback={<PageSkeletonLoader />}>
-      <PermissionGuard permission="grades.read">
+      {getGradeAccess(user).canOpen ? (
         <GradesPageContent />
-      </PermissionGuard>
+      ) : (
+        <PermissionGuard permission={PERMISSIONS.GRADES_READ}>
+          <GradesPageContent />
+        </PermissionGuard>
+      )}
     </Suspense>
   );
 }

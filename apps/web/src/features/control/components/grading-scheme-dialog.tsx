@@ -55,13 +55,9 @@ export function GradingSchemeDialog({
   const [components, setComponents] = useState<ControlSchemeComponent[]>(
     () => data?.components.map((component) => ({ ...component })) ?? [],
   );
-  const [attendanceMax, setAttendanceMax] = useState(
-    data?.courseworkAttendanceMax ?? 5,
-  );
   if (data && data !== previous) {
     setPrevious(data);
     setComponents(data.components.map((c) => ({ ...c })));
-    setAttendanceMax(data.courseworkAttendanceMax);
   }
   const save = useMutation({
     mutationFn: () =>
@@ -69,7 +65,6 @@ export function GradingSchemeDialog({
         academicYear,
         semester,
         components,
-        courseworkAttendanceMax: attendanceMax,
       }),
     onSuccess: () => {
       toast.success(t("saved"));
@@ -94,18 +89,12 @@ export function GradingSchemeDialog({
         Math.abs(component.step * 100 - Math.round(component.step * 100)) >
           1e-8,
     );
-  const invalidAttendance =
-    !Number.isFinite(attendanceMax) ||
-    attendanceMax < 0 ||
-    attendanceMax > 20 ||
-    Math.abs(attendanceMax * 100 - Math.round(attendanceMax * 100)) > 1e-8;
   function changeOpen(next: boolean) {
     if (save.isPending) return;
     if (!next) {
       setComponents(
         data?.components.map((component) => ({ ...component })) ?? [],
       );
-      setAttendanceMax(data?.courseworkAttendanceMax ?? 5);
       save.reset();
     }
     onOpenChange(next);
@@ -136,34 +125,6 @@ export function GradingSchemeDialog({
         ) : (
           <div className="min-h-0 space-y-4 overflow-y-auto">
             <ControlHelpNotes scheme />
-            <Label htmlFor="control-attendance-max">{t("attendanceMax")}</Label>
-            <Input
-              id="control-attendance-max"
-              dir="ltr"
-              type="number"
-              min={0}
-              max={20}
-              step={0.5}
-              value={Number.isFinite(attendanceMax) ? attendanceMax : ""}
-              aria-invalid={invalidAttendance}
-              onChange={(e) =>
-                setAttendanceMax(
-                  e.target.value === "" ? NaN : Number(e.target.value),
-                )
-              }
-            />
-            {!invalidAttendance && (
-              <p
-                role="status"
-                aria-live="polite"
-                className="text-xs text-primary"
-              >
-                {t("courseworkNote", {
-                  attendance: attendanceMax,
-                  quizzes: 20 - attendanceMax,
-                })}
-              </p>
-            )}
             {components.map((component) => (
               <div
                 key={component.key}
@@ -235,7 +196,7 @@ export function GradingSchemeDialog({
             ))}
           </div>
         )}
-        {(invalidScheme || invalidAttendance) && !isLoading && (
+        {(invalidScheme) && !isLoading && (
           <p role="alert" className="text-sm text-destructive">
             {t("schemeValidation")}
           </p>
@@ -258,11 +219,7 @@ export function GradingSchemeDialog({
               isLoading ||
               Boolean(error) ||
               save.isPending ||
-              invalidScheme ||
-              invalidAttendance ||
-              !Number.isFinite(attendanceMax) ||
-              attendanceMax < 0 ||
-              attendanceMax > 20
+              invalidScheme
             }
             onClick={() => save.mutate()}
           >
