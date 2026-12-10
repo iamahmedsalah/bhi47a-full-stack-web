@@ -1,5 +1,8 @@
 import { ControlAttemptsService } from '../../src/modules/control/services/control-attempts.service';
-import { ControlEditorCheckpointSchema } from '../../src/modules/control/schemas/control-editor-checkpoint.schema';
+import {
+  ControlEditorCheckpointSchema,
+  type ControlEditorCheckpoint,
+} from '../../src/modules/control/schemas/control-editor-checkpoint.schema';
 import { ControlEditorCheckpointService } from '../../src/modules/control/services/control-editor-checkpoint.service';
 import { StudentProfileSchema } from '../../src/modules/students/schemas/student-profile.schema';
 import type { Row as ExcelRow } from 'exceljs';
@@ -119,7 +122,7 @@ describe('Control real replica-set persistence, approval and Grades visibility',
     const checkpointCollection = `${prefix}_ControlEditorCheckpoint`;
     ownedCollections.push(checkpointCollection);
     // Preserve the schema's string _id instead of adding Document's ObjectId.
-    const checkpointModel = connection.model(
+    const checkpointModel = connection.model<ControlEditorCheckpoint>(
       'ControlEditorCheckpoint',
       ControlEditorCheckpointSchema,
       checkpointCollection,

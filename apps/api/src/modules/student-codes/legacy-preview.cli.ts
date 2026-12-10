@@ -75,12 +75,27 @@ async function main() {
     await connection.asPromise();
     const store = new StudentCodeStore(
       connection,
-      connection.model(StudentCodeEntry.name, StudentCodeEntrySchema),
-      connection.model(StudentCodeYear.name, StudentCodeYearSchema),
-      connection.model(StudentCodeAuditLog.name, StudentCodeAuditLogSchema),
-      connection.model(User.name, UserSchema),
-      connection.model(StudentProfile.name, StudentProfileSchema),
-      connection.model(AdmissionPeriod.name, AdmissionPeriodSchema),
+      connection.model<StudentCodeEntry>(
+        StudentCodeEntry.name,
+        StudentCodeEntrySchema,
+      ),
+      connection.model<StudentCodeYear>(
+        StudentCodeYear.name,
+        StudentCodeYearSchema,
+      ),
+      connection.model<StudentCodeAuditLog>(
+        StudentCodeAuditLog.name,
+        StudentCodeAuditLogSchema,
+      ),
+      connection.model<User>(User.name, UserSchema),
+      connection.model<StudentProfile>(
+        StudentProfile.name,
+        StudentProfileSchema,
+      ),
+      connection.model<AdmissionPeriod>(
+        AdmissionPeriod.name,
+        AdmissionPeriodSchema,
+      ),
     );
     const snapshot = await store.snapshot(
       options.academicYear,

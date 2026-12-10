@@ -1,7 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
-import { Model, Types } from 'mongoose';
+import { type QueryFilter, Model, Types } from 'mongoose';
 import {
   normalizeDepartment,
   type CourseLevel,
@@ -188,7 +188,7 @@ export class RagDocumentSearchService {
         status: 'approved',
         ...(profile.academicYear ? { academicYear: profile.academicYear } : {}),
         ...(profile.semester ? { semester: profile.semester } : {}),
-      })
+      } as QueryFilter<CourseRegistrationDocument>)
       .sort({ createdAt: -1 })
       .select('courses')
       .lean();

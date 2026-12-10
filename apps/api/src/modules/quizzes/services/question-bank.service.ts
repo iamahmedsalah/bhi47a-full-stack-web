@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
-import type { ClientSession, FilterQuery, Model } from 'mongoose';
+import type { ClientSession, QueryFilter, Model } from 'mongoose';
 import { formatStaffDisplayName, PERMISSIONS } from '@student-portal/shared';
 import {
   buildPaginationOptions,
@@ -177,7 +177,7 @@ export class QuestionBankService {
         PERMISSIONS.QUIZZES_WRITE,
       );
     const author = query.mine ? user._id : query.createdBy;
-    const filter: FilterQuery<QuestionBankQuestion> = {
+    const filter: QueryFilter<QuestionBankQuestion> = {
       courseId: course._id,
       isArchived: archived,
       ...(query.type ? { type: query.type } : {}),
@@ -496,7 +496,7 @@ export class QuestionBankService {
   private async purge(
     courseId: string,
     id: string,
-    condition: FilterQuery<QuestionBankQuestion>,
+    condition: QueryFilter<QuestionBankQuestion>,
   ) {
     return this.bank.db.transaction(async (session) => {
       const removed = await this.bank.deleteOne(

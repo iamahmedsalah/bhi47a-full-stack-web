@@ -38,7 +38,7 @@ describe('Control petition inbox against MongoDB', () => {
         serverSelectionTimeoutMS: 3000,
       })
       .asPromise();
-    model = connection.model(
+    model = connection.model<ControlPetition>(
       ControlPetition.name,
       ControlPetitionSchema,
       collection,

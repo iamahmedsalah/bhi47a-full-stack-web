@@ -26,7 +26,7 @@ async function main() {
   });
   try {
     await client.connect();
-    await client.db().command({ ping: 1 }, { timeoutMS: 3000 });
+    await client.db().command({ ping: 1 }, { signal: AbortSignal.timeout(3000) });
   } catch {
     throw new Error(
       'Local E2E MongoDB is unavailable. Run pnpm test:services, then pnpm test:e2e. No application or production connection was started.',

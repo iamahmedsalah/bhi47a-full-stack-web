@@ -38,7 +38,10 @@ import { MetricsService } from '../src/core/metrics/metrics.service';
 import { createMongooseMetricsPlugin } from '../src/database/mongoose-metrics.plugin';
 import { createHttpMetricsMiddleware } from '../src/core/metrics/http-metrics.middleware';
 import { getRequestQueryContext } from '../src/core/metrics/request-query-context';
-import { AuthSessionSchema } from '../src/modules/auth/services/auth-session-store.service';
+import {
+  AuthSessionSchema,
+  type AuthSessionRecord,
+} from '../src/modules/auth/services/auth-session-store.service';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
 import { createFixtureIndexes } from './fixture-indexes';
 
@@ -265,9 +268,9 @@ describe('targeted performance with isolated MongoDB and real HTTP controllers',
       name: 'Synthetic course',
       nameAr: 'مقرر تجريبي',
       nameEn: 'Synthetic course',
-      level: '2',
-      academicLevel: '2',
-      semester: 'first',
+      level: '2' as const,
+      academicLevel: '2' as const,
+      semester: 'first' as const,
       department: 'BIS',
       creditHours: 3,
       isActive: true,
@@ -301,8 +304,8 @@ describe('targeted performance with isolated MongoDB and real HTTP controllers',
       ids.map((studentId) => ({
         _id: new Types.ObjectId(),
         studentId,
-        academicLevel: '2',
-        semester: 'first',
+        academicLevel: '2' as const,
+        semester: 'first' as const,
         gpa: 0,
         completedCourses: [],
         failedCourses: [],
@@ -324,7 +327,7 @@ describe('targeted performance with isolated MongoDB and real HTTP controllers',
         status: 'present',
         isPublished: true,
         academicYear: '2025-2026',
-        semester: 'first',
+        semester: 'first' as const,
       })),
     );
     await rules.collection.insertMany([
@@ -356,11 +359,15 @@ describe('targeted performance with isolated MongoDB and real HTTP controllers',
         description: 'x'.repeat(20000),
         screenshotUrl: `data:image/png;base64,${'x'.repeat(50000)}`,
         replies: [],
-        status: index % 2 ? 'open' : 'closed',
+        status: index % 2 ? ('open' as const) : ('closed' as const),
         createdAt: new Date(1700000000000 + index),
       })),
     );
-    const sessions = fixtureModel('PerfSession', AuthSessionSchema, 'sessions');
+    const sessions = connection.model<AuthSessionRecord>(
+      'PerfSession',
+      AuthSessionSchema,
+      `perf_${runId}_sessions`,
+    );
     await createFixtureIndexes(sessions);
     await sessions.create({
       _id: 'a'.repeat(64),
@@ -467,7 +474,7 @@ describe('targeted performance with isolated MongoDB and real HTTP controllers',
               rows: ids
                 .slice(0, size)
                 .map((_, index) => ({ studentCode: `PERF-${index}` })),
-              semester: 'first',
+              semester: 'first' as const,
             })
             .expect(201);
           const elapsed = performance.now() - start;
@@ -508,7 +515,7 @@ describe('targeted performance with isolated MongoDB and real HTTP controllers',
           rows: ids
             .slice(0, size)
             .map((_, index) => ({ studentCode: `PERF-${index}` })),
-          semester: 'first',
+          semester: 'first' as const,
         })
         .expect(201);
       expect(retry.body).toMatchObject({
@@ -532,7 +539,7 @@ describe('targeted performance with isolated MongoDB and real HTTP controllers',
       courses: ['ONE', 'TWO', 'THREE', 'FOUR'],
       totalCreditHours: 12,
       academicYear: '2026-2027',
-      semester: 'first',
+      semester: 'first' as const,
       source: 'system',
       status: 'approved',
     });
@@ -670,7 +677,7 @@ describe('targeted performance with isolated MongoDB and real HTTP controllers',
 
   it('persists individual enrollment and audit with real permission guards, stale protection and isolated terms', async () => {
     const studentId = ids[0];
-    const term = { academicYear: '2026-2027', semester: 'first' };
+    const term = { academicYear: '2026-2027', semester: 'first' as const };
     const base = `/api/admin/course-student-enrollments/${String(studentId)}`;
     const permission = 'courses.student_enrollment.manage';
     await connection.collection(`perf_${runId}_students`).updateOne(
@@ -790,7 +797,7 @@ describe('targeted performance with isolated MongoDB and real HTTP controllers',
 
   it('registers a reviewed batch atomically and rejects an ineligible course and concurrent confirmation', async () => {
     const studentId = ids[0];
-    const term = { academicYear: '2027-2028', semester: 'first' };
+    const term = { academicYear: '2027-2028', semester: 'first' as const };
     const base = `/api/admin/course-student-enrollments/${String(studentId)}`;
     const permission = 'courses.student_enrollment.manage';
     await connection
@@ -803,8 +810,8 @@ describe('targeted performance with isolated MongoDB and real HTTP controllers',
     const excessHoursId = new Types.ObjectId();
     const placement = {
       level: '2',
-      academicLevel: '2',
-      semester: 'first',
+      academicLevel: '2' as const,
+      semester: 'first' as const,
       department: 'BIS',
       isActive: true,
     };

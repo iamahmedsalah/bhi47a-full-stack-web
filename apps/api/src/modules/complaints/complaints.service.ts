@@ -10,7 +10,7 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { FilterQuery, Model, Types } from 'mongoose';
+import { QueryFilter, Model, Types } from 'mongoose';
 import { Complaint, ComplaintDocument } from './schemas/complaint.schema';
 import {
   SystemSettings,
@@ -80,7 +80,7 @@ export class ComplaintsService {
       ...changes,
       updatedBy: new Types.ObjectId(adminId),
     };
-    const filter: FilterQuery<SystemSettingsDocument> = { _id: settings._id };
+    const filter: QueryFilter<SystemSettingsDocument> = { _id: settings._id };
     if (complaintOpenAt !== undefined || complaintCloseAt !== undefined) {
       const changesOpening = complaintOpenAt !== undefined;
       const changesClosing = complaintCloseAt !== undefined;
@@ -429,7 +429,7 @@ export class ComplaintsService {
 
   async findAll(query: QueryComplaintDto) {
     const { page, limit, skip } = buildPaginationOptions(query);
-    const filter: FilterQuery<ComplaintDocument> = {};
+    const filter: QueryFilter<ComplaintDocument> = {};
 
     if (query.search) {
       const search = normalizeSearchTerm(query.search);
@@ -1040,7 +1040,7 @@ export class ComplaintsService {
       dto.nationalId,
     );
 
-    const filter: FilterQuery<ComplaintDocument> = {
+    const filter: QueryFilter<ComplaintDocument> = {
       studentCode: student.studentCode,
     };
 

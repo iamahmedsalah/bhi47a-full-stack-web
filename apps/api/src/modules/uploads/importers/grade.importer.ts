@@ -1,7 +1,7 @@
 import { validateHistoricalGradeRow } from '@student-portal/shared';
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { type QueryFilter, Model } from 'mongoose';
 import { calculateGradeScale } from '@student-portal/shared';
 import { User, UserDocument } from '../../users/schemas/user.schema';
 import { Course, CourseDocument } from '../../courses/schemas/course.schema';
@@ -87,7 +87,7 @@ export class GradeImporter implements Importer {
               academicYear: mark.academicYear,
               semester: mark.semester,
               examType: mark.examType,
-            })
+            } as QueryFilter<GradeDocument>)
             .lean();
           if (
             existing &&
@@ -139,7 +139,9 @@ export class GradeImporter implements Importer {
             semester: mark.semester,
             examType: mark.examType,
           };
-          const existing = await this.gradeModel.findOne(filter).lean();
+          const existing = await this.gradeModel
+            .findOne(filter as QueryFilter<GradeDocument>)
+            .lean();
           if (existing) {
             if (
               existing.historicalImport &&
@@ -162,7 +164,7 @@ export class GradeImporter implements Importer {
             // Atomic insert-only upsert makes a lost-response retry safe.
             const saved = await this.gradeModel
               .findOneAndUpdate(
-                filter,
+                filter as QueryFilter<GradeDocument>,
                 {
                   $setOnInsert: {
                     ...filter,

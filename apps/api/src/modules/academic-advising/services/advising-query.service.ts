@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { type QueryFilter, Model, Types } from 'mongoose';
 import {
   calculateGradeScale,
   type Role,
@@ -661,7 +661,7 @@ export class AdvisingQueryService {
           academicYear: caseItem.academicYear,
           semester: caseItem.semester,
           status: { $ne: 'rejected' },
-        })
+        } as QueryFilter<CourseRegistration>)
         .lean(),
       caseItem.semester === 'second'
         ? this.registrations

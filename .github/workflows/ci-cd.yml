@@ -78,7 +78,7 @@ jobs:
       - name: Verify VPS deployment trigger policy
         run: node --test scripts/vps-workflow.test.cjs scripts/ci-test-report.test.cjs scripts/auth-readiness.test.cjs
 
-      - name: Verify patched development dependency contracts
+      - name: Verify patched dependency contracts
         run: node --test scripts/dependency-security.test.cjs
 
       - name: Verify materials migration and restore boundaries
@@ -131,6 +131,10 @@ jobs:
         id: typecheck
         run: pnpm run typecheck
 
+      - name: Typecheck API end-to-end fixtures
+        id: typecheck-e2e
+        run: pnpm --filter @student-portal/api typecheck:e2e
+
       - name: Test API
         id: api-unit
         # coverage/** is a declared Turbo output, so cache hits restore the JSON too.
@@ -170,9 +174,6 @@ jobs:
 
       - name: Install Chromium for passkey acceptance
         run: pnpm --filter @student-portal/api exec playwright install --with-deps chromium
-
-      - name: Typecheck API end-to-end fixtures
-        run: pnpm --filter @student-portal/api typecheck:e2e
 
       - name: Verify session bootstrap and login navigation
         run: node apps/web/tests/auth-bootstrap.browser.mjs

@@ -1,4 +1,5 @@
 import { Types } from 'mongoose';
+import type { CourseRegistration } from '../../registrations/schemas/course-registration.schema';
 import type { AttendanceSession } from '../schemas/attendance-session.schema';
 
 export function attendanceEnrollmentFilter(
@@ -9,8 +10,8 @@ export function attendanceEnrollmentFilter(
     studentId,
     courses: session.courseCode,
     academicYear: session.academicYear,
-    semester: session.semester,
-    status: 'approved',
+    semester: session.semester as CourseRegistration['semester'],
+    status: 'approved' as const,
   };
 }
 

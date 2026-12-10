@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Types, type Model, type FilterQuery } from 'mongoose';
+import { Types, type Model, type QueryFilter } from 'mongoose';
 import {
   admissionPeriodStatus,
   isAdmissionAcademicYear,
@@ -85,7 +85,7 @@ export class AdmissionPeriodsService {
 
   async list(query: QueryAdmissionPeriodDto) {
     const { page, limit, skip } = buildPaginationOptions(query);
-    const filter: FilterQuery<AdmissionPeriodDocument> = {
+    const filter: QueryFilter<AdmissionPeriodDocument> = {
       deletedAt: { $exists: false },
     };
     if (query.search?.trim()) {

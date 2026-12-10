@@ -69,8 +69,14 @@ describe('Durable quiz finalization', () => {
       QuestionBankQuestion.name,
       QuestionBankSchema,
     );
-    attempts = connection.model(QuizAttempt.name, QuizAttemptSchema);
-    submissions = connection.model(QuizSubmission.name, QuizSubmissionSchema);
+    attempts = connection.model<QuizAttempt>(
+      QuizAttempt.name,
+      QuizAttemptSchema,
+    );
+    submissions = connection.model<QuizSubmission>(
+      QuizSubmission.name,
+      QuizSubmissionSchema,
+    );
     const module = await Test.createTestingModule({
       providers: [
         QuizzesService,

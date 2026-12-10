@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types, FilterQuery } from 'mongoose';
+import { Model, Types, QueryFilter } from 'mongoose';
 import {
   StudentProfile,
   StudentProfileDocument,
@@ -122,7 +122,7 @@ export class StudentQueryService {
     const coursesByCode = new Map(
       scopedCourses.map((course) => [course.code, course]),
     );
-    const registrationScopes: FilterQuery<CourseRegistrationDocument>[] = [];
+    const registrationScopes: QueryFilter<CourseRegistrationDocument>[] = [];
     if (courses.length) {
       registrationScopes.push({
         courses: { $in: courses.flatMap(courseReferences) },
@@ -132,7 +132,7 @@ export class StudentQueryService {
       const course = coursesByCode.get(courseCode);
       registrationScopes.push({
         academicYear,
-        semester,
+        semester: semester as CourseRegistrationDocument['semester'],
         courses: {
           $in: course
             ? courseReferences(course)
@@ -158,16 +158,18 @@ export class StudentQueryService {
     });
   }
 
-  async buildVisibilityFilter(caller?: AuthenticatedUser) {
-    const filter: FilterQuery<StudentProfileDocument> = {};
+  async buildVisibilityFilter(
+    caller?: AuthenticatedUser,
+  ): Promise<QueryFilter<StudentProfileDocument>> {
+    const filter: QueryFilter<StudentProfileDocument> = {};
     const studentIds = await this.getScopedStudentUserIds(caller);
     if (studentIds) filter.userId = { $in: studentIds };
     this.restrictArchived(filter, caller);
     return filter;
   }
 
-  buildFilter(query: SearchStudentQuery): FilterQuery<StudentProfileDocument> {
-    const filter: FilterQuery<StudentProfileDocument> = {};
+  buildFilter(query: SearchStudentQuery): QueryFilter<StudentProfileDocument> {
+    const filter: QueryFilter<StudentProfileDocument> = {};
 
     if (query.search) {
       const search = normalizeSearchTerm(query.search);
@@ -252,7 +254,8 @@ export class StudentQueryService {
       filter.officialEnrollmentStatus = { $exists: false };
       filter.enrollmentStatus = 'active';
     } else if (effectiveStatus) {
-      filter.enrollmentStatus = effectiveStatus;
+      filter.enrollmentStatus =
+        effectiveStatus as StudentProfile['enrollmentStatus'];
     }
 
     if (
@@ -268,7 +271,8 @@ export class StudentQueryService {
       query.tuitionFeesStatus !== 'all' &&
       query.tuitionFeesStatus !== ''
     ) {
-      filter.tuitionFeesStatus = query.tuitionFeesStatus;
+      filter.tuitionFeesStatus =
+        query.tuitionFeesStatus as StudentProfile['tuitionFeesStatus'];
     }
 
     if (query.group && query.group !== 'all' && query.group.trim()) {
@@ -480,7 +484,7 @@ export class StudentQueryService {
   }
 
   private restrictArchived(
-    filter: FilterQuery<StudentProfileDocument>,
+    filter: QueryFilter<StudentProfileDocument>,
     caller?: AuthenticatedUser,
   ) {
     if (!this.canViewArchived(caller))

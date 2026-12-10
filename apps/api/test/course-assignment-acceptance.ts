@@ -50,11 +50,9 @@ export function defineCourseAssignmentAcceptance(context: {
         .send(body)
         .expect(200);
     try {
-      for (const [index, staffType] of [
-        'doctor',
-        'teaching_assistant',
-        'assistant_lecturer',
-      ].entries()) {
+      for (const [index, staffType] of (
+        ['doctor', 'teaching_assistant', 'assistant_lecturer'] as const
+      ).entries()) {
         const staffId = new Types.ObjectId();
         const email = `assignment-${String(staffId)}@example.test`;
         await users.create({

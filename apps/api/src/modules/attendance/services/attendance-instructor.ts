@@ -13,10 +13,11 @@ export async function findAttendanceInstructors(
 ) {
   const pattern = attendanceSearchPattern(search);
   if (!pattern) return [];
-  return users.distinct<'_id', Types.ObjectId>('_id', {
+  const ids = await users.distinct('_id', {
     role: { $in: ['staff', 'admin'] },
     $or: [{ name: pattern }, { nameAr: pattern }],
   });
+  return ids as Types.ObjectId[];
 }
 
 export async function loadAttendanceInstructors(

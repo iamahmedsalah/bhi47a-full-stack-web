@@ -8,7 +8,7 @@ import {
 import type { StudentProfile } from '../../students/schemas/student-profile.schema';
 import { getCancelledControlStudents } from '../utils/control-roster.util';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { type QueryFilter, Model, Types } from 'mongoose';
 import type { ClientSession } from 'mongoose';
 import {
   CONTROL_ENABLED_COMPONENT_KEYS,
@@ -1396,7 +1396,7 @@ export class ControlSheetsService {
         status: 'approved',
         courses: { $in: [code, courseCode] },
         ...(studentIds ? { studentId: { $in: studentIds } } : {}),
-      })
+      } as QueryFilter<CourseRegistrationDocument>)
       .select('studentId -_id')
       .session(session ?? null)
       .batchSize(500)

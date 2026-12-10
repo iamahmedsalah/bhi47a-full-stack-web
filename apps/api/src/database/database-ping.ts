@@ -10,7 +10,10 @@ export function pingDatabase(connection: Connection): Promise<number> {
   const probe = (async () => {
     if (!connection.db) throw new Error('Database is unavailable');
     const start = process.hrtime.bigint();
-    await connection.db.admin().ping({ timeoutMS: 3000 });
+    await connection.db.command(
+      { ping: 1 },
+      { signal: AbortSignal.timeout(3000) },
+    );
     return (
       Math.round((Number(process.hrtime.bigint() - start) / 1e6) * 100) / 100
     );

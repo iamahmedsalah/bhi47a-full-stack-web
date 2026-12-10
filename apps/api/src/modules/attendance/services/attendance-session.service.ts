@@ -8,19 +8,10 @@ import {
 import { CacheService } from '../../../core/cache/cache.service';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import {
-  AttendanceSession,
-  AttendanceSessionDocument,
-} from '../schemas/attendance-session.schema';
-import {
-  AttendanceRecord,
-  AttendanceRecordDocument,
-} from '../schemas/attendance-record.schema';
-import {
-  CourseStaffAssignment,
-  CourseStaffAssignmentDocument,
-} from '../schemas/course-staff-assignment.schema';
-import { Course, CourseDocument } from '../../courses/schemas/course.schema';
+import { AttendanceSession } from '../schemas/attendance-session.schema';
+import { AttendanceRecord } from '../schemas/attendance-record.schema';
+import { CourseStaffAssignment } from '../schemas/course-staff-assignment.schema';
+import { Course } from '../../courses/schemas/course.schema';
 import { User } from '../../users/schemas/user.schema';
 import {
   CreateAttendanceSessionDto,
@@ -103,13 +94,13 @@ export interface AdminOverviewResponse {
 export class AttendanceSessionService {
   constructor(
     @InjectModel(AttendanceSession.name)
-    private sessionModel: Model<AttendanceSessionDocument>,
+    private sessionModel: Model<AttendanceSession>,
     @InjectModel(AttendanceRecord.name)
-    private recordModel: Model<AttendanceRecordDocument>,
+    private recordModel: Model<AttendanceRecord>,
     @InjectModel(CourseStaffAssignment.name)
-    private staffAssignmentModel: Model<CourseStaffAssignmentDocument>,
+    private staffAssignmentModel: Model<CourseStaffAssignment>,
     @InjectModel(Course.name)
-    private courseModel: Model<CourseDocument>,
+    private courseModel: Model<Course>,
     @InjectModel(User.name)
     private userModel: Model<User>,
     private tokenService: AttendanceTokenService,

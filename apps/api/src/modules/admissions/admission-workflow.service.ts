@@ -10,7 +10,7 @@ import {
   Types,
   type ClientSession,
   type Model,
-  type FilterQuery,
+  type QueryFilter,
 } from 'mongoose';
 import { randomBytes, randomInt } from 'node:crypto';
 import {
@@ -158,7 +158,7 @@ export class AdmissionWorkflowService {
   private accessFilter(id: string, now = new Date()) {
     return {
       _id: admissionId(id),
-      status: 'ACTIVE',
+      status: 'ACTIVE' as const,
       expiresAt: { $gt: now },
       $expr: { $lt: ['$usedCount', '$maxRegistrations'] },
     };
@@ -459,7 +459,7 @@ export class AdmissionWorkflowService {
     const match = dto.accessId
       ? this.accessFilter(dto.accessId)
       : {
-          status: 'ACTIVE',
+          status: 'ACTIVE' as const,
           expiresAt: { $gt: new Date() },
           $expr: { $lt: ['$usedCount', '$maxRegistrations'] },
           ...(dto.pin
@@ -487,20 +487,24 @@ export class AdmissionWorkflowService {
     );
     if (!valid) {
       // Bounded per-invitation lockout; never include submitted secrets in events.
-      await this.access.updateOne({ _id: access._id }, [
-        {
-          $set: {
-            failedAttempts: { $add: ['$failedAttempts', 1] },
-            lockedUntil: {
-              $cond: [
-                { $gte: [{ $add: ['$failedAttempts', 1] }, 10] },
-                new Date(Date.now() + 15 * 60_000),
-                '$lockedUntil',
-              ],
+      await this.access.updateOne(
+        { _id: access._id },
+        [
+          {
+            $set: {
+              failedAttempts: { $add: ['$failedAttempts', 1] },
+              lockedUntil: {
+                $cond: [
+                  { $gte: [{ $add: ['$failedAttempts', 1] }, 10] },
+                  new Date(Date.now() + 15 * 60_000),
+                  '$lockedUntil',
+                ],
+              },
             },
           },
-        },
-      ]);
+        ],
+        { updatePipeline: true },
+      );
       throw invalid();
     }
     const period = await this.requirePeriod(access.admissionPeriodId);
@@ -709,10 +713,10 @@ export class AdmissionWorkflowService {
   filter(
     query: AdmissionListDto,
     actor?: AuthenticatedUser,
-  ): FilterQuery<AdmissionRequest> {
+  ): QueryFilter<AdmissionRequest> {
     if (query.queue === 'archive' && actor)
       assertAdmissionPermission(actor, PERMISSIONS.ADMISSIONS_ARCHIVE_READ);
-    const filter: FilterQuery<AdmissionRequest> = {
+    const filter: QueryFilter<AdmissionRequest> = {
       deletedAt: { $exists: false },
     };
     if (!query.queue && query.status === 'REJECTED')
@@ -727,7 +731,8 @@ export class AdmissionWorkflowService {
     else if (!query.queue && query.status === 'CANCELLED') {
       filter.status = 'CANCELLED';
       filter.studentId = { $exists: true };
-    } else if (!query.queue && query.status) filter.status = query.status;
+    } else if (!query.queue && query.status)
+      filter.status = query.status as AdmissionRequest['status'];
     switch (query.queue) {
       case 'review':
         filter.status = 'PENDING';

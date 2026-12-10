@@ -15,7 +15,7 @@ describe('API readiness', () => {
   function connection(readyState: number, withDb = true) {
     ConnectionHolder.connection = {
       readyState,
-      ...(withDb && { db: { admin: () => ({ ping }) } }),
+      ...(withDb && { db: { command: ping } }),
     } as unknown as NonNullable<typeof ConnectionHolder.connection>;
   }
 
@@ -40,12 +40,21 @@ describe('API readiness', () => {
 
   it('reports readiness only after a successful bounded ping', async () => {
     connection(1);
+    const timeout = jest.spyOn(AbortSignal, 'timeout');
     ping.mockResolvedValue({ ok: 1 });
-    await expect(controller.check()).resolves.toMatchObject({
-      status: 'ok',
-      database: { status: 'connected' },
-    });
-    expect(ping).toHaveBeenCalledWith({ timeoutMS: 3000 });
+    try {
+      await expect(controller.check()).resolves.toMatchObject({
+        status: 'ok',
+        database: { status: 'connected' },
+      });
+      expect(timeout).toHaveBeenCalledWith(3000);
+      expect(ping).toHaveBeenCalledWith(
+        { ping: 1 },
+        { signal: timeout.mock.results[0].value },
+      );
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it('coalesces concurrent probes without caching a completed healthy response', async () => {

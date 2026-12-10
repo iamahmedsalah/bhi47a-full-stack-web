@@ -39,7 +39,10 @@ describe('session registration idempotency (isolated MongoDB)', () => {
       maxPoolSize: 5,
     });
     await connection.asPromise();
-    records = connection.model('AuthSession', AuthSessionSchema);
+    records = connection.model<AuthSessionRecord>(
+      'AuthSession',
+      AuthSessionSchema,
+    );
     await records.init();
     store = new AuthSessionStore(records, new ConfigService());
   });

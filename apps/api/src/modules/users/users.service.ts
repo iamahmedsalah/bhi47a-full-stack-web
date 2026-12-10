@@ -41,7 +41,7 @@ function readPositiveInt(envKey: string, fallback: number) {
 @Injectable()
 export class UsersService {
   constructor(
-    @InjectModel(User.name) private userModel: Model<UserDocument>,
+    @InjectModel(User.name) private userModel: Model<User>,
     @Optional()
     private readonly passwordHasher: PasswordHasher = defaultPasswordHasher,
   ) {}
@@ -298,7 +298,7 @@ export class UsersService {
   }
 
   async getStudentsMustChangePasswordCodes(page = 1, limit = 100) {
-    const filter = { role: 'student', mustChangePassword: true };
+    const filter = { role: 'student' as const, mustChangePassword: true };
     const [students, total] = await Promise.all([
       this.userModel
         .find(filter)

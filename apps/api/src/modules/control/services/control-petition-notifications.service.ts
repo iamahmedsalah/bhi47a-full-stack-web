@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Types } from 'mongoose';
+import { type QueryFilter, Types } from 'mongoose';
 import type { Model, PipelineStage } from 'mongoose';
 import type { AuthenticatedUser } from '../../auth/types/authenticated-request';
 import type {
@@ -236,10 +236,11 @@ export class ControlPetitionNotificationsService {
     const audience = (await this.audience(user))[kind];
     if (!audience) throw new ForbiddenException();
     const filter = { ...audience, _id: new Types.ObjectId(petitionId) };
-    if (!(await this.petitions.exists(filter))) throw new NotFoundException();
+    if (!(await this.petitions.exists(filter as QueryFilter<ControlPetition>)))
+      throw new NotFoundException();
     if (kind === 'decided') {
       await this.petitions.updateOne(
-        { ...filter, requesterSeenAt: null },
+        { ...filter, requesterSeenAt: null } as QueryFilter<ControlPetition>,
         { $set: { requesterSeenAt: new Date() } },
       );
     } else {

@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { CacheService } from '../../../core/cache/cache.service';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { type QueryFilter, Model, Types } from 'mongoose';
 import type { Role, Semester } from '@student-portal/shared';
 import { AdvisingCase } from '../schemas/advising-case.schema';
 import { AdvisingPlan } from '../schemas/advising-plan.schema';
@@ -339,7 +339,7 @@ export class AdvisingPlanService {
         studentId: plan.studentId,
         academicYear: caseItem.academicYear,
         semester: caseItem.semester,
-      },
+      } as QueryFilter<CourseRegistration>,
       {
         $set: {
           studentId: plan.studentId,

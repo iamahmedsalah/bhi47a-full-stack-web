@@ -164,7 +164,7 @@ describe('HTTP security boundaries (real controllers, guards and JWT strategy)',
     findByIdForAuth.mockImplementation(() => Promise.resolve({ ...account }));
     ConnectionHolder.connection = {
       readyState: 1,
-      db: { admin: () => ({ ping: () => Promise.resolve({ ok: 1 }) }) },
+      db: { command: () => Promise.resolve({ ok: 1 }) },
     } as unknown as NonNullable<typeof ConnectionHolder.connection>;
   });
 

@@ -7,7 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { FilterQuery, Model, Types } from 'mongoose';
+import { QueryFilter, Model, Types } from 'mongoose';
 import { Course, CourseDocument } from '../courses/schemas/course.schema';
 import { AdvisingPlan } from '../academic-advising/schemas/advising-plan.schema';
 import { AdvisingCase } from '../academic-advising/schemas/advising-case.schema';
@@ -589,7 +589,7 @@ export class RegistrationsService {
         studentId: sid,
         academicYear: registrationPeriod.academicYear,
         semester: registrationPeriod.semester,
-      })
+      } as QueryFilter<CourseRegistrationDocument>)
       .sort({ createdAt: -1 })
       .populate('approvedBy', 'name email')
       .lean();
@@ -952,7 +952,7 @@ export class RegistrationsService {
 
   async listRegistrations(query: QueryRegistrationDto) {
     const { page, limit, skip } = buildPaginationOptions(query);
-    const filter: FilterQuery<CourseRegistrationDocument> = {};
+    const filter: QueryFilter<CourseRegistrationDocument> = {};
     if (query.status) filter.status = query.status;
     if (query.studentId) filter.studentId = new Types.ObjectId(query.studentId);
     if (query.semester) filter.semester = query.semester;
@@ -1214,7 +1214,7 @@ export class RegistrationsService {
     const { page, limit, skip } = buildPaginationOptions(query);
 
     // Build academic profile filter
-    const profileFilter: FilterQuery<StudentAcademicProfileDocument> = {};
+    const profileFilter: QueryFilter<StudentAcademicProfileDocument> = {};
     if (query.academicLevel) profileFilter.academicLevel = query.academicLevel;
 
     // If search is provided, find matching student IDs first
@@ -1517,7 +1517,7 @@ export class RegistrationsService {
     assignedStaffId?: string,
   ) {
     const { page, limit, skip } = buildPaginationOptions(query);
-    const filter: FilterQuery<AcademicAdvisingRequestDocument> = {};
+    const filter: QueryFilter<AcademicAdvisingRequestDocument> = {};
     if (assignedStaffId)
       filter.assignedStaffId = new Types.ObjectId(assignedStaffId);
     if (query.status) filter.status = query.status;
@@ -2204,13 +2204,16 @@ export class RegistrationsService {
       .catch(() => null);
     const semester = normalizeSemester(term ?? profile?.semester);
     const currentTerm = await this.registrationTermModel
-      .findOne({ semester, isCurrent: true })
+      .findOne({
+        semester,
+        isCurrent: true,
+      } as QueryFilter<RegistrationTermDocument>)
       .sort({ academicYear: -1 })
       .lean();
     if (currentTerm) return currentTerm.academicYear;
 
     const openTerms = await this.registrationTermModel
-      .find({ semester, isOpen: true })
+      .find({ semester, isOpen: true } as QueryFilter<RegistrationTermDocument>)
       .sort({ academicYear: -1 })
       .lean();
     const currentOpenTerm = openTerms.find((candidate) =>
@@ -2420,7 +2423,10 @@ export class RegistrationsService {
     }
     const normSem = normalizeSemester(dto.semester);
     return this.registrationTermModel.findOneAndUpdate(
-      { academicYear: dto.academicYear, semester: normSem },
+      {
+        academicYear: dto.academicYear,
+        semester: normSem,
+      } as QueryFilter<RegistrationTermDocument>,
       {
         $set: {
           isOpen: dto.isOpen,
@@ -2503,7 +2509,7 @@ export class RegistrationsService {
       .findOne({
         academicYear,
         $or: [{ semester: normSem }, { semester }],
-      })
+      } as QueryFilter<RegistrationTermDocument>)
       .lean();
     const isCurrentlyOpen = isRegistrationTermCurrentlyOpen(term);
     return {

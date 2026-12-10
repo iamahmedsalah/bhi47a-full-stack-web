@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { FilterQuery, Model, Types } from 'mongoose';
+import { QueryFilter, Model, Types } from 'mongoose';
 import {
   buildPaginationOptions,
   createPaginatedResult,
@@ -39,7 +39,7 @@ export class FaqsService {
 
   async findAll(query: QueryFaqDto, adminView = false) {
     const { page, limit, skip } = buildPaginationOptions(query);
-    const filter: FilterQuery<FaqDocument> = {};
+    const filter: QueryFilter<FaqDocument> = {};
 
     if (!adminView) {
       filter.isActive = true;
@@ -51,7 +51,7 @@ export class FaqsService {
       filter.topics = this.normalize(query.topic);
     }
 
-    const andConditions: FilterQuery<FaqDocument>[] = [];
+    const andConditions: QueryFilter<FaqDocument>[] = [];
 
     if (query.locale === 'ar') {
       andConditions.push({ question: { $regex: ARABIC_CHAR_PATTERN } });

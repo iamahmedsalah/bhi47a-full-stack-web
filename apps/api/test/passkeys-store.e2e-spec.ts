@@ -8,6 +8,7 @@ import {
   PasskeyCredentialSchema,
   PasskeyFlowSchema,
   PasskeySettingsSchema,
+  type PasskeySettings,
   type PasskeyCredential,
   type PasskeyFlow,
 } from '../src/modules/auth/passkeys/passkey.schemas';
@@ -56,13 +57,13 @@ describe('passkey Mongo persistence (isolated test database only)', () => {
         );
       });
     }
-    credentials = connection.model(
+    credentials = connection.model<PasskeyCredential>(
       'PasskeyCredential',
       PasskeyCredentialSchema.clone()
         .set('autoIndex', false)
         .set('autoCreate', false),
     );
-    flows = connection.model(
+    flows = connection.model<PasskeyFlow>(
       'PasskeyFlow',
       PasskeyFlowSchema.clone()
         .set('autoIndex', false)
@@ -78,7 +79,10 @@ describe('passkey Mongo persistence (isolated test database only)', () => {
       flows,
       {} as UsersService,
       {} as AuthSessionService,
-      connection.model('PasskeySettings', PasskeySettingsSchema),
+      connection.model<PasskeySettings>(
+        'PasskeySettings',
+        PasskeySettingsSchema,
+      ),
     );
     await service.onModuleInit();
     stores = [

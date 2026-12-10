@@ -321,7 +321,7 @@ export class ControlAttemptsService {
                 examType: mark.component,
                 grade: mark.grade,
                 maxGrade: mark.maxGrade,
-                status: mark.status,
+                status: mark.status as Grade['status'],
                 attendanceMark: mark.attendanceMark,
                 quizzesMark: mark.quizzesMark,
                 controlManaged: true,

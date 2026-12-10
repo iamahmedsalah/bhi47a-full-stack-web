@@ -10,6 +10,7 @@ const suites = [
 const checks = [
   ['lint', 'Workspace lint'],
   ['typecheck', 'Workspace typecheck'],
+  ['typecheck-e2e', 'API end-to-end fixture typecheck'],
   ['build', 'Production build'],
   ['control-browser', 'Control browser acceptance'],
 ];

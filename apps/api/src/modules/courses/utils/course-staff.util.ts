@@ -1,4 +1,4 @@
-import { Types, type FilterQuery } from 'mongoose';
+import { Types, type QueryFilter } from 'mongoose';
 import {
   isFacultyMember,
   isSupportingAcademicStaff,
@@ -99,7 +99,7 @@ const storedGradeEntryIds = {
 
 export function courseGradeEntryFilter(
   staffId: Types.ObjectId,
-): FilterQuery<CourseDocument> {
+): QueryFilter<CourseDocument> {
   return {
     $or: [
       { gradeEntryStaffIds: staffId },
@@ -127,7 +127,7 @@ export function withoutGradeEntryStaff(staffIds: Types.ObjectId[]) {
 export function courseStaffFilter(
   userId: string,
   kind: AssignmentKind = 'all',
-): FilterQuery<CourseDocument> {
+): QueryFilter<CourseDocument> {
   if (!Types.ObjectId.isValid(userId)) return { _id: { $in: [] } };
   const objectId = new Types.ObjectId(userId);
   const paths = fields(kind);

@@ -12,6 +12,16 @@ const config = createRequire(core.resolve('jest-config'));
 const merge = config('deepmerge');
 const ExcelJS = api('exceljs');
 
+test('Mongoose resolves a MongoDB driver patched for GHSA-qmhq-mh7j-xr7c and GHSA-77w5-j825-v4qm', () => {
+  const mongoose = createRequire(api.resolve('mongoose'));
+  const { version } = mongoose('mongodb/package.json');
+  const [major, minor] = version.split('.').map(Number);
+  assert.ok(
+    /^\d+\.\d+\.\d+$/.test(version) && (major > 7 || (major === 7 && minor >= 8)),
+    `Expected a stable mongodb version of at least 7.8.0, got ${version}`,
+  );
+});
+
 test('patched Jest merge never turns an own __proto__ data key into an inherited privilege', () => {
   const target = JSON.parse('{"__proto__":{"privileged":true},"nested":{"before":1}}');
   const result = merge(target, { nested: { after: 2 } });

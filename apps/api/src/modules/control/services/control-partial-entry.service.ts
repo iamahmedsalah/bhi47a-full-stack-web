@@ -1017,7 +1017,7 @@ export class ControlPartialEntryService {
                 },
               },
             ],
-            { session },
+            { session, updatePipeline: true },
           );
         }
 

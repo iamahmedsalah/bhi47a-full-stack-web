@@ -25,7 +25,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { type QueryFilter, Model, Types } from 'mongoose';
 import type { ClientSession } from 'mongoose';
 import { Grade, GradeDocument } from './schemas/grade.schema';
 import {
@@ -383,7 +383,11 @@ export class GradesService implements OnModuleInit {
     semester: string,
   ): Promise<boolean> {
     return Boolean(
-      await this.controlSheetModel.exists({ courseId, academicYear, semester }),
+      await this.controlSheetModel.exists({
+        courseId,
+        academicYear,
+        semester,
+      } as QueryFilter<ControlSheetDocument>),
     );
   }
 
@@ -405,7 +409,7 @@ export class GradesService implements OnModuleInit {
         academicYear,
         semester,
         component: examType,
-      })
+      } as QueryFilter<ControlSheetDocument>)
       .lean();
     if (locked) {
       throw new ConflictException({
@@ -922,13 +926,13 @@ export class GradesService implements OnModuleInit {
 
     const [items, total] = await Promise.all([
       this.gradeModel
-        .find(filter)
+        .find(filter as QueryFilter<GradeDocument>)
         .sort({ [sortField]: sortDir })
         .skip(skip)
         .limit(limit)
         .populate('studentId', 'name')
         .lean(),
-      this.gradeModel.countDocuments(filter),
+      this.gradeModel.countDocuments(filter as QueryFilter<GradeDocument>),
     ]);
 
     const courseCodes = [
@@ -1203,7 +1207,9 @@ export class GradesService implements OnModuleInit {
         .find({ _id: scope.courseId, isActive: { $ne: false } })
         .select('code')
         .lean(),
-      this.controlSheetModel.find(scope).lean(),
+      this.controlSheetModel
+        .find(scope as QueryFilter<ControlSheetDocument>)
+        .lean(),
     ]);
     if (courses.length !== scope.courseId.$in.length)
       throw new NotFoundException(
@@ -1338,7 +1344,12 @@ export class GradesService implements OnModuleInit {
       dto.courseIds === undefined
         ? await this.controlReleaseSheets(dto, user)
         : await this.controlSheetModel
-            .find(await this.selectedReleaseScope(dto, user))
+            .find(
+              (await this.selectedReleaseScope(
+                dto,
+                user,
+              )) as QueryFilter<ControlSheetDocument>,
+            )
             .lean();
     if (
       !sheets.length ||
@@ -1987,7 +1998,7 @@ export class GradesService implements OnModuleInit {
       await session.withTransaction(async () => {
         await this.bumpPublicationRevision(session);
         const sheets = await this.controlSheetModel
-          .find(scope)
+          .find(scope as QueryFilter<ControlSheetDocument>)
           .session(session)
           .lean();
         const active = await this.courseModel
@@ -2143,7 +2154,9 @@ export class GradesService implements OnModuleInit {
           );
         const controlSheets = scopes.size
           ? await this.controlSheetModel
-              .find({ $or: [...scopes.values()] })
+              .find({
+                $or: [...scopes.values()],
+              } as QueryFilter<ControlSheetDocument>)
               .session(session)
               .lean()
           : [];

@@ -368,7 +368,7 @@ export class PasskeysService implements OnModuleInit {
 
   private async consume(
     flowId: string,
-    kind: string,
+    kind: PasskeyFlow['kind'],
     binding: string,
     origin: string,
     userId?: string,

@@ -40,7 +40,6 @@ import {
 } from '../schemas/grade-audit-log.schema';
 import {
   ControlImport,
-  type ControlImportDocument,
   type ControlImportProvenance,
   type ControlImportRowReference,
 } from '../schemas/control-import.schema';
@@ -144,7 +143,7 @@ export class ControlWorkbookService {
     @InjectModel(GradeAuditLog.name)
     private readonly audit: Model<GradeAuditLogDocument>,
     @InjectModel(ControlImport.name)
-    private readonly imports: Model<ControlImportDocument>,
+    private readonly imports: Model<ControlImport>,
     private readonly access: ControlAccessService,
     private readonly sheetService: ControlSheetsService,
     private readonly mutations: ControlGradesService,
@@ -938,7 +937,7 @@ export class ControlWorkbookService {
                 },
               },
             ],
-            { session },
+            { session, updatePipeline: true },
           );
         }
         if (dto.action === 'REOPEN') {
@@ -952,7 +951,7 @@ export class ControlWorkbookService {
           await this.grades.updateMany(
             {
               _id: { $in: docs.map((d) => d._id) },
-              controlApprovedRev: { $type: 'number' },
+              $expr: { $isNumber: '$controlApprovedRev' },
               controlApprovedStatus: { $exists: false },
             },
             [
@@ -962,7 +961,7 @@ export class ControlWorkbookService {
                 },
               },
             ],
-            { session },
+            { session, updatePipeline: true },
           );
           await this.grades.updateMany(
             { _id: { $in: docs.map((d) => d._id) } },

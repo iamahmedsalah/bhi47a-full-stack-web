@@ -151,7 +151,7 @@ export class HistoricalPublicationService {
     for (const mark of marks) {
       const key = `${String(mark.studentId)}|${String(mark.courseId)}`;
       groups.set(key, [...(groups.get(key) ?? []), mark]);
-      const valid = validateHistoricalGrade(mark);
+      const valid = validateHistoricalGrade({ ...mark });
       if (!valid.ok)
         addIssue(`${mark.studentCode} / ${mark.courseCode}: ${valid.message}`);
     }

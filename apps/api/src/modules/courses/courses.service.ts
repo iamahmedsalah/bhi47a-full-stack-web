@@ -60,7 +60,7 @@ import {
 import { RegistrationsService } from '../registrations/registrations.service';
 import { isCourseOfferedForTerm } from '../registrations/utils/term-availability.util';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types, type ClientSession } from 'mongoose';
+import { type QueryFilter, Model, Types, type ClientSession } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
 import { Readable } from 'stream';
@@ -897,7 +897,7 @@ export class CoursesService {
                   },
                 },
               ],
-              { session },
+              { session, updatePipeline: true },
             );
           }
           return saved;
@@ -1679,7 +1679,7 @@ export class CoursesService {
             status: 'approved',
             academicYear: period.academicYear,
             semester: period.semester,
-          })
+          } as QueryFilter<CourseRegistrationDocument>)
           .sort({ createdAt: -1 })
           .select('courses')
           .lean(),
@@ -2325,11 +2325,11 @@ export class CoursesService {
         ? await this.courseModel.exists({
             _id: id,
             'syllabusFile.storageKey': reference.storageKey,
-          })
+          } as QueryFilter<CourseDocument>)
         : await this.courseMaterialModel.exists({
             _id: id,
             'storedFile.storageKey': reference.storageKey,
-          });
+          } as QueryFilter<CourseMaterialDocument>);
       if (!referenced) await this.materialStorage!.removeUncommitted(reference);
     } catch {
       // A lost database acknowledgement can follow a successful commit. Never delete

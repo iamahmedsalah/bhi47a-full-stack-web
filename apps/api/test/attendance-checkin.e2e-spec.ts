@@ -61,23 +61,23 @@ describe('Concurrent attendance check-ins (MongoDB)', () => {
     const cache = new CacheService(new ConfigService({ NODE_ENV: 'test' }));
 
     try {
-      const sessions = connection.model(
+      const sessions = connection.model<AttendanceSession>(
         AttendanceSession.name,
         AttendanceSessionSchema,
       );
-      const records = connection.model(
+      const records = connection.model<AttendanceRecord>(
         AttendanceRecord.name,
         AttendanceRecordSchema,
       );
-      const registrations = connection.model(
+      const registrations = connection.model<CourseRegistration>(
         CourseRegistration.name,
         CourseRegistrationSchema,
       );
-      const profiles = connection.model(
+      const profiles = connection.model<StudentProfile>(
         StudentProfile.name,
         StudentProfileSchema,
       );
-      const users = connection.model(User.name, UserSchema);
+      const users = connection.model<User>(User.name, UserSchema);
       await createFixtureIndexes(records);
 
       const tokens = new AttendanceTokenService();
@@ -170,11 +170,11 @@ describe('Concurrent attendance check-ins (MongoDB)', () => {
       const sessionService = new AttendanceSessionService(
         sessions,
         records,
-        connection.model(
+        connection.model<CourseStaffAssignment>(
           CourseStaffAssignment.name,
           CourseStaffAssignmentSchema,
         ),
-        connection.model(Course.name, CourseSchema),
+        connection.model<Course>(Course.name, CourseSchema),
         users,
         tokens,
         realtime,

@@ -177,7 +177,7 @@ export class StaffCourseAssignmentsService {
         ...courseGradeEntryFilter(staff._id),
       },
       [{ $set: { gradeEntryStaffIds: withoutGradeEntryStaff([staff._id]) } }],
-      { session },
+      { session, updatePipeline: true },
     );
     if (selectedIds.length) {
       await this.courses.updateMany(
@@ -194,7 +194,7 @@ export class StaffCourseAssignmentsService {
             },
           },
         ],
-        { session },
+        { session, updatePipeline: true },
       );
     }
   }

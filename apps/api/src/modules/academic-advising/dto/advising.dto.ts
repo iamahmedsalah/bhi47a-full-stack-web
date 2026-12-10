@@ -24,6 +24,8 @@ import {
   GRAPH_EDGE_TYPES,
   GRAPH_NODE_TYPES,
   NOTE_VISIBILITIES,
+  type AdvisingStatus,
+  type AdvisingNoteVisibility,
   PLAN_TYPES,
 } from '../constants/advising.constants';
 
@@ -32,7 +34,7 @@ export class AdvisingStudentsQueryDto {
   @IsOptional() @IsString() level?: string;
   @IsOptional() @IsString() @Matches(/^\d{4}-\d{4}$/) academicYear?: string;
   @IsOptional() @IsIn(['first', 'second', 'summer']) semester?: string;
-  @IsOptional() @IsEnum(ADVISING_STATUSES) status?: string;
+  @IsOptional() @IsEnum(ADVISING_STATUSES) status?: AdvisingStatus;
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0) @Max(4) minGpa?: number;
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0) @Max(4) maxGpa?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page = 1;
@@ -42,7 +44,7 @@ export class AdvisingStudentsQueryDto {
 export class AdvisingCasesQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page = 1;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit = 50;
-  @IsOptional() @IsEnum(ADVISING_STATUSES) status?: string;
+  @IsOptional() @IsEnum(ADVISING_STATUSES) status?: AdvisingStatus;
 }
 export class CreateAdvisingCaseDto {
   @IsMongoId() studentId!: string;
@@ -150,7 +152,7 @@ class GraphNodeDto {
   @ValidateNested() @Type(() => PositionDto) position!: PositionDto;
   @IsOptional() @IsMongoId() courseId?: string;
   @IsString() @MaxLength(200) label!: string;
-  @IsOptional() @IsString() @MaxLength(40) status?: string;
+  @IsOptional() @IsString() @MaxLength(40) status?: AdvisingStatus;
   @IsOptional() @IsBoolean() locked?: boolean;
   @IsOptional() @IsString() @MaxLength(1000) note?: string;
 }
@@ -180,7 +182,7 @@ export class SaveGraphDto {
   @IsInt() @Min(1) layoutVersion!: number;
 }
 export class CreateNoteDto {
-  @IsEnum(NOTE_VISIBILITIES) visibility!: string;
+  @IsEnum(NOTE_VISIBILITIES) visibility!: AdvisingNoteVisibility;
   @IsString() @MinLength(1) @MaxLength(4000) content!: string;
   @IsOptional() @IsMongoId() relatedCourseId?: string;
   @IsOptional() @IsString() @MaxLength(100) relatedNodeId?: string;

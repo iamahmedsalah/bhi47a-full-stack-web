@@ -11,13 +11,13 @@ import {
 } from '../src/modules/auth/services/auth-session-store.service';
 import {
   UserSchema,
-  type UserDocument,
+  type User,
 } from '../src/modules/users/schemas/user.schema';
 import { UsersService } from '../src/modules/users/users.service';
 
 describe('active portal accounts (isolated MongoDB)', () => {
   let connection: Connection;
-  let userModel: Model<UserDocument>;
+  let userModel: Model<User>;
   let sessions: Model<AuthSessionRecord>;
   let users: UsersService;
   const suffix = randomBytes(8).toString('hex');
@@ -36,12 +36,15 @@ describe('active portal accounts (isolated MongoDB)', () => {
       serverSelectionTimeoutMS: 3_000,
     });
     await connection.asPromise();
-    userModel = connection.model(
+    userModel = connection.model<User>(
       'PresenceTestUser',
       UserSchema,
       `realtime_users_${suffix}`,
     );
-    sessions = connection.model('AuthSession', AuthSessionSchema);
+    sessions = connection.model<AuthSessionRecord>(
+      'AuthSession',
+      AuthSessionSchema,
+    );
     users = new UsersService(userModel);
     const now = Date.now();
     await userModel.collection.insertMany(
@@ -58,14 +61,16 @@ describe('active portal accounts (isolated MongoDB)', () => {
     await connection
       .collection(profileCollection)
       .insertOne({ studentCode: profileCode, fullNameAr: 'اسم خارج أول صفحة' });
-    await sessions.collection.insertMany(
+
+    const lastVisibleAt = new Date();
+    await sessions.insertMany(
       ids.map((_id) => ({
         _id: randomBytes(32).toString('hex'),
         userId: String(_id),
         tokenVersion: 0,
         expiresAt: new Date(now + 3600_000),
         createdAt: new Date(now - 1000),
-        lastVisibleAt: new Date(now),
+        lastVisibleAt,
       })),
     );
   });
@@ -109,6 +114,10 @@ describe('active portal accounts (isolated MongoDB)', () => {
 
   it('deduplicates sessions and honors revocation and idle expiry without touching idle time', async () => {
     const userId = String(ids[1]);
+    await sessions.updateOne(
+      { userId },
+      { $set: { lastVisibleAt: new Date() } },
+    );
     const now = Math.floor(Date.now() / 1000);
     const claims: SessionClaims = {
       sub: userId,
@@ -143,5 +152,30 @@ describe('active portal accounts (isolated MongoDB)', () => {
       profileCollection,
     );
     expect(recent.items.map(({ _id }) => _id)).toEqual([ids[1]]);
+  });
+
+  it('counts only sessions for the current token version after account-wide revocation', async () => {
+    const accountId = ids[2];
+    const userId = String(accountId);
+    const onlineCount = () => users.countActiveOnlineStudents([accountId]);
+    await sessions.updateOne(
+      { userId },
+      { $set: { lastVisibleAt: new Date() } },
+    );
+    await expect(onlineCount()).resolves.toBe(1);
+
+    await users.revokeAllSessions(userId);
+    await expect(onlineCount()).resolves.toBe(0);
+
+    const now = new Date();
+    await sessions.create({
+      _id: randomBytes(32).toString('hex'),
+      userId,
+      tokenVersion: 1,
+      createdAt: now,
+      lastVisibleAt: now,
+      expiresAt: new Date(now.getTime() + 60_000),
+    });
+    await expect(onlineCount()).resolves.toBe(1);
   });
 });

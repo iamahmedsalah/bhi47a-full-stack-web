@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { type QueryFilter, Model, Types } from 'mongoose';
 import {
   RegistrationTerm,
   RegistrationTermDocument,
@@ -208,7 +208,10 @@ export class RegistrationTermService {
     }
     const normSem = normalizeSemester(dto.semester);
     return this.registrationTermModel.findOneAndUpdate(
-      { academicYear: dto.academicYear, semester: normSem },
+      {
+        academicYear: dto.academicYear,
+        semester: normSem,
+      } as QueryFilter<RegistrationTermDocument>,
       {
         $set: {
           isOpen: dto.isOpen,
@@ -291,7 +294,7 @@ export class RegistrationTermService {
       .findOne({
         academicYear,
         $or: [{ semester: normSem }, { semester }],
-      })
+      } as QueryFilter<RegistrationTermDocument>)
       .lean();
     const isCurrentlyOpen = isRegistrationTermCurrentlyOpen(term);
     return {

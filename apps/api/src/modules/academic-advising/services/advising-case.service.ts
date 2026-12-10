@@ -50,7 +50,6 @@ export class AdvisingCaseService {
       academicYear: dto.academicYear,
       semester: dto.semester,
       status: 'NOT_STARTED',
-      riskLevel: 'LOW',
       timeline: [
         {
           status: 'NOT_STARTED',

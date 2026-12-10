@@ -4,7 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { type QueryFilter, Model, Types } from 'mongoose';
 import type { ClientSession } from 'mongoose';
 import {
   CONTROL_COMPONENT_KEYS,
@@ -59,7 +59,7 @@ export class GradingSchemeService {
         courseId: new Types.ObjectId(courseId),
         academicYear,
         semester,
-      })
+      } as QueryFilter<GradingSchemeDocument>)
       .session(session ?? null)
       .lean();
     const byKey = new Map((stored?.components ?? []).map((c) => [c.key, c]));
@@ -106,7 +106,7 @@ export class GradingSchemeService {
         courseId: { $in: courseIds },
         academicYear,
         semester,
-      })
+      } as QueryFilter<GradingSchemeDocument>)
       .select('courseId components')
       .lean();
     for (const scheme of stored) {
@@ -155,7 +155,7 @@ export class GradingSchemeService {
       semester,
     };
     await this.schemeModel.updateOne(
-      filter,
+      filter as QueryFilter<GradingSchemeDocument>,
       {
         $inc: { mutationRevision: 1 },
         $setOnInsert: {
@@ -168,7 +168,7 @@ export class GradingSchemeService {
       { upsert: true, session },
     );
     await this.schemeModel.updateOne(
-      { ...filter, frozenAt: null },
+      { ...filter, frozenAt: null } as QueryFilter<GradingSchemeDocument>,
       { $set: { frozenAt: new Date() } },
       { session },
     );

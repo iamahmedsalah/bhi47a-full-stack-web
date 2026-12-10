@@ -1,5 +1,5 @@
 import { Types } from 'mongoose';
-import type { FilterQuery } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
 import type { QueryAttendanceSessionsDto } from '../dto/attendance-session.dto';
 import type { AttendanceSessionDocument } from '../schemas/attendance-session.schema';
 
@@ -17,7 +17,7 @@ export interface AttendanceViewer {
 
 export function attendanceSessionScope(
   user: AttendanceViewer,
-): FilterQuery<AttendanceSessionDocument> {
+): QueryFilter<AttendanceSessionDocument> {
   return user.role === 'admin'
     ? {}
     : { createdBy: new Types.ObjectId(user._id) };
@@ -28,8 +28,8 @@ export function attendanceSessionFilter(
   query: QueryAttendanceSessionsDto,
   now = new Date(),
   matchingInstructors: Types.ObjectId[] = [],
-): FilterQuery<AttendanceSessionDocument> {
-  const conditions: FilterQuery<AttendanceSessionDocument>[] = [
+): QueryFilter<AttendanceSessionDocument> {
+  const conditions: QueryFilter<AttendanceSessionDocument>[] = [
     attendanceSessionScope(user),
   ];
   if (query.level && query.level !== 'all')

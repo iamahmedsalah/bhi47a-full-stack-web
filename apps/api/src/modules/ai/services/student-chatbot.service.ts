@@ -13,7 +13,7 @@ import {
   ChatSession,
   ChatSessionDocument,
 } from '../schemas/chat-session.schema';
-import { AiUsageLog, AiUsageLogDocument } from '../schemas/ai-usage-log.schema';
+import { AiUsageLog } from '../schemas/ai-usage-log.schema';
 import { GradesService } from '../../grades/grades.service';
 import { normalizeFaqText } from '../../faqs/faq-retrieval';
 import { MongoRateLimiterStore } from '../../../common/rate-limit/mongo-rate-limiter.store';
@@ -76,7 +76,7 @@ export class StudentChatbotService {
     @InjectModel(ChatSession.name)
     private readonly sessions: Model<ChatSessionDocument>,
     @InjectModel(AiUsageLog.name)
-    private readonly usageLogs: Model<AiUsageLogDocument>,
+    private readonly usageLogs: Model<AiUsageLog>,
     private readonly grades: GradesService,
   ) {}
 

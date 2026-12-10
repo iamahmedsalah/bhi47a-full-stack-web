@@ -25,6 +25,17 @@ test('renders actual Jest file/test totals without inventing counts for skipped 
   assert.equal(report.invalid, false);
 });
 
+test('reports an E2E fixture typecheck failure before any Jest runs', () => {
+  const report = generateReport({
+    root,
+    steps: { typecheck: { outcome: 'success' }, 'typecheck-e2e': { outcome: 'failure' } },
+    status: 'failure',
+  });
+  assert.match(report.markdown, /\| Workspace typecheck \| .* success \|/);
+  assert.match(report.markdown, /\| API end-to-end fixture typecheck \| .* failure \|/);
+  assert.match(report.markdown, /No completed test run/);
+});
+
 test('reports failures, skipped tests and todo tests and generates escaped file annotations', () => {
   const report = render({ ...passing, success: false,
     numPassedTestSuites: 0, numFailedTestSuites: 1, numTotalTestSuites: 1,

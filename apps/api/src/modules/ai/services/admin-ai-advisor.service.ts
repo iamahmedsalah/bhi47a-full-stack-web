@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { GeminiProvider } from '../providers/gemini.provider';
-import { AiUsageLog, AiUsageLogDocument } from '../schemas/ai-usage-log.schema';
+import { AiUsageLog } from '../schemas/ai-usage-log.schema';
 import { User } from '../../users/schemas/user.schema';
 import { Grade } from '../../grades/schemas/grade.schema';
 import { Course } from '../../courses/schemas/course.schema';
@@ -26,7 +26,7 @@ export class AdminAiAdvisorService {
   constructor(
     private readonly gemini: GeminiProvider,
     @InjectModel(AiUsageLog.name)
-    private readonly usageLogs: Model<AiUsageLogDocument>,
+    private readonly usageLogs: Model<AiUsageLog>,
     @InjectModel(User.name) private readonly users: Model<User>,
     @InjectModel(Grade.name) private readonly grades: Model<Grade>,
     @InjectModel(Course.name) private readonly courses: Model<Course>,

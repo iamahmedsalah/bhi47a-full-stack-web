@@ -56,7 +56,7 @@ async function persistAttendanceRecord(
   const requiresOpenSession = record.method === 'qr';
   const parentFilter = () =>
     requiresOpenSession
-      ? { ...parent, status: 'OPEN', expiresAt: { $gt: new Date() } }
+      ? { ...parent, status: 'OPEN' as const, expiresAt: { $gt: new Date() } }
       : parent;
   const rejectUnavailableSession = async (session?: ClientSession) => {
     if (

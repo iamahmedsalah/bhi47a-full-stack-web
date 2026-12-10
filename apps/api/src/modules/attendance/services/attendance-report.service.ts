@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
-import type { FilterQuery, Model } from 'mongoose';
+import type { QueryFilter, Model } from 'mongoose';
 import { AttendanceRecord } from '../schemas/attendance-record.schema';
 import { AttendanceSession } from '../schemas/attendance-session.schema';
 import { Course } from '../../courses/schemas/course.schema';
@@ -220,12 +220,12 @@ export class AttendanceReportService {
       throw new BadRequestException('معرّف الجلسة غير صالح');
     }
 
-    const filter: FilterQuery<AttendanceRecord> = {
+    const filter: QueryFilter<AttendanceRecord> = {
       sessionId: new Types.ObjectId(sessionId),
     };
 
     if (query.status && query.status !== 'all') {
-      filter.status = query.status;
+      filter.status = query.status as AttendanceRecord['status'];
     }
 
     if (query.search?.trim()) {

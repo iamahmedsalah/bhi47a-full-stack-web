@@ -144,11 +144,11 @@ describe('course withdrawal from Excel (isolated MongoDB)', () => {
     const base = {
       studentId: ids[0],
       academicYear: '2026-2027',
-      semester: 'first',
+      semester: 'first' as const,
       courses: ['perf-target', 'PERF-SECOND'],
       totalCreditHours: 6,
-      source: 'system',
-      status: 'approved',
+      source: 'system' as const,
+      status: 'approved' as const,
     };
     await registrations.create([
       base,

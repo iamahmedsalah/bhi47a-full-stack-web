@@ -15,7 +15,7 @@ import {
 } from '@nestjs/common';
 import { canViewAdmissionResult } from '../admissions/enrollment-policy';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types, FilterQuery } from 'mongoose';
+import { Model, Types, QueryFilter } from 'mongoose';
 import type { ClientSession } from 'mongoose';
 import { Quiz, QuizDocument, type QuizQuestion } from './schemas/quiz.schema';
 import {
@@ -654,7 +654,7 @@ export class QuizzesService {
     query: QueryQuizDto,
   ): Promise<PaginatedResult<QuizListItem>> {
     const { page, limit, skip } = buildPaginationOptions(query);
-    const filter: FilterQuery<QuizDocument> = {};
+    const filter: QueryFilter<QuizDocument> = {};
 
     if (user.role === 'staff') {
       const assignedCourses = await this.courseModel
@@ -1418,7 +1418,9 @@ export class QuizzesService {
     const registrations = await this.registrationModel
       .find({
         studentId: studentUserObjectId,
-        status: { $in: ['approved', 'registered', 'confirmed'] },
+        status: {
+          $in: ['approved', 'registered', 'confirmed'],
+        } as QueryFilter<CourseRegistrationDocument>['status'],
       })
       .select('courses')
       .sort({ createdAt: -1 })
@@ -2128,7 +2130,10 @@ export class QuizzesService {
               },
             },
           ],
-      { new: true },
+      {
+        returnDocument: 'after',
+        updatePipeline: dto.draftRevision !== undefined,
+      },
     );
 
     if (!updated) {
@@ -2173,7 +2178,7 @@ export class QuizzesService {
 
     const attemptFilter = {
       _id: attempt._id,
-      status: 'in_progress',
+      status: 'in_progress' as const,
       finalization: { $exists: false },
       expiresAt: { $gte: receivedAt },
       ...activeQuizClient(dto.clientId),
@@ -2215,7 +2220,7 @@ export class QuizzesService {
             },
           },
         ],
-        { new: true },
+        { returnDocument: 'after', updatePipeline: true },
       );
       if (!updated) return { handled: false };
       const exitCount = updated.exitCount;
@@ -2259,7 +2264,7 @@ export class QuizzesService {
           },
         },
       ],
-      { new: true },
+      { returnDocument: 'after', updatePipeline: true },
     );
     if (!updated) return { handled: false };
     return {
@@ -2290,12 +2295,12 @@ export class QuizzesService {
     ) {
       const filter = {
         ...identity,
-        status: 'in_progress',
+        status: 'in_progress' as const,
         finalization: { $exists: false },
         expiresAt: { $gte: receivedAt },
         ...activeQuizClient(dto.clientId),
       };
-      const finalization = { status: 'submitted', receivedAt };
+      const finalization = { status: 'submitted' as const, receivedAt };
       if (dto.draftRevision === undefined) {
         attempt = await this.attemptModel.findOneAndUpdate(
           { ...filter, draftRevision: { $exists: false } },
@@ -2320,7 +2325,7 @@ export class QuizzesService {
               },
             },
           ],
-          { new: true },
+          { returnDocument: 'after', updatePipeline: true },
         );
       }
     }
@@ -2622,7 +2627,7 @@ export class QuizzesService {
           },
         },
       ],
-      { new: true },
+      { returnDocument: 'after', updatePipeline: true },
     );
     if (claimed) return this.finishQuizAttempt(quiz, claimed);
     const winner = await this.attemptModel.findOne({

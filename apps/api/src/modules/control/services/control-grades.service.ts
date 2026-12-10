@@ -526,7 +526,7 @@ export class ControlGradesService {
         ? {
             _id: sheet._id,
             locked: false,
-            workflowState: 'PARTIAL_OPEN',
+            workflowState: 'PARTIAL_OPEN' as const,
             'partialCycle.cycleId': sheet.partialCycle!.cycleId,
             'partialCycle.phase': partialPhase,
           }

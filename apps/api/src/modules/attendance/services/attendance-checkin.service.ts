@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { CacheService } from '../../../core/cache/cache.service';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { type QueryFilter, Model, Types } from 'mongoose';
 import { AttendanceSession } from '../schemas/attendance-session.schema';
 import {
   AttendanceRecord,
@@ -427,7 +427,7 @@ export class AttendanceCheckInService {
           { level: Number(studentLevel) },
           { level: { $exists: false } },
         ],
-      })
+      } as QueryFilter<AttendanceSession>)
       .sort({ startsAt: -1 })
       .lean();
 

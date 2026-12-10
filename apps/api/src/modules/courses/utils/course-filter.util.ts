@@ -1,4 +1,4 @@
-import type { FilterQuery } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
 import {
   APPROVED_SPECIALIZATION_CURRICULA,
   departmentAliases,
@@ -14,7 +14,7 @@ export function courseCurriculumFilter(
     'level' | 'academicLevel' | 'semester' | 'department'
   >,
   { includeGeneral = true }: { includeGeneral?: boolean } = {},
-): FilterQuery<CourseDocument> {
+): QueryFilter<CourseDocument> {
   const department = normalizeDepartment(query.department);
   const level = query.academicLevel ?? query.level;
   const placement = {
@@ -23,7 +23,7 @@ export function courseCurriculumFilter(
   };
   if (!department && !level && !query.semester) return {};
   const explicit = { ...placement, ...(department ? { department } : {}) };
-  const branches: FilterQuery<CourseDocument>[] = [
+  const branches: QueryFilter<CourseDocument>[] = [
     { curricula: { $elemMatch: explicit } },
   ];
   if (includeGeneral && department && department !== 'GENERAL') {
@@ -35,7 +35,7 @@ export function courseCurriculumFilter(
     });
   }
   const noCurricula = { 'curricula.0': { $exists: false } };
-  const legacyConditions: FilterQuery<CourseDocument>[] = [
+  const legacyConditions: QueryFilter<CourseDocument>[] = [
     noCurricula,
     { code: { $nin: Object.keys(APPROVED_SPECIALIZATION_CURRICULA) } },
   ];
@@ -77,7 +77,7 @@ export function courseCurriculumFilter(
           : [
               {
                 code: { $in: ['317', '411', '318', '319'] },
-                academicLevel: '3',
+                academicLevel: '3' as const,
               },
             ]),
       ],

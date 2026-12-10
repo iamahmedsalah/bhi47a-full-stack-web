@@ -6,7 +6,7 @@ import {
 } from '@student-portal/shared';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Types, type Model, type FilterQuery } from 'mongoose';
+import { Types, type Model, type QueryFilter } from 'mongoose';
 import { Quiz, QuizDocument } from '../../quizzes/schemas/quiz.schema';
 import {
   QuizSubmission,
@@ -73,7 +73,7 @@ export class AnalyticsQueryService {
     private readonly academicProfileModel: Model<StudentAcademicProfileDocument>,
   ) {}
 
-  private courseScope(query: AnalyticsQueryDto): FilterQuery<CourseDocument> {
+  private courseScope(query: AnalyticsQueryDto): QueryFilter<CourseDocument> {
     return courseCurriculumFilter({
       department: normalizeDepartment(query.department),
       level: query.level as CourseLevel | undefined,
@@ -110,11 +110,14 @@ export class AnalyticsQueryService {
     academicYear?: string,
     semester?: string,
   ): Promise<Map<string, number>> {
-    const regFilter: FilterQuery<CourseRegistrationDocument> = {
-      status: { $in: ['approved', 'registered', 'confirmed'] },
+    const regFilter: QueryFilter<CourseRegistrationDocument> = {
+      status: {
+        $in: ['approved', 'registered', 'confirmed'],
+      } as QueryFilter<CourseRegistrationDocument>['status'],
     };
     if (academicYear) regFilter.academicYear = academicYear;
-    if (semester) regFilter.semester = semester;
+    if (semester)
+      regFilter.semester = semester as CourseRegistrationDocument['semester'];
 
     const pipeline = [
       { $match: regFilter },
@@ -148,7 +151,7 @@ export class AnalyticsQueryService {
     user: AuthenticatedUser,
   ): Promise<QuizItemAnalytics[]> {
     const staffCourseIds = await this.getStaffAccessibleCourseIds(user);
-    const quizFilter: FilterQuery<QuizDocument> = {};
+    const quizFilter: QueryFilter<QuizDocument> = {};
 
     if (staffCourseIds) {
       quizFilter.$or = [
@@ -322,7 +325,7 @@ export class AnalyticsQueryService {
   ): Promise<StaffQuizStats[]> {
     const isAcademic = user.role === 'staff' && isTeachingStaff(user.staffType);
 
-    const staffFilter: FilterQuery<UserDocument> = {
+    const staffFilter: QueryFilter<UserDocument> = {
       $or: [
         { role: 'staff' },
         {
@@ -434,7 +437,7 @@ export class AnalyticsQueryService {
     sharedQuizzes?: QuizItemAnalytics[],
   ): Promise<CourseItemAnalytics[]> {
     const staffCourseIds = await this.getStaffAccessibleCourseIds(user);
-    const courseFilter: FilterQuery<CourseDocument> = this.courseScope(query);
+    const courseFilter: QueryFilter<CourseDocument> = this.courseScope(query);
     if (staffCourseIds) {
       courseFilter._id = { $in: staffCourseIds };
     }
@@ -463,7 +466,7 @@ export class AnalyticsQueryService {
     }
 
     // Aggregate grades for midterm and final exams
-    const gradeMatch: FilterQuery<GradeDocument> = {
+    const gradeMatch: QueryFilter<GradeDocument> = {
       isPublished: true,
     };
     if (query.academicYear) gradeMatch.academicYear = query.academicYear;
@@ -648,7 +651,7 @@ export class AnalyticsQueryService {
    * Queries StudentProfile joined with StudentAcademicProfile.
    */
   async getStudentsAnalytics(query: AnalyticsQueryDto): Promise<any[]> {
-    const profileFilter: FilterQuery<StudentProfileDocument> = {};
+    const profileFilter: QueryFilter<StudentProfileDocument> = {};
     if (query.academicYear) profileFilter.academicYear = query.academicYear;
     if (query.semester) profileFilter.semester = query.semester;
     if (query.department) {
@@ -727,7 +730,7 @@ export class AnalyticsQueryService {
     );
 
     // Restrict student quiz metrics to the same term and course scope as the report.
-    const quizFilter: FilterQuery<QuizDocument> = { ...termFilter };
+    const quizFilter: QueryFilter<QuizDocument> = { ...termFilter };
     if (query.department || query.level) {
       const courses = await this.courseModel
         .find(this.courseScope(query))

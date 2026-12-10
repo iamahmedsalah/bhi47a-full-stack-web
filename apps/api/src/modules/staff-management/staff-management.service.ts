@@ -10,7 +10,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { FilterQuery, Model, Types } from 'mongoose';
+import { QueryFilter, Model, Types } from 'mongoose';
 import {
   PasswordHasher,
   defaultPasswordHasher,
@@ -112,7 +112,7 @@ export class StaffManagementService {
   ) {}
 
   async list(query: QueryStaffDto, actorRole?: string) {
-    const filter: FilterQuery<UserDocument> = {};
+    const filter: QueryFilter<UserDocument> = {};
     if (actorRole === 'admin') {
       if (query.role === 'admin') {
         filter.role = 'admin';
@@ -283,7 +283,7 @@ export class StaffManagementService {
           : undefined;
 
     try {
-      const payload = {
+      const payload: Partial<User> = {
         role: targetRole,
         staffType,
         titlePrefix,
@@ -769,7 +769,7 @@ export class StaffManagementService {
     excludeId?: string,
   ) {
     if (!email && !username) return;
-    const identityFilters: FilterQuery<UserDocument>[] = [];
+    const identityFilters: QueryFilter<UserDocument>[] = [];
     if (email) identityFilters.push({ email });
     if (username) identityFilters.push({ username });
     const existing = await this.users

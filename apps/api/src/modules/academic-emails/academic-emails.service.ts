@@ -84,7 +84,7 @@ export class AcademicEmailsService implements OnModuleInit {
       if (profiles.length === 0) return 0;
 
       const existingEmails = await this.emailModel
-        .find({}, { studentCode: 1, academicEmail: 1 })
+        .find({}, { studentCode: 1, academicEmail: 1, studentName: 1 })
         .lean();
       const existingMap = new Map(
         existingEmails.map((e) => [e.studentCode, e]),

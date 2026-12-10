@@ -1322,7 +1322,7 @@ describe('QuizzesService Unit Tests', () => {
             draftAnswers: [{ questionId: 'q1', selectedOptionIndex: 0 }],
           }),
         }),
-        { new: true },
+        { returnDocument: 'after', updatePipeline: false },
       );
     });
 
@@ -1364,7 +1364,7 @@ describe('QuizzesService Unit Tests', () => {
       expect(mockAttemptModel.findOneAndUpdate).toHaveBeenCalledWith(
         expect.anything(),
         expect.any(Array),
-        { new: true },
+        { returnDocument: 'after', updatePipeline: true },
       );
       expect(mockSubmissionModel.create).not.toHaveBeenCalled();
     });
