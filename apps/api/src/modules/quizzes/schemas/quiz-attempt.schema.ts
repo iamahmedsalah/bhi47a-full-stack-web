@@ -7,6 +7,8 @@ export type QuizAttemptDocument = QuizAttempt & Document;
 export type QuizAttemptStatus =
   'in_progress' | 'submitted' | 'terminated_by_exit' | 'timed_out';
 
+export type QuizAttemptDevice = 'phone' | 'tablet' | 'computer' | 'unknown';
+
 export class DraftAnswer {
   @Prop({ required: true })
   questionId!: string;
@@ -62,6 +64,12 @@ export class QuizAttempt {
 
   @Prop({ type: Boolean, default: false })
   allowResume!: boolean;
+
+  @Prop({ type: String })
+  activeClientId?: string;
+
+  @Prop({ type: String })
+  activeDevice?: QuizAttemptDevice;
 
   @Prop({ type: Number, default: 0 })
   exitCount!: number;

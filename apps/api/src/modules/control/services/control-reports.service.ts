@@ -127,7 +127,7 @@ export class ControlReportsService {
     const showExamStates = !isFacultyGradeEntry(user, detail.sheet);
     const book = new ExcelJS.Workbook();
     if (query.type === 'course') {
-      const { rows } = await this.workbook.workbook(user, sheetId);
+      const { rows } = await this.workbook.workbook(user, sheetId, 'export');
       if (rows.length > 10000)
         throw new BadRequestException('Maximum 10000 students per report');
       const profiles = await this.profiles

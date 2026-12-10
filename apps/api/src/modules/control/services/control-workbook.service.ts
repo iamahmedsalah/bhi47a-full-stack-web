@@ -156,13 +156,19 @@ export class ControlWorkbookService {
     private readonly fileBatches: Model<ControlImportFileBatch>,
   ) {}
 
-  async workbook(user: AuthenticatedUser, sheetId: string, forImport = false) {
+  async workbook(
+    user: AuthenticatedUser,
+    sheetId: string,
+    view: 'grid' | 'import' | 'export' = 'grid',
+  ) {
+    const forImport = view === 'import';
     this.access.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_VIEW);
     const { sheet } = await this.sheetService.requireSheetInScope(
       user,
       sheetId,
     );
     const numericOnly = !forImport && isFacultyGradeEntry(user, sheet);
+    const maskExamStates = view === 'export' && numericOnly;
     // Sample revisions before reading marks. A write during the read must be
     // detected by the next status check, even if only part of it is visible here.
     const componentSheets = await this.sheets
@@ -294,7 +300,7 @@ export class ControlWorkbookService {
             : Object.fromEntries(
                 Object.entries(components).map(([key, entry]) => [
                   key,
-                  numericOnly || key === 'coursework'
+                  maskExamStates || key === 'coursework'
                     ? numericControlEntry(entry)
                     : entry,
                 ]),
@@ -304,7 +310,7 @@ export class ControlWorkbookService {
             : {
                 ...result,
                 components: result.components.map((entry) =>
-                  numericOnly || entry.key === 'coursework'
+                  maskExamStates || entry.key === 'coursework'
                     ? {
                         ...entry,
                         status: entry.value === null ? null : 'present',
@@ -329,7 +335,7 @@ export class ControlWorkbookService {
   ) {
     this.access.assertPermission(user, PERMISSIONS.CONTROL_EXPORT);
     const detail = await this.sheetService.getSheet(user, sheetId);
-    const { rows, scheme } = await this.workbook(user, sheetId);
+    const { rows, scheme } = await this.workbook(user, sheetId, 'export');
     const rules = scheme.components.find((item) => item.key === component)!;
     const labels = {
       coursework: 'أعمال السنة',
@@ -1066,7 +1072,7 @@ export class ControlWorkbookService {
       isFacultyGradeEntry(user, details.sheet)
     )
       return this.template(user, sheetId, details.sheet.component, mode);
-    const { rows, scheme } = await this.workbook(user, sheetId);
+    const { rows, scheme } = await this.workbook(user, sheetId, 'export');
     const book = new ExcelJS.Workbook();
     const page = book.addWorksheet('Marks');
     const displayScore = (entry?: {
@@ -1753,7 +1759,11 @@ export class ControlWorkbookService {
     expectedScheme?: number,
     provenance?: ControlImportProvenance,
   ) {
-    const { rows: roster, scheme } = await this.workbook(user, sheetId, true);
+    const { rows: roster, scheme } = await this.workbook(
+      user,
+      sheetId,
+      'import',
+    );
     if (expectedScheme !== undefined && scheme.version !== expectedScheme)
       throw new ConflictException('SCHEME_CHANGED');
     const byId = new Map(roster.map((r) => [r.studentId, r]));

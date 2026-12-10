@@ -7,7 +7,7 @@ import type { QuizReleaseMode } from '@student-portal/shared';
 import { Checkbox } from '@/components/ui/checkbox';
 import { toCairoDateTimeLocal as toDateTimeLocal, cairoDateTimeToIso } from '@/lib/cairo-time';
 import { replaceImportedQuestions } from '@/features/quizzes/import-utils';
-import { getQuizAnalytics, getQuizCourseOptions } from '@/features/quizzes/api';
+import { bankImagePath, getQuizAnalytics, getQuizCourseOptions } from '@/features/quizzes/api';
 import { QuizBuilder } from '@/features/quizzes/components/builder/quiz-builder';
 import { CorrectAnswerRadio } from '@/features/quizzes/components/correct-answer-radio';
 import { QuizSectionAnalytics } from '@/features/quizzes/components/quiz-section-analytics';
@@ -15,6 +15,8 @@ import { QuizRandomizationControls } from '@/features/quizzes/components/quiz-ra
 import { QuizReleaseControls } from '@/features/quizzes/components/quiz-release-controls';
 import { QuizResumeSetting } from '@/features/quizzes/components/quiz-resume-setting';
 import { QuizRetryState } from '@/features/quizzes/components/quiz-retry-state';
+import { ProtectedQuestionImage } from '@/features/quizzes/components/protected-question-image';
+import { QuizSections } from '@/features/quizzes/components/quiz-sections';
 import { releaseStatus } from '@/features/quizzes/release-utils';
 import { useQuizReleaseRefresh } from '@/features/quizzes/use-quiz-release-refresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -1118,10 +1120,12 @@ function StudentSubmissionDetailDialog({
 
   if (!submission || !quiz) return null;
 
-  const questions = (submission.assignedQuestions || quiz.questions || []).filter((q) => !quiz.randomizeQuestions || submission.answers?.some((answer) => answer.questionId === q.id));
   const answersMap = new Map(
     (submission.answers || []).map((a) => [a.questionId, a]),
   );
+  const isV2 = quiz.presentationVersion === 2;
+  const questions = submission.assignedQuestions?.length ? submission.assignedQuestions
+    : (quiz.questions ?? []).filter((q) => !quiz.randomizeQuestions || answersMap.has(q.id) || (q._id && answersMap.has(String(q._id))));
 
   const handleDownloadImage = async () => {
     if (!printSheetRef.current) return;
@@ -1323,11 +1327,11 @@ function StudentSubmissionDetailDialog({
                   : 'Question details not available'}
               </p>
             ) : (
-              questions.map((q, idx) => {
+              <QuizSections questions={questions} version={quiz.presentationVersion} isAr={isAr} renderQuestion={(q, idx, displayNumber) => {
                 const answer =
                   answersMap.get(q.id) ||
                   answersMap.get(q._id?.toString() || '') ||
-                  submission.answers?.[idx];
+                  (!isV2 ? submission.answers?.[idx] : undefined);
                 const isAnswered =
                   answer &&
                   typeof answer.selectedOptionIndex === 'number' &&
@@ -1348,11 +1352,11 @@ function StudentSubmissionDetailDialog({
                     }`}
                   >
                     {/* Question Header */}
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-secondary/80 text-xs font-bold font-mono text-foreground">
-                          {idx + 1}
-                        </span>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <bdi className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-secondary/80 px-1 text-xs font-bold font-mono text-foreground">
+                          {displayNumber}
+                        </bdi>
                         <span className="text-xs font-bold text-foreground">
                           {q.text}
                         </span>
@@ -1390,6 +1394,7 @@ function StudentSubmissionDetailDialog({
                       </div>
                     </div>
 
+                    {q.imageId && <ProtectedQuestionImage path={bankImagePath(quiz.courseId, q.imageId)} isAr={isAr} compact />}
                     {/* Question Choices */}
                     <div className="space-y-1.5 pt-1">
                       {q.options.map((opt, optIdx) => {
@@ -1431,18 +1436,23 @@ function StudentSubmissionDetailDialog({
                           );
                         }
 
+                        const imageId = q.optionImages?.find((image) => image.optionIndex === optIdx)?.imageId;
                         return (
                           <div
                             key={optIdx}
-                            className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs transition-colors ${optStyles}`}
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${optStyles}`}
                           >
                             <div className="flex items-center gap-2">
-                              <span className="font-mono text-[11px] text-muted-foreground/80 font-bold">
+                              {!isV2 && <span className="font-mono text-[11px] text-muted-foreground/80 font-bold">
                                 {String.fromCharCode(65 + optIdx)}.
-                              </span>
+                              </span>}
                               <span>{opt}</span>
                             </div>
                             {badge}
+                            {imageId && <div className="min-w-0 basis-full">
+                              <ProtectedQuestionImage path={bankImagePath(quiz.courseId, imageId)} isAr={isAr} compact
+                                alt={isAr ? `صورة الاختيار ${optIdx + 1}` : `Option ${optIdx + 1} image`} />
+                            </div>}
                           </div>
                         );
                       })}
@@ -1459,7 +1469,7 @@ function StudentSubmissionDetailDialog({
                     )}
                   </div>
                 );
-              })
+              }} />
             )}
           </div>
         </div>
@@ -1704,12 +1714,6 @@ function SubmissionsModal({
           </div>
         ) : activeTab === 'analytics' ? (
           <div className="space-y-6 pt-3">
-            {quiz?.presentationVersion === 2 && (
-              analytics.data ? <QuizSectionAnalytics analytics={analytics.data} isAr={isAr} /> :
-              analytics.isError ? <QuizRetryState isAr={isAr} compact message={getApiErrorMessage(analytics.error)}
-                retrying={analytics.isFetching} onRetry={() => void analytics.refetch()} /> :
-              <p role="status" className="text-sm">{isAr ? 'جاري تحميل تحليل الأقسام…' : 'Loading section analysis…'}</p>
-            )}
             {/* KPI Summary Cards */}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-xl border border-white/10 bg-secondary/30 p-3.5 shadow-sm">
@@ -1769,6 +1773,13 @@ function SubmissionsModal({
                 </span>
               </div>
             </div>
+
+            {quiz?.presentationVersion === 2 && (
+              analytics.data ? <QuizSectionAnalytics analytics={analytics.data} isAr={isAr} /> :
+              analytics.isError ? <QuizRetryState isAr={isAr} compact message={getApiErrorMessage(analytics.error)}
+                retrying={analytics.isFetching} onRetry={() => void analytics.refetch()} /> :
+              <p role="status" className="text-sm">{isAr ? 'جاري تحميل تحليل الأقسام…' : 'Loading section analysis…'}</p>
+            )}
 
             {/* Recharts Visualizations */}
             <div className="grid gap-6 sm:grid-cols-2">

@@ -14,12 +14,31 @@ export interface ReleaseView {
 }
 
 export interface ReleaseDeadline {
+  startsAt?: string;
   endsAt?: string;
+  isOpen?: boolean;
   isEnded?: boolean;
+  attemptExpiresAt?: string;
+  attemptStatus?: string;
   resultsReleaseMode?: QuizReleaseMode;
   reviewReleaseMode?: QuizReleaseMode;
   allowReview?: boolean;
   publishResults?: boolean;
+}
+
+export function nextStudentQuizDelay(quizzes: ReleaseDeadline[], serverNow: number) {
+  const deadlines = quizzes.flatMap((quiz) => [
+    quiz.isOpen === false && quiz.isEnded === false ? Date.parse(quiz.startsAt ?? '') : NaN,
+    quiz.isEnded === false ? Date.parse(quiz.endsAt ?? '') : NaN,
+    quiz.attemptStatus === 'in_progress' ? Date.parse(quiz.attemptExpiresAt ?? '') : NaN,
+  ]).filter(Number.isFinite);
+  if (!deadlines.length) return undefined;
+  return Math.min(2_147_000_000, Math.max(50, Math.min(...deadlines) - serverNow));
+}
+
+export function quizServerNow(snapshot: { serverTime: string; receivedAt: number }) {
+  const serverTime = Date.parse(snapshot.serverTime);
+  return Number.isFinite(serverTime) ? serverTime + performance.now() - snapshot.receivedAt : Date.now();
 }
 
 export function releaseStatus(quiz: ReleaseView, kind: 'results' | 'review'): ReleaseStatus {

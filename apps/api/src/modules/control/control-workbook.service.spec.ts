@@ -283,7 +283,7 @@ describe('Control workbook import and review', () => {
       (await ctx.service.workbook(ctx.user, ctx.sheetId)).rows[0].tuition,
     ).toEqual({ isBlocked: false, status: null });
   });
-  it('keeps exam statuses out of faculty entry data, templates and preview', async () => {
+  it('shows saved exam statuses in the faculty grid and keeps Excel entry numeric', async () => {
     const ctx = build();
     jest.restoreAllMocks();
     ctx.sheetService.listEntries.mockResolvedValue({ entries: ctx.rows });
@@ -298,12 +298,12 @@ describe('Control workbook import and review', () => {
     const view = await ctx.service.workbook(doctor, ctx.sheetId);
     expect(view.rows[0].components.midterm).toMatchObject({
       score: null,
-      status: null,
+      status: 'absent',
     });
     expect(
       view.rows[0].result.components.find(({ key }) => key === 'midterm')
         ?.status,
-    ).not.toBe('absent');
+    ).toBe('absent');
     const book = new ExcelJS.Workbook();
     await book.xlsx.load(
       await ctx.service.template(doctor, ctx.sheetId, 'midterm'),

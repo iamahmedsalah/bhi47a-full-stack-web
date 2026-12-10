@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Header,
+  Headers,
   Post,
   Patch,
   Delete,
@@ -35,6 +36,7 @@ import {
   SubmitQuizDto,
   SaveQuizDraftDto,
   ExitQuizAttemptDto,
+  QuizAttemptClientDto,
 } from './dto/quiz.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -116,8 +118,30 @@ export class QuizzesController {
   async startQuiz(
     @Param('id') quizId: string,
     @CurrentUser('_id') studentUserId: string,
+    @Body() dto: QuizAttemptClientDto,
+    @Headers('user-agent') userAgent?: string,
   ) {
-    return this.quizzesService.startQuizAttempt(quizId, studentUserId);
+    return this.quizzesService.startQuizAttempt(
+      quizId,
+      studentUserId,
+      dto?.clientId,
+      userAgent,
+    );
+  }
+
+  @Get('students/me/quizzes/:id/attempt-status')
+  @Roles('student')
+  @Header('Cache-Control', 'private, no-store')
+  async getAttemptStatus(
+    @Param('id') quizId: string,
+    @CurrentUser('_id') studentUserId: string,
+    @Query() dto: QuizAttemptClientDto,
+  ) {
+    return this.quizzesService.getAttemptStatus(
+      quizId,
+      studentUserId,
+      dto.clientId,
+    );
   }
 
   @Post('students/me/quizzes/:id/save-draft')

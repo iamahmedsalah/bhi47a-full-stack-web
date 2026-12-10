@@ -23,6 +23,11 @@ let failFirstImageDecode = false;
 let bankFixtureArchived = false;
 let studentImageAttempt = false;
 let studentImageExits = 0;
+let submitFailuresRemaining = 0;
+let saveDespiteSubmitFailure = false;
+let studentReceipt;
+let handoff;
+const submitRequests = [];
 const bankFixtureId = '300000000000000000000001';
 const base = {
   _id: fixtureId, title: 'Release fixture', courseId, courseCode: 'QR101', courseName: 'Course', courseNameAr: 'المقرر',
@@ -31,6 +36,10 @@ const base = {
   resultsReleaseMode: 'after_close', reviewReleaseMode: 'after_close',
   questions: [{ id: 'q1', text: 'Two plus two?', type: 'mcq', options: ['4', '5'], correctOptionIndex: 0, points: 2 }],
 };
+const reviewQuestions = [
+  { ...base.questions[0], points: 1.5, optionImages: [{ optionIndex: 1, imageId: '300000000000000000000002' }] },
+  { id: 'q-tf', text: 'The statement is true', type: 'true_false', options: ['True', 'False'], correctOptionIndex: 0, points: 0.5 },
+];
 let settings;
 let importResult;
 let staffOnly = false;
@@ -54,7 +63,7 @@ await fs.writeFile(path.join(output, 'loader.cjs'), `const ts=require(${JSON.str
 await fs.writeFile(path.join(output, 'auth.ts'), `export const useAuth=()=>({user:{_id:'fixture-admin',role:new URLSearchParams(location.search).get('as')==='staff'?'staff':location.pathname.includes('/admin/')?'admin':'student',staffType:new URLSearchParams(location.search).get('staffType')||undefined,permissions:['quizzes.read','quizzes.write',...(new URLSearchParams(location.search).has('readOnly')?['staff.read']:['staff.create_academic'])],mustChangePassword:false}});`);
 await fs.writeFile(path.join(output, 'navigation.ts'), `export const useParams=()=>({locale:location.pathname.split('/')[1]});export const usePathname=()=>location.pathname;export const useSearchParams=()=>new URLSearchParams(location.search);const router={push:(url)=>location.assign(url),replace:(url)=>location.replace(url)};export const useRouter=()=>router;`);
 await fs.writeFile(path.join(output, 'api.ts'), `
-  const call=async(method,url,body,config)=>{const multipart=body instanceof FormData;const response=await fetch(url,{method,signal:config?.signal,...(!multipart?{headers:{'content-type':'application/json'}}:{}),...(body?{body:multipart?body:JSON.stringify(body)}:{})});if(response.ok&&config?.responseType==='blob')return response.blob();const result=await response.json();if(!response.ok)throw result;return {data:result,timestamp:new Date().toISOString()};};
+  const call=async(method,url,body,config)=>{const multipart=body instanceof FormData;const response=await fetch(url,{method,signal:config?.signal,...(!multipart?{headers:{'content-type':'application/json'}}:{}),...(body?{body:multipart?body:JSON.stringify(body)}:{})});if(response.ok&&config?.responseType==='blob')return response.blob();const result=await response.json();if(!response.ok)throw {...result,statusCode:response.status};return result?.success===true&&result.timestamp&&'data' in result?result:{data:result,timestamp:new Date().toISOString()};};
   export const getApiErrorMessage=(error,fallback)=>error.message||fallback;export const getApiErrorDetails=error=>error;export const apiBaseUrl='';
   export default {get:(url,config)=>call('GET',url+(config?.params?'?'+new URLSearchParams(config.params):''),undefined,config),post:(url,body,config)=>{if(body instanceof FormData)config?.onUploadProgress?.({loaded:1,total:1});return call('POST',url,body,config);},patch:(url,body)=>call('PATCH',url,body),delete:url=>call('DELETE',url)};
 `);
@@ -195,11 +204,30 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (studentImageAttempt && pathname === `/students/me/quizzes/${fixtureId}/start`) {
-        const expiresAt = new Date(Date.now() + 120_000).toISOString();
-        const quiz = { ...state(), presentationVersion: 2, allowResume: false,
+        const now = Date.now();
+        const expiresAt = handoff?.expiresAt ?? new Date(now + 120_000).toISOString();
+        const serverTime = new Date(now).toISOString();
+        const quiz = { ...state(), presentationVersion: 2, allowResume: settings.allowResume,
           questions: [{ ...base.questions[0], hasImage: true, imageOptionIndices: [1] }] };
-        res.end(JSON.stringify({ quiz, attemptId: fixtureId, startedAt: new Date().toISOString(), expiresAt,
-          remainingSeconds: 120, draftAnswers: [], allowResume: false, isResumed: false })); return;
+        const previousDevice = handoff?.device;
+        if (handoff) {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          handoff.clientId = JSON.parse(Buffer.concat(chunks).toString()).clientId;
+          handoff.device = req.headers['user-agent'].includes('Mobile') ? 'phone' : 'computer';
+        }
+        res.end(JSON.stringify({ quiz, attemptId: fixtureId, startedAt: handoff?.startedAt ?? serverTime, expiresAt, serverTime,
+          remainingSeconds: Math.ceil((Date.parse(expiresAt) - now) / 1000), draftAnswers: handoff?.draft ?? [], allowResume: settings.allowResume,
+          isResumed: Boolean(previousDevice), previousDevice })); return;
+      }
+      if (studentImageAttempt && pathname === `/students/me/quizzes/${fixtureId}/attempt-status`) {
+        const now = Date.now();
+        const observed = url.searchParams.get('clientId');
+        res.end(JSON.stringify({
+          state: handoff && observed !== handoff.clientId ? 'moved' : 'active',
+          ...(handoff ? { activeDevice: handoff.device, expiresAt: handoff.expiresAt } : {}),
+          serverTime: new Date(now).toISOString(),
+        })); return;
       }
       if (studentImageAttempt && pathname === `/students/me/quizzes/${fixtureId}/take/images/q1`) {
         res.setHeader('Content-Type', 'image/png');
@@ -208,6 +236,45 @@ const server = http.createServer(async (req, res) => {
       if (studentImageAttempt && pathname === `/students/me/quizzes/${fixtureId}/exit`) {
         studentImageExits++;
         res.end(JSON.stringify({ status: 'in_progress' })); return;
+      }
+      if (studentImageAttempt && pathname === `/students/me/quizzes/${fixtureId}/save-draft`) {
+        if (handoff) {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const payload = JSON.parse(Buffer.concat(chunks).toString());
+          if (payload.clientId !== handoff.clientId) {
+            res.end(JSON.stringify({ success: false })); return;
+          }
+          handoff.draft = payload.answers;
+        }
+        res.end(JSON.stringify({ success: true })); return;
+      }
+      if (studentImageAttempt && pathname === `/students/me/quizzes/${fixtureId}/submit`) {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        submitRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
+        if (handoff) await new Promise((resolve) => setTimeout(resolve, 700));
+        const fail = submitFailuresRemaining > 0;
+        if (fail) submitFailuresRemaining--;
+        if (!studentReceipt && (!fail || saveDespiteSubmitFailure)) {
+          studentReceipt = { message: 'Recorded', totalMarks: 2, publishResults: false, submittedAt: new Date().toISOString() };
+        }
+        if (fail) res.statusCode = 500;
+        res.end(JSON.stringify(fail ? { message: 'Internal server error.' } : studentReceipt)); return;
+      }
+      if (studentImageAttempt && pathname === `/students/me/quizzes/${fixtureId}/submission`) {
+        res.end(JSON.stringify(studentReceipt ?? null)); return;
+      }
+      if (pathname === `/admin/quizzes/${fixtureId}/submissions`) {
+        res.end(JSON.stringify([{ _id: fixtureId, studentId: fixtureId, studentCode: 'TEST001', studentName: 'Synthetic student',
+          score: 1.5, totalMarks: 2, percentage: 75, isPassed: true, submittedAt: new Date().toISOString(), durationSeconds: 8,
+          assignedQuestions: reviewQuestions, answers: [{ questionId: 'q-tf', selectedOptionIndex: -1, isCorrect: false, pointsAwarded: 0 },
+            { questionId: 'q1', selectedOptionIndex: 0, isCorrect: true, pointsAwarded: 1.5 }] }])); return;
+      }
+      if (pathname === `/admin/quizzes/${fixtureId}/analytics`) {
+        res.end(JSON.stringify({ total: 1, medianScore: 1.5, averageScore: 1.5, failRate: 0, questions: [],
+          sections: [{ type: 'mcq', averagePercentage: 100, averageScore: 1.5, averagePossible: 1.5 },
+            { type: 'true_false', averagePercentage: 0, averageScore: 0, averagePossible: 0.5 }] })); return;
       }
       if (req.method === 'PATCH' || req.method === 'POST') {
         const chunks = [];for await (const chunk of req) chunks.push(chunk);
@@ -227,7 +294,9 @@ const server = http.createServer(async (req, res) => {
       else if (pathname.startsWith('/admin/quizzes/')) data = current;
       else if (pathname === '/students/me/quizzes') {
         studentCalls++;
-        data = [studentImageAttempt ? { ...student, isSubmitted: false, submission: undefined, allowResume: false } : student];
+        data = [studentImageAttempt ? { ...student, isSubmitted: Boolean(studentReceipt), submission: studentReceipt,
+          ...(handoff?.clientId ? { attemptStatus: 'in_progress', attemptExpiresAt: handoff.expiresAt, attemptDevice: handoff.device } : {}) } : student];
+        res.end(JSON.stringify({ success: true, data, timestamp: new Date().toISOString() })); return;
       }
       res.end(JSON.stringify(data));return;
     }
@@ -923,11 +992,43 @@ try {
   await page.screenshot({ path: path.join(output, 'student-result-updated.png'), fullPage: true });
   for (const locale of ['ar', 'en']) {
     const text = (en, ar) => locale === 'ar' ? ar : en;
+    reset();
+    settings.presentationVersion = 2;
+    settings.randomizeQuestions = true;
+    settings.questions = reviewQuestions.toReversed();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${address}/${locale}/admin/quizzes`);
+    const row = page.getByRole('row').filter({ hasText: base.title });
+    await row.getByRole('button', { name: text('Quiz actions', 'إجراءات الاختبار'), exact: true }).click();
+    await page.getByRole('menuitem', { name: text('View Analytics & Submissions', 'عرض التحليل وتسليمات الطلاب') }).click();
+    const chart = page.getByRole('region', { name: text('Performance by section', 'الأداء حسب القسم') });
+    await chart.locator('.recharts-bar-rectangle').first().waitFor();
+    const cards = page.getByText(text('Total Students', 'إجمالي المشاركين'), { exact: true });
+    assert.ok((await chart.boundingBox()).y > (await cards.boundingBox()).y, 'the chart comes after the colored KPI cards');
+    assert.equal(await page.getByText(text('Median score', 'وسيط الدرجات'), { exact: true }).count(), 0);
+    await chart.screenshot({ path: path.join(output, `section-analytics-${locale}.png`) });
+    await page.getByRole('button', { name: new RegExp(text('Student Submissions', 'قائمة تسليمات الطلاب')) }).click();
+    await page.getByRole('button', { name: text('View Answers', 'عرض الإجابات'), exact: true }).click();
+    const review = page.getByRole('dialog', { name: new RegExp(text('Student Submission Details', 'تفاصيل إجابات الطالب')) });
+    const mcq = review.getByRole('region', { name: text('Question 1 — Choose the Correct Answer', 'السؤال الأول — اختر الإجابة الصحيحة') });
+    const tf = review.getByRole('region', { name: text('Question 2 — True or False', 'السؤال الثاني — صح أم خطأ') });
+    await mcq.getByText('1.1', { exact: true }).waitFor();
+    await mcq.getByText(text('Student Answer (Correct)', 'إجابة الطالب (صحيحة)'), { exact: true }).waitFor();
+    await tf.getByText('2.1', { exact: true }).waitFor();
+    await tf.getByText(text('Unanswered', 'لم يُجب'), { exact: true }).waitFor();
+  }
+  for (const locale of ['ar', 'en']) {
+    const text = (en, ar) => locale === 'ar' ? ar : en;
     const mobile = await browser.newPage({ viewport: { width: 390, height: 740 }, isMobile: true, hasTouch: true });
     mobile.on('pageerror', (error) => errors.push(error.message));
     studentImageAttempt = true;
     studentImageExits = 0;
+    studentReceipt = undefined;
+    submitRequests.length = 0;
+    saveDespiteSubmitFailure = locale === 'ar';
+    submitFailuresRemaining = saveDespiteSubmitFailure ? 1 : 2;
     reset();
+    settings.allowResume = locale === 'en';
     try {
       await mobile.goto(`${address}/${locale}/dashboard/quizzes`);
       await mobile.getByRole('button', { name: text('Start Quiz Now', 'ابدأ الاختبار الآن'), exact: true }).tap();
@@ -953,11 +1054,72 @@ try {
       assert.equal(await answer.getAttribute('aria-pressed'), 'true');
       assert.equal(studentImageExits, 0, 'image preview does not register as leaving a strict attempt');
       assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await mobile.getByRole('button', { name: text('Submit Quiz Now', 'تسليم الاختبار الآن'), exact: true }).tap();
+      if (!saveDespiteSubmitFailure) {
+        await mobile.getByRole('alert').getByText('Submission could not be confirmed. Your answers are still here. Please retry.').waitFor();
+        assert.equal(await answer.getAttribute('aria-pressed'), 'true');
+        await mobile.getByRole('button', { name: 'Retry submission', exact: true }).tap();
+      }
+      await mobile.getByRole('heading', { name: text('Quiz Submitted Successfully!', 'تم تسليم الاختبار بنجاح!') }).waitFor();
+      assert.equal(submitRequests.length, saveDespiteSubmitFailure ? 1 : 3);
+      assert.ok(submitRequests.every((payload) => JSON.stringify(payload) === JSON.stringify(submitRequests[0])));
+      assert.deepEqual(submitRequests[0].answers, [{ questionId: 'q1', selectedOptionIndex: 1 }]);
     } finally {
       await mobile.close();
       studentImageAttempt = false;
     }
   }
+  reset();
+  settings.resultsReleaseMode = 'manual';
+  settings.reviewReleaseMode = 'manual';
+  studentImageAttempt = true;
+  studentReceipt = undefined;
+  handoff = { startedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 55_000).toISOString() };
+  const phone = await browser.newPage({
+    viewport: { width: 390, height: 740 }, isMobile: true, hasTouch: true,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Mobile Safari',
+  });
+  const laptop = await browser.newPage({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0' });
+  try {
+    await phone.goto(`${address}/en/dashboard/quizzes`);
+    await phone.getByRole('button', { name: 'Start Quiz Now', exact: true }).tap();
+    await phone.getByRole('button', { name: 'I Understand & Start Quiz', exact: true }).tap();
+    await Promise.all([
+      phone.waitForResponse((response) => response.url().endsWith('/save-draft')),
+      phone.getByRole('button', { name: '5', exact: true }).tap(),
+    ]);
+    await laptop.clock.setFixedTime(new Date(Date.now() + 24 * 60 * 60 * 1000));
+    await laptop.goto(`${address}/en/dashboard/quizzes`);
+    await laptop.getByRole('button', { name: 'Resume Quiz in Progress', exact: true }).click();
+    await laptop.getByText('Last device used · Phone', { exact: true }).waitFor();
+    await laptop.getByRole('button', { name: 'I Understand & Start Quiz', exact: true }).click();
+    await laptop.getByRole('status').filter({ hasText: 'Attempt transferred from · Phone' }).waitFor();
+    assert.equal(await laptop.getByRole('button', { name: '5', exact: true }).getAttribute('aria-pressed'), 'true');
+    const timer = laptop.getByText(/^00:[0-5]\d$/);
+    await timer.waitFor();
+    assert.ok(Number((await timer.textContent()).split(':')[1]) <= 55, 'device clock and handoff do not reset the timer');
+    await phone.getByRole('heading', { name: 'Quiz opened somewhere else' }).waitFor();
+    await phone.getByRole('status').filter({ hasText: 'Current device · Desktop or laptop' }).waitFor();
+    assert.equal(await phone.getByRole('button', { name: 'Submit Quiz Now' }).count(), 0);
+    handoff.expiresAt = new Date(Date.now() + 700).toISOString();
+    await laptop.evaluate(() => window.quizQueryClient.invalidateQueries({ queryKey: ['quiz-attempt-status'] }));
+    await laptop.getByRole('heading', { name: 'Your attempt time has ended' }).waitFor();
+    assert.equal(await laptop.getByRole('button', { name: '5', exact: true }).count(), 0);
+    await laptop.getByRole('heading', { name: 'Quiz Submitted Successfully!' }).waitFor();
+  } finally {
+    await Promise.all([phone.close(), laptop.close()]);
+    handoff = undefined;
+  }
+  reset(3_000);
+  settings.resultsReleaseMode = settings.reviewReleaseMode = 'manual';
+  studentReceipt = undefined;
+  await page.goto(`${address}/en/dashboard/quizzes`);
+  await page.getByRole('button', { name: 'Start Quiz Now', exact: true }).waitFor();
+  await page.context().setOffline(true);
+  await page.getByRole('button', { name: 'Start Quiz Now', exact: true }).waitFor({ state: 'hidden' });
+  await page.getByText('No Online Quizzes Available', { exact: true }).waitFor();
+  await page.context().setOffline(false);
+  studentImageAttempt = false;
   console.log('Quiz release browser acceptance passed: Arabic/English controls, automatic marks/manual review defaults, staff assignment selectors/error recovery, closing validation, closed-quiz editing, Cairo inputs in foreign timezones, atomic sheet replacement, deadline refresh and open result updates.');
   }
   assert.deepEqual(errors, []);

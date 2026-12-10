@@ -172,6 +172,99 @@ describe('Durable quiz finalization', () => {
     return { attempt, studentId: String(studentId) };
   }
 
+  it('transfers the saved flexible attempt and rejects updates from the previous client', async () => {
+    const { attempt, studentId } = await seed(60_000);
+    const phone = randomUUID();
+    const laptop = randomUUID();
+    const quiz = String(quizId);
+    const first = await service.startQuizAttempt(
+      quiz,
+      studentId,
+      phone,
+      'iPhone Mobile Safari',
+    );
+    expect(first.startedAt).toEqual(attempt.startedAt);
+    expect(first.expiresAt).toEqual(attempt.expiresAt);
+    expect(
+      (
+        await service.saveDraft(quiz, studentId, {
+          clientId: phone,
+          answers: wrong,
+        })
+      ).success,
+    ).toBe(true);
+
+    const second = await service.startQuizAttempt(
+      quiz,
+      studentId,
+      laptop,
+      'Windows Chrome/125',
+    );
+    expect(second.attemptId).toEqual(first.attemptId);
+    expect(second.startedAt).toEqual(first.startedAt);
+    expect(second.expiresAt).toEqual(first.expiresAt);
+    expect(second.remainingSeconds).toBeLessThanOrEqual(first.remainingSeconds);
+    expect(second.previousDevice).toBe('phone');
+    expect(second.draftAnswers).toMatchObject(wrong);
+    expect(
+      await service.getAttemptStatus(quiz, studentId, phone),
+    ).toMatchObject({
+      state: 'moved',
+      activeDevice: 'computer',
+      expiresAt: first.expiresAt,
+    });
+    expect(
+      await service.getAttemptStatus(quiz, studentId, laptop),
+    ).toMatchObject({ state: 'active' });
+    expect(
+      await service.getAttemptStatus(
+        quiz,
+        String(new Types.ObjectId()),
+        laptop,
+      ),
+    ).toMatchObject({ state: 'closed' });
+    expect(
+      (
+        await service.saveDraft(quiz, studentId, {
+          clientId: phone,
+          answers: correct,
+        })
+      ).success,
+    ).toBe(false);
+    expect(
+      await service.recordExit(quiz, studentId, {
+        clientId: phone,
+        answers: correct,
+      }),
+    ).toEqual({ handled: false });
+    await expect(
+      service.submitQuiz(quiz, studentId, {
+        clientId: phone,
+        answers: correct,
+      }),
+    ).rejects.toMatchObject({
+      response: { code: 'QUIZ_ATTEMPT_MOVED' },
+    });
+    expect((await attempts.findById(attempt._id))?.draftAnswers).toMatchObject(
+      wrong,
+    );
+    const receipt = await service.submitQuiz(quiz, studentId, {
+      clientId: laptop,
+      answers: correct,
+    });
+    expect(
+      await service.getAttemptStatus(quiz, studentId, laptop),
+    ).toMatchObject({ state: 'closed' });
+    const saved = await submissions
+      .find({ quizId, studentId: new Types.ObjectId(studentId) })
+      .lean();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({
+      submittedAt: receipt.submittedAt,
+      answers: correct,
+    });
+  });
+
   it('persists a V2 draft and bank snapshot, then grades a stable randomized attempt with fractional marks', async () => {
     const isolatedCourseId = new Types.ObjectId();
     const studentId = new Types.ObjectId();
@@ -310,10 +403,51 @@ describe('Durable quiz finalization', () => {
       ).resolves.toMatchObject({
         imageId: multipleChoice.optionImages[0].imageId,
       });
+      const selected = [
+        { questionId: multipleChoice.id, selectedOptionIndex: 1 },
+      ];
+      const save = jest.spyOn(submissions.prototype, 'save');
+      save.mockRejectedValueOnce(
+        new Error('Transient submission write failure'),
+      );
+      try {
+        await expect(
+          service.submitQuiz(draftId, String(studentId), { answers: selected }),
+        ).rejects.toMatchObject({
+          response: expect.objectContaining({
+            code: 'QUIZ_FINALIZATION_PENDING',
+          }),
+          status: 503,
+        });
+      } finally {
+        save.mockRestore();
+      }
+      await expect(
+        service.getMyQuizSubmission(draftId, String(studentId)),
+      ).resolves.toBeNull();
       const submitted = await service.submitQuiz(draftId, String(studentId), {
-        answers: [{ questionId: multipleChoice.id, selectedOptionIndex: 1 }],
+        answers: [{ questionId: multipleChoice.id, selectedOptionIndex: 0 }],
       });
       expect(submitted.score).toBeUndefined();
+      const staffSubmissions = await service.getSubmissions(draftId, actor);
+      expect(staffSubmissions).toHaveLength(1);
+      expect(staffSubmissions[0]).toMatchObject({
+        score: 0.5,
+        assignedQuestions: [
+          expect.objectContaining({ id: multipleChoice.id }),
+          expect.objectContaining({ id: trueFalse.id }),
+        ],
+        answers: [
+          expect.objectContaining({
+            questionId: multipleChoice.id,
+            selectedOptionIndex: 1,
+          }),
+          expect.objectContaining({
+            questionId: trueFalse.id,
+            selectedOptionIndex: -1,
+          }),
+        ],
+      });
       await expect(
         service.getStudentQuestionImage(
           draftId,
@@ -324,6 +458,22 @@ describe('Durable quiz finalization', () => {
         ),
       ).rejects.toThrow('review is unavailable');
       await service.update(draftId, actor, { publishResults: true });
+      const profileRead = jest
+        .spyOn(connection.model(StudentProfile.name), 'findOne')
+        .mockImplementationOnce(() => {
+          throw new Error('Profile lookup unavailable');
+        });
+      try {
+        await expect(
+          service.getMyQuizSubmission(draftId, String(studentId)),
+        ).resolves.toMatchObject({
+          submittedAt: submitted.submittedAt,
+          score: undefined,
+          publishResults: false,
+        });
+      } finally {
+        profileRead.mockRestore();
+      }
       const review = await service.getQuizReview(draftId, String(studentId));
       expect(review.submission).toMatchObject({
         score: 0.5,
@@ -457,7 +607,16 @@ describe('Durable quiz finalization', () => {
       .find({ quizId, studentId: new Types.ObjectId(afterDeadline.studentId) })
       .lean();
     expect(saved).toHaveLength(1);
-    expect(saved[0]).toMatchObject({ score: 1, answers: correct });
+    expect(saved[0]).toMatchObject({
+      score: 1,
+      answers: correct,
+      submittedAt: afterDeadline.attempt.expiresAt,
+      durationSeconds: Math.round(
+        (afterDeadline.attempt.expiresAt.getTime() -
+          afterDeadline.attempt.startedAt.getTime()) /
+          1000,
+      ),
+    });
   });
 
   it('persists the strict-mode exit and its finalization together', async () => {

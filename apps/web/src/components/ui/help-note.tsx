@@ -24,10 +24,11 @@ export function HelpNote({
       <Collapsible.Trigger asChild>
         <Button
           type="button"
-          variant="outline"
+          variant={null}
           size="sm"
           className={cn(
             "group h-auto min-h-11 max-w-full justify-start whitespace-normal py-2 text-start font-semibold md:min-h-9",
+            "border border-input bg-background hover:inset-shadow-[0_0_0_100vmax_#00000014] motion-safe:transition-shadow",
             triggerClassName,
           )}
         >

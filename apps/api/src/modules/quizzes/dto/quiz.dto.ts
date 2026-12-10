@@ -369,7 +369,14 @@ export class SubmitQuizAnswerDto {
   selectedOptionIndex!: number;
 }
 
-export class SaveQuizDraftDto {
+export class QuizAttemptClientDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID('4')
+  clientId?: string;
+}
+
+export class SaveQuizDraftDto extends QuizAttemptClientDto {
   @ApiProperty({ type: [SubmitQuizAnswerDto] })
   @IsArray()
   @ValidateNested({ each: true })
@@ -377,7 +384,7 @@ export class SaveQuizDraftDto {
   answers!: SubmitQuizAnswerDto[];
 }
 
-export class ExitQuizAttemptDto {
+export class ExitQuizAttemptDto extends QuizAttemptClientDto {
   @ApiPropertyOptional({ type: [SubmitQuizAnswerDto] })
   @IsOptional()
   @IsArray()
@@ -391,7 +398,7 @@ export class ExitQuizAttemptDto {
   reason?: string;
 }
 
-export class SubmitQuizDto {
+export class SubmitQuizDto extends QuizAttemptClientDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsDateString()

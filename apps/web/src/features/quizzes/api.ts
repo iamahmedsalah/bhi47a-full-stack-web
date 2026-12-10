@@ -126,6 +126,8 @@ export interface StudentQuizViewItem {
   isOpen: boolean;
   isEnded: boolean;
   isSubmitted: boolean;
+  attemptExpiresAt?: string;
+  attemptDevice?: QuizAttemptDevice;
   attemptStatus?: 'in_progress' | 'submitted' | 'terminated_by_exit' | 'timed_out';
   submission?: {
     score?: number;
@@ -165,21 +167,33 @@ export interface TakeQuizResponse {
   }>;
 }
 
+export type QuizAttemptDevice = 'phone' | 'tablet' | 'computer' | 'unknown';
+
 export interface StartQuizAttemptResponse {
   quiz: TakeQuizResponse;
   attemptId: string;
   startedAt: string;
   expiresAt: string;
   remainingSeconds: number;
+  serverTime?: string;
   allowResume: boolean;
   draftAnswers: Array<{
     questionId: string;
     selectedOptionIndex: number;
   }>;
   isResumed: boolean;
+  previousDevice?: QuizAttemptDevice;
+}
+
+interface QuizAttemptStatusResponse {
+  state: 'active' | 'moved' | 'closed';
+  activeDevice?: QuizAttemptDevice;
+  serverTime: string;
+  expiresAt?: string;
 }
 
 export interface SubmitQuizPayload {
+  clientId?: string;
   startedAt?: string;
   answers: Array<{
     questionId: string;
@@ -320,7 +334,9 @@ export async function getStudentQuizzes() {
 
 export async function getStudentQuizzesWithTiming() {
   const res = await api.get<StudentQuizViewItem[], ApiEnvelope<StudentQuizViewItem[]>>('/students/me/quizzes');
-  return { quizzes: res.data, serverTime: res.timestamp, receivedAt: performance.now() };
+  const receivedAt = performance.now();
+  const serverTime = Number.isFinite(Date.parse(res.timestamp)) ? res.timestamp : new Date().toISOString();
+  return { quizzes: res.data, serverTime, receivedAt };
 }
 
 export async function getQuizForTaking(quizId: string) {
@@ -328,20 +344,30 @@ export async function getQuizForTaking(quizId: string) {
   return res.data;
 }
 
-export async function startQuizAttempt(quizId: string) {
+export async function startQuizAttempt(quizId: string, clientId: string) {
   const res = await api.post<StartQuizAttemptResponse>(
     `/students/me/quizzes/${quizId}/start`,
+    { clientId },
   );
-  return res.data;
+  return { ...res.data, receivedAt: performance.now() };
+}
+
+export async function getQuizAttemptStatus(quizId: string, clientId: string, signal?: AbortSignal) {
+  const res = await api.get<QuizAttemptStatusResponse>(
+    `/students/me/quizzes/${quizId}/attempt-status`,
+    { params: { clientId }, signal },
+  );
+  return { ...res.data, receivedAt: performance.now() };
 }
 
 export async function saveQuizDraft(
   quizId: string,
   answers: Array<{ questionId: string; selectedOptionIndex: number }>,
+  clientId?: string,
 ) {
   const res = await api.post<{ success: boolean; savedAt?: string }>(
     `/students/me/quizzes/${quizId}/save-draft`,
-    { answers },
+    { answers, clientId },
   );
   return res.data;
 }
@@ -359,10 +385,11 @@ export async function recordQuizExit(
   quizId: string,
   answers?: Array<{ questionId: string; selectedOptionIndex: number }>,
   reason?: string,
+  clientId?: string,
 ) {
   const res = await api.post<ExitQuizAttemptResult>(
     `/students/me/quizzes/${quizId}/exit`,
-    { answers, reason },
+    { answers, reason, clientId },
   );
   return res.data;
 }

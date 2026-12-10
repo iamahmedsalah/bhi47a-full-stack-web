@@ -26,6 +26,7 @@ import {
   QuizAttempt,
   QuizAttemptDocument,
   type FinalQuizStatus,
+  type QuizAttemptDevice,
 } from './schemas/quiz-attempt.schema';
 import { Course, CourseDocument } from '../courses/schemas/course.schema';
 import {
@@ -111,8 +112,29 @@ import { QuizImageService } from './services/quiz-image.service';
 import { analyzeQuiz } from './quiz-analytics';
 import { QueueService } from '../../core/queues/queue.service';
 import { reuseRequestRead } from '../../core/metrics/request-query-context';
+import { parseSessionDevice } from '../auth/services/auth-session-metadata.service';
 
 const QUIZ_TIMEOUT_GRACE_MS = 15_000;
+
+function attemptDeadline(
+  quiz: { endsAt?: Date },
+  attempt: Pick<QuizAttempt, 'expiresAt'>,
+) {
+  return Math.min(
+    attempt.expiresAt.getTime(),
+    quiz.endsAt?.getTime() ?? Infinity,
+  );
+}
+
+function quizDevice(userAgent?: string): QuizAttemptDevice {
+  const { device } = parseSessionDevice(userAgent);
+  return device === 'mobile' ? 'phone' : device;
+}
+
+function activeQuizClient(clientId?: string) {
+  const unbound = { activeClientId: { $exists: false as const } };
+  return clientId ? { $or: [unbound, { activeClientId: clientId }] } : unbound;
+}
 
 @Injectable()
 export class QuizzesService {
@@ -169,13 +191,13 @@ export class QuizzesService {
       status: 'in_progress',
     });
     if (!attempt) return;
-    if (
-      !attempt.finalization &&
-      attempt.expiresAt.getTime() + QUIZ_TIMEOUT_GRACE_MS > Date.now()
-    )
-      return;
     const quiz = await this.quizModel.findById(quizId);
     if (!quiz) return;
+    if (
+      !attempt.finalization &&
+      attemptDeadline(quiz, attempt) + QUIZ_TIMEOUT_GRACE_MS > Date.now()
+    )
+      return;
     await this.autoSubmitAttempt(quiz, attempt, studentId, 'timed_out');
   }
 
@@ -984,6 +1006,17 @@ export class QuizzesService {
     if (!updated) {
       throw new NotFoundException('الاختبار غير موجود');
     }
+    if (endsAtVal && effectiveEndsAt) {
+      await this.attemptModel.updateMany(
+        {
+          quizId: quiz._id,
+          status: 'in_progress',
+          finalization: { $exists: false },
+          expiresAt: { $gt: effectiveEndsAt },
+        },
+        { $min: { expiresAt: effectiveEndsAt } },
+      );
+    }
     return this.afterQuizUpdate(quiz, updated, user);
   }
 
@@ -1290,7 +1323,7 @@ export class QuizzesService {
           quizId: { $in: quizIds },
           studentId: studentUserObjectId,
         })
-        .select('quizId status')
+        .select('quizId status expiresAt activeDevice finalization.status')
         .lean(),
     ]);
 
@@ -1299,9 +1332,8 @@ export class QuizzesService {
     );
     const attemptsMap = new Map(attempts.map((a) => [a.quizId.toString(), a]));
 
-    const nowMs = Date.now();
-
     const profile = await this.submissionProfile(studentUserId);
+    const nowMs = Date.now();
     const policyByTerm = new Map<string, Promise<boolean>>();
     return Promise.all(
       quizzes.map(async (quiz) => {
@@ -1366,7 +1398,23 @@ export class QuizzesService {
           isOpen,
           isEnded,
           isSubmitted: Boolean(submission),
-          attemptStatus: attempt?.status,
+          attemptExpiresAt:
+            attempt?.status === 'in_progress' && !attempt.finalization
+              ? new Date(attemptDeadline(quiz, attempt))
+              : undefined,
+          attemptDevice:
+            quiz.allowResume !== false &&
+            attempt?.status === 'in_progress' &&
+            !attempt.finalization &&
+            attemptDeadline(quiz, attempt) > nowMs
+              ? attempt.activeDevice
+              : undefined,
+          attemptStatus:
+            attempt?.finalization?.status ??
+            (attempt?.status === 'in_progress' &&
+            attemptDeadline(quiz, attempt) <= nowMs
+              ? 'timed_out'
+              : attempt?.status),
           submission: submission
             ? {
                 score: resultsAvailable ? submission.score : undefined,
@@ -1443,15 +1491,19 @@ export class QuizzesService {
   async startQuizAttempt(
     quizId: string,
     studentUserId: string,
+    clientId?: string,
+    userAgent?: string,
   ): Promise<{
     quiz: ReturnType<QuizzesService['sanitizeQuiz']>;
     attemptId: QuizAttemptDocument['_id'];
     startedAt: Date;
     expiresAt: Date;
+    serverTime: Date;
     remainingSeconds: number;
     allowResume: boolean;
     draftAnswers: { questionId: string; selectedOptionIndex: number }[];
     isResumed: boolean;
+    previousDevice?: QuizAttemptDevice;
   }> {
     const studentUserObjectId = new Types.ObjectId(studentUserId);
 
@@ -1543,14 +1595,11 @@ export class QuizzesService {
         }
 
         // Calculate server-side remaining time
-        const expiry = Math.min(
-          attempt.expiresAt.getTime(),
-          quiz.endsAt ? new Date(quiz.endsAt).getTime() : Infinity,
-        );
-        const remSec = Math.max(0, Math.ceil((expiry - now) / 1000));
+        const expiry = attemptDeadline(quiz, attempt);
+        const resumedAt = Date.now();
 
-        if (remSec <= 0) {
-          if (now >= expiry + QUIZ_TIMEOUT_GRACE_MS)
+        if (resumedAt >= expiry) {
+          if (resumedAt >= expiry + QUIZ_TIMEOUT_GRACE_MS)
             await this.autoSubmitAttempt(
               quiz,
               attempt,
@@ -1562,8 +1611,34 @@ export class QuizzesService {
           );
         }
 
-        attempt.lastActiveAt = new Date();
-        await attempt.save();
+        let previousDevice: QuizAttemptDevice | undefined;
+        if (quiz.allowResume !== false && clientId) {
+          // The pre-update snapshot contains exactly the draft that won the race
+          // with the handoff and identifies the previous owner.
+          const previous = await this.attemptModel.findOneAndUpdate(
+            {
+              _id: attempt._id,
+              status: 'in_progress',
+              finalization: { $exists: false },
+              expiresAt: { $gt: new Date(resumedAt) },
+            },
+            {
+              $set: {
+                activeClientId: clientId,
+                activeDevice: quizDevice(userAgent),
+                lastActiveAt: new Date(resumedAt),
+              },
+            },
+            { new: false },
+          );
+          if (!previous) throw new ConflictException('Quiz attempt is closed');
+          if (previous.activeClientId && previous.activeClientId !== clientId)
+            previousDevice = previous.activeDevice ?? 'unknown';
+          attempt = previous;
+        } else {
+          attempt.lastActiveAt = new Date(resumedAt);
+          await attempt.save();
+        }
 
         const cleanDraftAnswers = (attempt.draftAnswers || []).filter(
           (a) =>
@@ -1576,7 +1651,7 @@ export class QuizzesService {
 
         const resumeDelayMs = Math.max(
           0,
-          attempt.expiresAt.getTime() + QUIZ_TIMEOUT_GRACE_MS - Date.now(),
+          expiry + QUIZ_TIMEOUT_GRACE_MS - Date.now(),
         );
         if (this.queueService) {
           this.queueService
@@ -1602,50 +1677,66 @@ export class QuizzesService {
             );
         }
 
+        const serverTime = new Date();
         return {
           quiz: this.sanitizeQuiz(quiz, attempt),
           attemptId: attempt._id,
           startedAt: attempt.startedAt,
-          expiresAt: attempt.expiresAt,
-          remainingSeconds: remSec,
+          expiresAt: new Date(expiry),
+          serverTime,
+          remainingSeconds: Math.max(
+            0,
+            Math.ceil((expiry - serverTime.getTime()) / 1000),
+          ),
           allowResume: quiz.allowResume !== false,
           draftAnswers: cleanDraftAnswers,
           isResumed: true,
+          previousDevice,
         };
       }
     }
 
     // New attempt creation
     const durationMs = (quiz.durationMinutes || 15) * 60 * 1000;
-    const targetExpireMs = now + durationMs;
+    const startedAt = Date.now();
+    const targetExpireMs = startedAt + durationMs;
     const effectiveExpireMs = quiz.endsAt
       ? Math.min(targetExpireMs, new Date(quiz.endsAt).getTime())
       : targetExpireMs;
     const expiresAt = new Date(effectiveExpireMs);
-    const remainingSeconds = Math.max(
-      0,
-      Math.floor((effectiveExpireMs - now) / 1000),
-    );
+    if (effectiveExpireMs <= startedAt)
+      throw new ForbiddenException('Quiz attempt is closed');
 
     attempt = new this.attemptModel({
       assignedQuestions: selectAttemptQuestions(quiz),
       quizId: quiz._id,
       courseId: quiz.courseId,
       studentId: studentUserObjectId,
-      startedAt: new Date(now),
+      startedAt: new Date(startedAt),
       expiresAt,
       status: 'in_progress',
       allowResume: quiz.allowResume !== false,
       draftAnswers: [],
       exitCount: 0,
-      lastActiveAt: new Date(now),
+      lastActiveAt: new Date(startedAt),
+      ...(quiz.allowResume !== false && clientId
+        ? {
+            activeClientId: clientId,
+            activeDevice: quizDevice(userAgent),
+          }
+        : {}),
     });
 
     try {
       await attempt.save();
     } catch (error) {
       if ((error as { code?: number }).code === 11000) {
-        return this.startQuizAttempt(quizId, studentUserId);
+        return this.startQuizAttempt(
+          quizId,
+          studentUserId,
+          clientId,
+          userAgent,
+        );
       }
       throw error;
     }
@@ -1679,16 +1770,61 @@ export class QuizzesService {
         );
     }
 
+    const serverTime = new Date();
     return {
       quiz: this.sanitizeQuiz(quiz, attempt),
       attemptId: attempt._id,
       startedAt: attempt.startedAt,
       expiresAt: attempt.expiresAt,
-      remainingSeconds,
+      serverTime,
+      remainingSeconds: Math.max(
+        0,
+        Math.ceil((effectiveExpireMs - serverTime.getTime()) / 1000),
+      ),
       allowResume: quiz.allowResume !== false,
       draftAnswers: [],
       isResumed: false,
     };
+  }
+
+  async getAttemptStatus(
+    quizId: string,
+    studentUserId: string,
+    clientId?: string,
+  ) {
+    if (!Types.ObjectId.isValid(quizId))
+      throw new BadRequestException('Invalid quiz ID');
+    const [quiz, attempt] = await Promise.all([
+      this.quizModel.findById(quizId).select('isPublished endsAt').lean(),
+      this.attemptModel
+        .findOne({
+          quizId: new Types.ObjectId(quizId),
+          studentId: new Types.ObjectId(studentUserId),
+        })
+        .select(
+          'status expiresAt activeClientId activeDevice finalization.status',
+        )
+        .lean(),
+    ]);
+    const serverTime = new Date();
+    const expiresAt =
+      attempt && quiz ? new Date(attemptDeadline(quiz, attempt)) : undefined;
+    if (attempt?.activeClientId && attempt.activeClientId !== clientId)
+      return {
+        state: 'moved',
+        activeDevice: attempt.activeDevice,
+        serverTime,
+        expiresAt,
+      };
+    const state =
+      quiz?.isPublished &&
+      attempt?.status === 'in_progress' &&
+      !attempt.finalization &&
+      expiresAt &&
+      expiresAt > serverTime
+        ? 'active'
+        : 'closed';
+    return { state, serverTime, expiresAt };
   }
 
   /**
@@ -1700,6 +1836,13 @@ export class QuizzesService {
     dto: SaveQuizDraftDto,
     now = new Date(),
   ) {
+    const quizObjectId = new Types.ObjectId(quizId);
+    const acceptsDraft = await this.quizModel.exists({
+      _id: quizObjectId,
+      isPublished: true,
+      $or: [{ endsAt: null }, { endsAt: { $gte: now } }],
+    });
+    if (!acceptsDraft) return { success: false };
     const cleanAnswers = (dto.answers || []).filter(
       (a) =>
         a &&
@@ -1711,11 +1854,12 @@ export class QuizzesService {
 
     const updated = await this.attemptModel.findOneAndUpdate(
       {
-        quizId: new Types.ObjectId(quizId),
+        quizId: quizObjectId,
         studentId: new Types.ObjectId(studentUserId),
         status: 'in_progress',
         finalization: { $exists: false },
         expiresAt: { $gte: now },
+        ...activeQuizClient(dto.clientId),
       },
       {
         $set: {
@@ -1743,11 +1887,14 @@ export class QuizzesService {
     receivedAt = new Date(),
   ) {
     const quiz = await this.findOne(quizId);
+    if (quiz.isPublished === false || (quiz.endsAt && receivedAt > quiz.endsAt))
+      return { handled: false };
     const attempt = await this.attemptModel.findOne({
       quizId: new Types.ObjectId(quizId),
       studentId: new Types.ObjectId(studentUserId),
       status: 'in_progress',
       expiresAt: { $gte: receivedAt },
+      ...activeQuizClient(dto.clientId),
     });
 
     if (!attempt || attempt.finalization) {
@@ -1768,6 +1915,7 @@ export class QuizzesService {
       status: 'in_progress',
       finalization: { $exists: false },
       expiresAt: { $gte: receivedAt },
+      ...activeQuizClient(dto.clientId),
     };
     const draftUpdate =
       cleanAnswers.length > 0 ? { draftAnswers: cleanAnswers } : {};
@@ -1876,6 +2024,7 @@ export class QuizzesService {
           status: 'in_progress',
           finalization: { $exists: false },
           expiresAt: { $gte: receivedAt },
+          ...activeQuizClient(dto.clientId),
         },
         {
           $set: {
@@ -1891,8 +2040,25 @@ export class QuizzesService {
     }
 
     if (!attempt) attempt = await this.attemptModel.findOne(identity);
+    if (attempt?.activeClientId && attempt.activeClientId !== dto.clientId)
+      throw new ConflictException({
+        code: 'QUIZ_ATTEMPT_MOVED',
+        message: 'Quiz attempt moved to another device or browser',
+      });
     if (attempt?.status === 'in_progress' && attempt.finalization) {
-      const submission = await this.finishQuizAttempt(quiz, attempt);
+      const submission = await this.finishQuizAttempt(quiz, attempt).catch(
+        (error: unknown) => {
+          this.logger.error(
+            `Quiz finalization pending for attempt ${String(attempt._id)}`,
+            error instanceof Error ? error.stack : undefined,
+          );
+          // The captured answers remain authoritative for retries and the recovery worker.
+          throw new ServiceUnavailableException({
+            code: 'QUIZ_FINALIZATION_PENDING',
+            message: 'Quiz answers are being finalized',
+          });
+        },
+      );
       return this.studentSubmissionView(quiz, submission, studentUserId);
     }
 
@@ -1905,7 +2071,7 @@ export class QuizzesService {
     // server draft can be used after the deadline.
     if (
       attempt?.status === 'in_progress' &&
-      attempt.expiresAt.getTime() + QUIZ_TIMEOUT_GRACE_MS <= Date.now()
+      attemptDeadline(quiz, attempt) + QUIZ_TIMEOUT_GRACE_MS <= Date.now()
     ) {
       const submission = await this.autoSubmitAttempt(
         quiz,
@@ -1916,7 +2082,10 @@ export class QuizzesService {
       return this.studentSubmissionView(quiz, submission, studentUserId);
     }
 
-    if (attempt?.status === 'in_progress' && receivedAt > attempt.expiresAt) {
+    if (
+      attempt?.status === 'in_progress' &&
+      receivedAt.getTime() > attemptDeadline(quiz, attempt)
+    ) {
       throw new ConflictException({
         code: 'QUIZ_FINALIZATION_PENDING',
         message: 'Quiz answers are being finalized',
@@ -2045,14 +2214,25 @@ export class QuizzesService {
     studentId: string,
   ) {
     const release = getQuizReleaseState(quiz);
-    const profile = await this.submissionProfile(studentId);
-    const allowed = await canViewAdmissionResult(
-      this.quizModel.db,
-      profile,
-      'quiz',
-      quiz.academicYear,
-      quiz.semester,
-    );
+    let allowed = false;
+    let provisional = false;
+    try {
+      const profile = await this.submissionProfile(studentId);
+      provisional = profile?.officialEnrollmentStatus === 'PROVISIONAL';
+      if (release.resultsAvailable || release.reviewAvailable) {
+        allowed = await canViewAdmissionResult(
+          this.quizModel.db,
+          profile,
+          'quiz',
+          quiz.academicYear,
+          quiz.semester,
+        );
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Quiz ${String(quiz._id)} receipt issued while result access was unavailable (${error instanceof Error ? error.name : 'unknown error'})`,
+      );
+    }
     const showScore = release.resultsAvailable && allowed;
     const reviewAvailable = release.reviewAvailable && allowed;
     return {
@@ -2064,7 +2244,7 @@ export class QuizzesService {
       percentage: showScore ? submission.percentage : undefined,
       isPassed: showScore ? submission.isPassed : undefined,
       publishResults: showScore,
-      provisional: profile?.officialEnrollmentStatus === 'PROVISIONAL',
+      provisional,
       canReview: reviewAvailable,
       submittedAt: submission.submittedAt,
       answers: reviewAvailable ? submission.answers : undefined,
@@ -2132,7 +2312,10 @@ export class QuizzesService {
       quizId: quiz._id,
       studentId: new Types.ObjectId(studentUserId),
     };
-    const receivedAt = new Date();
+    const receivedAt =
+      forcedStatus === 'timed_out'
+        ? new Date(attemptDeadline(quiz, attempt))
+        : new Date();
     const claimed = await this.attemptModel.findOneAndUpdate(
       {
         ...identity,

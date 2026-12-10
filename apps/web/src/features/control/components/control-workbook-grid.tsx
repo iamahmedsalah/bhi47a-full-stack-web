@@ -309,6 +309,7 @@ export function ControlWorkbookGrid({
   const canEdit = capabilities.canEdit && !workflowChanged && !accessLost;
   const caps = { ...capabilities, canEdit };
   const showExamStates = key !== "coursework" && !caps.numericOnly;
+  const canChangeExamStatus = showExamStates && caps.canManageStates;
   useEffect(() => {
     if (accessLost || workflowChanged || (currentStatus && currentStatus.revision > sheet.revision)) {
       void query.invalidateQueries({
@@ -1589,6 +1590,55 @@ export function ControlWorkbookGrid({
       toast.error(getApiErrorMessage(error));
     }
   }
+  const renderExamStatus = (row: WorkbookRow) => {
+    if (row.tuition?.isBlocked) {
+      return (
+        <span className="inline-flex items-center gap-1 text-xs font-medium text-rose-400">
+          <Lock className="size-3 shrink-0" aria-hidden="true" />
+          {t("tuitionBlockedShort")}
+        </span>
+      );
+    }
+
+    const savedStatus = row.components[key]?.status;
+    const draft = drafts[row.studentId];
+    const status = draft && !draft.error ? draft.status : savedStatus;
+    const label = status ? t(`states.${status}`) : t("notEntered");
+    if (!canChangeExamStatus || !canEditRow(row)) {
+      return (
+        <span className="inline-flex rounded-md border px-2 py-1 text-xs font-medium">
+          {label}
+        </span>
+      );
+    }
+
+    const options =
+      key === "midterm" ? CONTROL_MIDTERM_STATES : GRADE_STATUS_VALUES;
+    return (
+      <Select
+        value={status ?? NOT_ENTERED}
+        onValueChange={(value) => edit(row, "status", value)}
+      >
+        <SelectTrigger aria-label={`${row.studentCode} ${t("status")}`}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent dir={rtl ? "rtl" : "ltr"}>
+          <SelectItem value={NOT_ENTERED}>{t("notEntered")}</SelectItem>
+          {status && !(options as readonly string[]).includes(status) && (
+            <SelectItem value={status} disabled>
+              {label}
+            </SelectItem>
+          )}
+          {options.map((state) => (
+            <SelectItem key={state} value={state}>
+              {t(`states.${state}`)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    );
+  };
+
   const cell = (
     row: WorkbookRow,
     component: ControlComponentKey,
@@ -1602,7 +1652,8 @@ export function ControlWorkbookGrid({
       effectiveStatus ?? "",
     );
     const value = scoreless
-      ? effectiveStatus === "absent" || effectiveStatus === "banned"
+      ? !caps.numericOnly &&
+        (effectiveStatus === "absent" || effectiveStatus === "banned")
         ? 0
         : ""
       : component === key && draft
@@ -3015,7 +3066,7 @@ export function ControlWorkbookGrid({
             className="flex flex-wrap items-center gap-2 rounded-xl border p-2"
           >
             <span>{t("selected", { count: selected.length })}</span>
-            {showExamStates && caps.canEdit && (
+            {canChangeExamStatus && caps.canEdit && (
               <DropdownMenu dir={rtl ? "rtl" : "ltr"}>
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -3041,7 +3092,6 @@ export function ControlWorkbookGrid({
                     {CONTROL_MIDTERM_STATES.map((status) => (
                       <DropdownMenuItem
                         key={status}
-                        disabled={!caps.canManageStates && restrictedStates.includes(status)}
                         onSelect={() => setBulkMarkAction(status)}
                         className="cursor-pointer rounded-lg px-3 py-2 text-sm outline-none data-highlighted:bg-muted data-disabled:opacity-50"
                       >
@@ -3296,7 +3346,7 @@ export function ControlWorkbookGrid({
                 }
               </th>
               <th className="p-3">{t("total")}</th>
-              {showExamStates && (
+              {key !== "coursework" && (
                 <th className="p-3 min-w-40">
                   {t("status")} — {t(key)}
                 </th>
@@ -3363,7 +3413,7 @@ export function ControlWorkbookGrid({
                         {rtl ? "معتمد · مقفل" : "Approved · Locked"}
                       </span>
                     )}
-                  {row.tuition?.isBlocked && (
+                  {key === "coursework" && row.tuition?.isBlocked && (
                     <span className="mt-1 flex items-center gap-1 text-xs font-medium text-rose-400">
                       <Lock className="size-3 shrink-0" aria-hidden="true" />
                       {t("tuitionBlockedShort")}
@@ -3462,66 +3512,9 @@ export function ControlWorkbookGrid({
                 <td className="p-3 font-mono text-center">
                   {row.result.total ?? t("pending")}
                 </td>
-                {showExamStates && <td className="p-2">
-                  <Select
-                    value={
-                      (drafts[row.studentId]
-                        ? drafts[row.studentId].status
-                        : row.components[key]?.status) ?? NOT_ENTERED
-                    }
-                    disabled={!canEditRow(row) || (!caps.canManageStates &&
-                      restrictedStates.includes(row.components[key]?.status ?? ""))}
-                    onValueChange={(value) => edit(row, "status", value)}
-                  >
-                    <SelectTrigger
-                      aria-label={`${row.studentCode} ${t("status")}`}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent dir={rtl ? "rtl" : "ltr"}>
-                      <SelectItem
-                        value={NOT_ENTERED}
-                        disabled={
-                          !caps.canManageStates &&
-                          (CONTROL_RESTRICTED_STATES as readonly string[]).includes(
-                            row.components[key]?.status ?? "",
-                          )
-                        }
-                      >
-                        {t("notEntered")}
-                      </SelectItem>
-                      {key === "midterm" &&
-                        row.components[key]?.status &&
-                        !(CONTROL_MIDTERM_STATES as readonly string[]).includes(
-                          row.components[key]!.status!,
-                        ) && (
-                          <SelectItem
-                            value={row.components[key]!.status!}
-                            disabled
-                          >
-                            {t(`states.${row.components[key]!.status}`)}
-                          </SelectItem>
-                        )}
-                      {(key === "midterm"
-                        ? CONTROL_MIDTERM_STATES
-                        : GRADE_STATUS_VALUES
-                      ).map((state) => (
-                        <SelectItem
-                          key={state}
-                          value={state}
-                          disabled={
-                            !caps.canManageStates &&
-                            (
-                              CONTROL_RESTRICTED_STATES as readonly string[]
-                            ).includes(state)
-                          }
-                        >
-                          {t(`states.${state}`)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </td>}
+                {key !== "coursework" && (
+                  <td className="p-2">{renderExamStatus(row)}</td>
+                )}
                 <td className="p-2">
                   <DropdownMenu dir={rtl ? "rtl" : "ltr"}>
                     <DropdownMenuTrigger asChild>

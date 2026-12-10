@@ -100,11 +100,15 @@ describe('QuizzesService Unit Tests', () => {
     mockAttemptModel.updateOne = jest
       .fn()
       .mockResolvedValue({ acknowledged: true });
+    mockAttemptModel.updateMany = jest
+      .fn()
+      .mockResolvedValue({ acknowledged: true });
     mockAttemptModel.create = jest.fn();
     mockAttemptModel.find = jest.fn();
     mockCourseModel.findById = jest.fn();
     mockCourseModel.find = jest.fn();
     mockQuizModel.findById = jest.fn();
+    mockQuizModel.exists = jest.fn();
     mockQuizModel.find = jest.fn();
     mockQuizModel.countDocuments = jest.fn();
     mockQuizModel.findByIdAndUpdate = jest.fn();
@@ -1275,6 +1279,7 @@ describe('QuizzesService Unit Tests', () => {
     });
 
     it('saves draft answers and filters invalid negative options', async () => {
+      mockQuizModel.exists.mockResolvedValue({ _id: quizId });
       mockAttemptModel.findOneAndUpdate.mockResolvedValue({
         _id: new Types.ObjectId(),
         draftAnswers: [{ questionId: 'q1', selectedOptionIndex: 0 }],
