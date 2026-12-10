@@ -224,13 +224,13 @@ export class StudentQueryService {
         dept.includes('BIS') ||
         dept.includes('نظم')
       ) {
-        filter.department = { $regex: /BIS|نظم معلومات/i } as any;
+        filter.department = { $regex: /BIS|نظم معلومات/i };
       } else if (
         dept === 'ACCOUNTING' ||
         dept.includes('ACCOUNTING') ||
         dept.includes('محاسب')
       ) {
-        filter.department = { $regex: /ACCOUNTING|محاسب/i } as any;
+        filter.department = { $regex: /ACCOUNTING|محاسب/i };
       } else {
         filter.department = dept;
       }

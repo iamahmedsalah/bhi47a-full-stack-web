@@ -17,6 +17,6 @@ describe('student profile identity casting for access checks', () => {
     query.cast();
     const filter = query.getFilter();
     expect(filter.userId).toBeInstanceOf(Types.ObjectId);
-    expect(String(filter.userId)).toBe(id.toHexString());
+    expect(filter.userId).toStrictEqual(id);
   });
 });

@@ -387,7 +387,7 @@ export class StudentImporter implements Importer {
 
       if (academicProfileOps.length > 0) {
         try {
-          await this.academicProfileModel.bulkWrite(academicProfileOps as any, {
+          await this.academicProfileModel.bulkWrite(academicProfileOps, {
             ordered: false,
           });
         } catch {
@@ -425,7 +425,7 @@ export class StudentImporter implements Importer {
 
       if (emailOps.length > 0) {
         try {
-          await this.academicEmailModel.bulkWrite(emailOps as any, {
+          await this.academicEmailModel.bulkWrite(emailOps, {
             ordered: false,
           });
         } catch {
