@@ -55,7 +55,7 @@ export class AttendanceSessionAccessGuard implements CanActivate {
         ? (await this.records.findById(id).select('sessionId').lean())
             ?.sessionId
         : id;
-    if (!sessionId || !(await this.canSeeSession(String(sessionId), user))) {
+    if (!sessionId || !(await this.canSeeSession(sessionId, user))) {
       throw new NotFoundException(
         target === 'record' ? 'سجل الحضور غير موجود' : 'جلسة الحضور غير موجودة',
       );
@@ -65,7 +65,7 @@ export class AttendanceSessionAccessGuard implements CanActivate {
   }
 
   async canSeeSession(
-    id: string,
+    id: string | Types.ObjectId,
     user: NonNullable<AuthenticatedRequest['user']>,
   ) {
     if (user.role !== 'admin' && user.role !== 'staff') return false;
