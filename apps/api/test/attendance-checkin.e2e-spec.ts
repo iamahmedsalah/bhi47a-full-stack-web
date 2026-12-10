@@ -12,7 +12,16 @@ import {
 } from '../src/modules/attendance/schemas/attendance-session.schema';
 import { AttendanceCheckInService } from '../src/modules/attendance/services/attendance-checkin.service';
 import { AttendanceRealtimeService } from '../src/modules/attendance/services/attendance-realtime.service';
+import { AttendanceSessionService } from '../src/modules/attendance/services/attendance-session.service';
+import {
+  CourseStaffAssignment,
+  CourseStaffAssignmentSchema,
+} from '../src/modules/attendance/schemas/course-staff-assignment.schema';
 import { AttendanceTokenService } from '../src/modules/attendance/services/attendance-token.service';
+import {
+  Course,
+  CourseSchema,
+} from '../src/modules/courses/schemas/course.schema';
 import {
   CourseRegistration,
   CourseRegistrationSchema,
@@ -27,7 +36,7 @@ import { createFixtureIndexes } from './fixture-indexes';
 jest.setTimeout(90_000);
 
 describe('Concurrent attendance check-ins (MongoDB)', () => {
-  it('records 100 students on a shared network and preserves one record per student', async () => {
+  it('records over 100 students once each and counts the entire session', async () => {
     const uri = new URL(process.env.MONGODB_URI ?? '');
     if (
       uri.protocol !== 'mongodb:' ||
@@ -95,7 +104,7 @@ describe('Concurrent attendance check-ins (MongoDB)', () => {
         sessionSecret: tokens.generateSessionSecret(),
         qrRotationSeconds: 60,
       });
-      const students = Array.from({ length: 100 }, (_, index) => ({
+      const students = Array.from({ length: 105 }, (_, index) => ({
         _id: new mongoose.Types.ObjectId().toString(),
         name: `Test student ${index}`,
         studentCode: `ST${index}`,
@@ -157,6 +166,30 @@ describe('Concurrent attendance check-ins (MongoDB)', () => {
       await expect(
         records.countDocuments({ sessionId: session._id }),
       ).resolves.toBe(students.length);
+      await records.updateOne({ sessionId: session._id }, { status: 'late' });
+      const sessionService = new AttendanceSessionService(
+        sessions,
+        records,
+        connection.model(
+          CourseStaffAssignment.name,
+          CourseStaffAssignmentSchema,
+        ),
+        connection.model(Course.name, CourseSchema),
+        users,
+        tokens,
+        realtime,
+        cache,
+      );
+      await expect(
+        sessionService.getSessionDetails(sessionId),
+      ).resolves.toMatchObject({
+        stats: {
+          totalCheckedIn: 105,
+          presentCount: 104,
+          lateCount: 1,
+          excusedCount: 0,
+        },
+      });
     } finally {
       await cache.onModuleDestroy();
       try {

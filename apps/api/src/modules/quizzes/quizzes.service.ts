@@ -16,6 +16,7 @@ import {
 import { canViewAdmissionResult } from '../admissions/enrollment-policy';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types, FilterQuery } from 'mongoose';
+import type { ClientSession } from 'mongoose';
 import { Quiz, QuizDocument, type QuizQuestion } from './schemas/quiz.schema';
 import {
   QuizSubmission,
@@ -41,6 +42,7 @@ import {
   CreateQuizDto,
   UpdateQuizDto,
   QueryQuizDto,
+  DeleteQuizDto,
   SubmitQuizDto,
   SaveQuizDraftDto,
   ExitQuizAttemptDto,
@@ -111,6 +113,7 @@ import { QuestionBankService } from './services/question-bank.service';
 import { QuizImageService } from './services/quiz-image.service';
 import { analyzeQuiz } from './quiz-analytics';
 import { QueueService } from '../../core/queues/queue.service';
+import { RealtimeBus } from '../../core/realtime/realtime-bus.service';
 import { reuseRequestRead } from '../../core/metrics/request-query-context';
 import { parseSessionDevice } from '../auth/services/auth-session-metadata.service';
 
@@ -136,6 +139,29 @@ function activeQuizClient(clientId?: string) {
   return clientId ? { $or: [unbound, { activeClientId: clientId }] } : unbound;
 }
 
+function latestQuizAnswers(
+  answers: { questionId: string; selectedOptionIndex: number }[],
+  revision?: number,
+) {
+  return {
+    $cond: [
+      { $gt: [revision ?? -1, { $ifNull: ['$draftRevision', -2] }] },
+      { $literal: answers },
+      { $ifNull: ['$draftAnswers', []] },
+    ],
+  };
+}
+
+function versionedQuizDraft(
+  answers: { questionId: string; selectedOptionIndex: number }[],
+  revision: number,
+) {
+  return {
+    draftAnswers: latestQuizAnswers(answers, revision),
+    draftRevision: { $max: [revision, { $ifNull: ['$draftRevision', -1] }] },
+  };
+}
+
 @Injectable()
 export class QuizzesService {
   private readonly logger = new Logger(QuizzesService.name);
@@ -159,6 +185,7 @@ export class QuizzesService {
     @Optional() private readonly queueService?: QueueService,
     @Optional() private readonly questionBank?: QuestionBankService,
     @Optional() private readonly quizImages?: QuizImageService,
+    @Optional() private readonly realtime?: RealtimeBus,
   ) {}
 
   registerQueueWorker(): void {
@@ -236,6 +263,10 @@ export class QuizzesService {
 
   async cleanupUnattachedImages() {
     await this.quizImages?.cleanupUnattached();
+  }
+
+  async purgeArchivedQuestions() {
+    await this.questionBank?.purgeArchived();
   }
 
   async create(
@@ -325,6 +356,7 @@ export class QuizzesService {
       passingMarks,
       startsAt: startsAtVal ? new Date(startsAtVal) : undefined,
       endsAt: endsAtVal ? new Date(endsAtVal) : undefined,
+      ...(dto.isPublished ? { publishedAt: new Date() } : {}),
       allowResume:
         dto.allowResume !== undefined ? Boolean(dto.allowResume) : true,
       publishResults: Boolean(dto.publishResults ?? false),
@@ -339,6 +371,7 @@ export class QuizzesService {
     const saved = await quiz.save();
 
     if (saved.isPublished) {
+      this.realtime?.publish(`course-quizzes:${String(saved.courseId)}`);
       this.sendQuizNotification(saved, course, user._id).catch((err) => {
         console.error('Failed to dispatch quiz notification:', err);
       });
@@ -496,27 +529,38 @@ export class QuizzesService {
           (!quiz.startsAt || quiz.startsAt.getTime() <= now) &&
           (!quiz.endsAt || quiz.endsAt.getTime() > now);
         if (isOpen)
-          throw new ConflictException(
-            'Availability cannot change while students can take the quiz',
-          );
+          throw new ConflictException({
+            code: 'QUIZ_AVAILABILITY_LOCKED',
+            message:
+              'Availability cannot change while students can take the quiz',
+          });
       }
       if (revision !== undefined && revision !== quiz.revision) {
-        throw new ConflictException('The quiz changed. Reload and try again.');
+        throw new ConflictException({
+          code: 'QUIZ_REVISION_CONFLICT',
+          message: 'The quiz changed. Reload and try again.',
+        });
       }
       this.validateReleaseSettings({ ...quiz.toObject(), ...release });
       const updated = await this.quizModel.findOneAndUpdate(
-        { _id: quiz._id, revision: quiz.revision },
-        { $set: release, $inc: { revision: 1 } },
+        { _id: quiz._id, revision: quiz.revision ?? null },
+        quiz.revision == null
+          ? { $set: { ...release, revision: 1 } }
+          : { $set: release, $inc: { revision: 1 } },
         { new: true },
       );
       if (!updated)
-        throw new ConflictException('The quiz changed. Reload and try again.');
+        throw new ConflictException({
+          code: 'QUIZ_REVISION_CONFLICT',
+          message: 'The quiz changed. Reload and try again.',
+        });
       return updated;
     }
     if (revision !== undefined && revision !== quiz.revision) {
-      throw new ConflictException(
-        'This draft was updated elsewhere. Reload before saving.',
-      );
+      throw new ConflictException({
+        code: 'QUIZ_REVISION_CONFLICT',
+        message: 'This draft was updated elsewhere. Reload before saving.',
+      });
     }
     if (release.isPublished && revision === undefined)
       throw new BadRequestException(
@@ -597,9 +641,10 @@ export class QuizzesService {
         { new: true, session, runValidators: release.isPublished === true },
       );
       if (!updated)
-        throw new ConflictException(
-          'This draft was updated elsewhere. Reload before saving.',
-        );
+        throw new ConflictException({
+          code: 'QUIZ_REVISION_CONFLICT',
+          message: 'This draft was updated elsewhere. Reload before saving.',
+        });
       return updated;
     });
   }
@@ -666,7 +711,7 @@ export class QuizzesService {
         ),
       ),
     ];
-    const [counts, courses, creators] = await Promise.all([
+    const [counts, courses, creators, attemptedQuizzes] = await Promise.all([
       this.submissionModel.aggregate([
         { $match: { quizId: { $in: quizIds } } },
         { $group: { _id: '$quizId', count: { $sum: 1 } } },
@@ -680,7 +725,9 @@ export class QuizzesService {
             .lean()
         : Promise.resolve([]),
       this.loadQuizCreators(creatorIds),
+      this.attemptModel.distinct('quizId', { quizId: { $in: quizIds } }),
     ]);
+    const attemptedIds = new Set(attemptedQuizzes.map(String));
     const countsMap = new Map(counts.map((c) => [c._id.toString(), c.count]));
     const coursesMap = new Map(courses.map((c) => [c._id.toString(), c]));
 
@@ -696,7 +743,13 @@ export class QuizzesService {
         ),
         ...getQuizReleaseState(q),
         canEdit,
-        canDelete: canEdit && !(q.presentationVersion === 2 && q.publishedAt),
+        canDelete:
+          canEdit &&
+          (user.role === 'admin' ||
+            (!q.isPublished &&
+              !q.publishedAt &&
+              !attemptedIds.has(String(q._id)) &&
+              !countsMap.has(String(q._id)))),
         resultsReleaseMode: q.resultsReleaseMode ?? 'manual',
         reviewReleaseMode: q.reviewReleaseMode ?? 'manual',
         courseNameAr: q.courseNameAr || course?.nameAr || q.courseName,
@@ -743,7 +796,7 @@ export class QuizzesService {
   }
 
   private async managementCourse(
-    quiz: QuizDocument,
+    quiz: Pick<QuizDocument, 'courseId' | 'creatorId'>,
     user: AuthenticatedUser,
     write = false,
   ) {
@@ -784,20 +837,74 @@ export class QuizzesService {
     return this.managementView(await this.findOne(id), user);
   }
 
+  async assertSubmissionAccess(id: string, user: AuthenticatedUser) {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException('معرف الاختبار غير صالح');
+    }
+    const quiz = await this.quizModel
+      .findById(id)
+      .select('courseId creatorId')
+      .lean();
+    if (!quiz) throw new NotFoundException('الاختبار غير موجود');
+    await this.managementCourse(quiz, user);
+  }
+
+  async getAttemptSummary(id: string, user: AuthenticatedUser) {
+    await this.assertSubmissionAccess(id, user);
+    const rows = await this.attemptModel.aggregate<{
+      _id: string;
+      count: number;
+    }>([
+      { $match: { quizId: new Types.ObjectId(id) } },
+      {
+        $group: {
+          _id: {
+            $cond: [
+              {
+                $and: [
+                  { $eq: ['$status', 'in_progress'] },
+                  { $ne: [{ $ifNull: ['$finalization', null] }, null] },
+                ],
+              },
+              'finalizing',
+              '$status',
+            ],
+          },
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+    const counts = new Map(rows.map((row) => [row._id, row.count]));
+    return {
+      started: rows.reduce((total, row) => total + row.count, 0),
+      inProgress: counts.get('in_progress') ?? 0,
+      finalizing: counts.get('finalizing') ?? 0,
+      submitted: counts.get('submitted') ?? 0,
+      timedOut: counts.get('timed_out') ?? 0,
+      terminated: counts.get('terminated_by_exit') ?? 0,
+    };
+  }
+
   async managementView(quiz: QuizDocument, user: AuthenticatedUser) {
     const course = await this.managementCourse(quiz, user);
     const canEdit = this.canManageQuiz(course, user, quiz.creatorId);
     const creators = await this.loadQuizCreators(
       quiz.creatorId ? [String(quiz.creatorId)] : [],
     );
+    const canDelete =
+      canEdit &&
+      (user.role === 'admin' ||
+        (!quiz.isPublished &&
+          !quiz.publishedAt &&
+          !(await this.attemptModel.exists({ quizId: quiz._id })) &&
+          !(await this.submissionModel.exists({ quizId: quiz._id }))));
     return {
       ...quiz.toObject(),
       ...this.creatorDisplayNames(
         quiz.creatorId && creators.get(String(quiz.creatorId)),
       ),
       canEdit,
-      canDelete:
-        canEdit && !(quiz.presentationVersion === 2 && quiz.publishedAt),
+      canDelete,
       ...getQuizReleaseState(quiz),
       resultsReleaseMode: quiz.resultsReleaseMode ?? 'manual',
       reviewReleaseMode: quiz.reviewReleaseMode ?? 'manual',
@@ -1000,11 +1107,16 @@ export class QuizzesService {
 
     const updated = await this.quizModel.findByIdAndUpdate(
       id,
-      { $set: updatePayload },
+      {
+        $set: updatePayload,
+        ...((dto.isPublished || quiz.isPublished) && !quiz.publishedAt
+          ? { $min: { publishedAt: new Date() } }
+          : {}),
+      },
       { new: true },
     );
     if (!updated) {
-      throw new NotFoundException('الاختبار غير موجود');
+      throw new ConflictException('The quiz changed. Reload and try again.');
     }
     if (endsAtVal && effectiveEndsAt) {
       await this.attemptModel.updateMany(
@@ -1045,33 +1157,100 @@ export class QuizzesService {
     }
 
     this.logQuizChange(quiz, user, 'quiz.update');
+    if (quiz.isPublished || updated.isPublished) {
+      this.realtime?.publish(`course-quizzes:${String(updated.courseId)}`);
+      if (String(quiz.courseId) !== String(updated.courseId)) {
+        this.realtime?.publish(`course-quizzes:${String(quiz.courseId)}`);
+      }
+    }
     return updated;
+  }
+
+  private async countDeletionRecords(
+    quizId: QuizDocument['_id'],
+    session: ClientSession | null = null,
+  ) {
+    const identity = { quizId };
+    const attempts = await this.attemptModel
+      .countDocuments(identity)
+      .session(session);
+    const submissions = await this.submissionModel
+      .countDocuments(identity)
+      .session(session);
+    const active = await this.attemptModel
+      .countDocuments({ ...identity, status: 'in_progress' })
+      .session(session);
+    return { attempts, submissions, active };
+  }
+
+  async deletionSummary(id: string, user: AuthenticatedUser) {
+    const quiz = await this.findOne(id);
+    await this.managementCourse(quiz, user, true);
+    return this.countDeletionRecords(quiz._id);
   }
 
   async remove(
     id: string,
     user: AuthenticatedUser,
+    confirmation: DeleteQuizDto = {},
   ): Promise<{ message: string }> {
     const quiz = await this.findOne(id);
     await this.managementCourse(quiz, user, true);
-    if (quiz.presentationVersion === 2 && quiz.publishedAt) {
-      throw new ConflictException(
-        'A published V2 quiz is retained with its attempt history',
-      );
-    }
-
-    await Promise.all([
-      this.quizModel.findByIdAndDelete(id),
-      this.submissionModel.deleteMany({ quizId: new Types.ObjectId(id) }),
-      this.attemptModel.deleteMany({ quizId: new Types.ObjectId(id) }),
-    ]);
+    await this.quizModel.db.transaction(async (session) => {
+      const identity = { quizId: quiz._id };
+      const records = await this.countDeletionRecords(quiz._id, session);
+      const hasHistory =
+        quiz.isPublished ||
+        quiz.publishedAt ||
+        records.attempts ||
+        records.submissions;
+      const confirmed =
+        confirmation.attempts !== undefined &&
+        confirmation.submissions !== undefined;
+      if (records.active)
+        throw new ConflictException({
+          code: 'QUIZ_ACTIVE_ATTEMPTS',
+          message: 'Wait until all attempts and submissions are complete',
+        });
+      if (hasHistory && (user.role !== 'admin' || !confirmed))
+        throw new ConflictException(
+          'Only administrators can permanently delete a quiz with history after confirming its records',
+        );
+      if (
+        confirmed &&
+        (confirmation.attempts !== records.attempts ||
+          confirmation.submissions !== records.submissions)
+      )
+        throw new ConflictException({
+          code: 'QUIZ_DELETE_COUNTS_CHANGED',
+          message: 'The quiz records changed. Confirm the new counts.',
+        });
+      const deleted = await this.quizModel
+        .findOneAndDelete({
+          _id: quiz._id,
+          ...(!hasHistory
+            ? { isPublished: { $ne: true }, publishedAt: null }
+            : {}),
+          ...('updatedAt' in quiz ? { updatedAt: quiz.updatedAt } : {}),
+          ...(quiz.revision !== undefined ? { revision: quiz.revision } : {}),
+        })
+        .session(session);
+      if (!deleted)
+        throw new ConflictException('The quiz changed. Reload and try again.');
+      if (records.attempts)
+        await this.attemptModel.deleteMany(identity).session(session);
+      if (records.submissions)
+        await this.submissionModel.deleteMany(identity).session(session);
+    });
     this.logQuizChange(quiz, user, 'quiz.delete');
+    if (quiz.isPublished)
+      this.realtime?.publish(`course-quizzes:${String(quiz.courseId)}`);
 
     if (this.cacheService) {
       await this.cacheService.del(`quiz:manifest:${id}`);
     }
 
-    return { message: 'تم حذف الاختبار وسجلاته بنجاح' };
+    return { message: 'تم حذف الاختبار بنجاح' };
   }
 
   async getSubmissions(
@@ -1281,6 +1460,25 @@ export class QuizzesService {
     return this.courseModel.find(courseFilter).select('_id').lean();
   }
 
+  private async assertQuizEnrollment(
+    courseId: Types.ObjectId,
+    studentId: Types.ObjectId,
+  ) {
+    const courses = await this.registeredQuizCourses(studentId);
+    if (!courses.some((course) => String(course._id) === String(courseId))) {
+      throw new ForbiddenException(
+        'The quiz is outside your registered courses',
+      );
+    }
+  }
+
+  async getRealtimeCourseIds(studentId: string) {
+    const courses = await this.registeredQuizCourses(
+      new Types.ObjectId(studentId),
+    );
+    return courses.map(({ _id }) => String(_id));
+  }
+
   async getStudentQuizzes(studentUserId: string) {
     if (!Types.ObjectId.isValid(studentUserId)) return [];
     const studentUserObjectId = new Types.ObjectId(studentUserId);
@@ -1323,7 +1521,9 @@ export class QuizzesService {
           quizId: { $in: quizIds },
           studentId: studentUserObjectId,
         })
-        .select('quizId status expiresAt activeDevice finalization.status')
+        .select(
+          'quizId status expiresAt activeDevice finalization.status strictExitLimit',
+        )
         .lean(),
     ]);
 
@@ -1389,6 +1589,12 @@ export class QuizzesService {
           startsAt: quiz.startsAt,
           endsAt: quiz.endsAt,
           allowResume: quiz.allowResume !== false,
+          canResumeAttempt:
+            attempt?.status === 'in_progress' &&
+            !attempt.finalization &&
+            attemptDeadline(quiz, attempt) > nowMs &&
+            attempt.strictExitLimit !== 1,
+          isFinalizing: Boolean(attempt?.finalization && !submission),
           allowReview: Boolean(quiz.allowReview ?? true),
           resultsReleaseMode: quiz.resultsReleaseMode ?? 'manual',
           reviewReleaseMode: quiz.reviewReleaseMode ?? 'manual',
@@ -1470,9 +1676,14 @@ export class QuizzesService {
       throw new ConflictException('لقد قمت بتقديم هذا الاختبار بالفعل');
     }
 
-    if (quiz.randomizeQuestions || quiz.presentationVersion === 2) {
+    if (
+      quiz.randomizeQuestions ||
+      quiz.presentationVersion === 2 ||
+      quiz.allowResume === false
+    ) {
       return (await this.startQuizAttempt(quizId, studentUserId)).quiz;
     }
+    await this.assertQuizEnrollment(quiz.courseId, studentUserObjectId);
     const quizDurationSeconds = Math.max(60, (quiz.durationMinutes || 30) * 60);
     if (this.cacheService) {
       return this.cacheService.wrap(
@@ -1493,6 +1704,7 @@ export class QuizzesService {
     studentUserId: string,
     clientId?: string,
     userAgent?: string,
+    attemptProtocol?: 2,
   ): Promise<{
     quiz: ReturnType<QuizzesService['sanitizeQuiz']>;
     attemptId: QuizAttemptDocument['_id'];
@@ -1504,7 +1716,11 @@ export class QuizzesService {
     draftAnswers: { questionId: string; selectedOptionIndex: number }[];
     isResumed: boolean;
     previousDevice?: QuizAttemptDevice;
+    strictExitLimit?: number;
+    draftRevision?: number;
   }> {
+    if (attemptProtocol === 2 && !clientId)
+      throw new BadRequestException('A quiz browser identifier is required');
     const studentUserObjectId = new Types.ObjectId(studentUserId);
 
     const [quiz, profile] = await Promise.all([
@@ -1532,16 +1748,7 @@ export class QuizzesService {
     if (quiz.endsAt && new Date(quiz.endsAt).getTime() <= now) {
       throw new ForbiddenException('انتهى موعد تقديم الاختبار');
     }
-    if (quiz.presentationVersion === 2) {
-      const courses = await this.registeredQuizCourses(studentUserObjectId);
-      if (
-        !courses.some((course) => String(course._id) === String(quiz.courseId))
-      ) {
-        throw new ForbiddenException(
-          'The quiz is outside your registered courses',
-        );
-      }
-    }
+    await this.assertQuizEnrollment(quiz.courseId, studentUserObjectId);
 
     // Check final submission
     const existingSubmission = await this.submissionModel.findOne({
@@ -1581,6 +1788,15 @@ export class QuizzesService {
       }
 
       if (attempt.status === 'in_progress') {
+        if (
+          attempt.strictExitLimit === 1 &&
+          attempt.activeClientId !== clientId
+        ) {
+          throw new ConflictException({
+            code: 'QUIZ_STRICT_SESSION_LOCKED',
+            message: 'This quiz is active in the browser that started it',
+          });
+        }
         if (quiz.allowResume === false && (attempt.exitCount || 0) >= 2) {
           // Strict anti-cheat: terminated only when max allowed violations (>= 2) exceeded
           await this.autoSubmitAttempt(
@@ -1612,7 +1828,11 @@ export class QuizzesService {
         }
 
         let previousDevice: QuizAttemptDevice | undefined;
-        if (quiz.allowResume !== false && clientId) {
+        const resumable =
+          attempt.strictExitLimit !== 1 && quiz.allowResume !== false;
+        const handoff =
+          resumable && Boolean(clientId) && attempt.activeClientId !== clientId;
+        if (resumable && clientId) {
           // The pre-update snapshot contains exactly the draft that won the race
           // with the handoff and identifies the previous owner.
           const previous = await this.attemptModel.findOneAndUpdate(
@@ -1621,6 +1841,7 @@ export class QuizzesService {
               status: 'in_progress',
               finalization: { $exists: false },
               expiresAt: { $gt: new Date(resumedAt) },
+              ...activeQuizClient(attempt.activeClientId),
             },
             {
               $set: {
@@ -1628,6 +1849,7 @@ export class QuizzesService {
                 activeDevice: quizDevice(userAgent),
                 lastActiveAt: new Date(resumedAt),
               },
+              ...(handoff ? { $unset: { draftRevision: 1 } } : {}),
             },
             { new: false },
           );
@@ -1688,15 +1910,24 @@ export class QuizzesService {
             0,
             Math.ceil((expiry - serverTime.getTime()) / 1000),
           ),
-          allowResume: quiz.allowResume !== false,
+          allowResume: resumable,
           draftAnswers: cleanDraftAnswers,
           isResumed: true,
           previousDevice,
+          strictExitLimit: attempt.strictExitLimit,
+          draftRevision: handoff ? undefined : attempt.draftRevision,
         };
       }
     }
 
     // New attempt creation
+    const strictExitLimit = quiz.allowResume === false ? 1 : undefined;
+    if (strictExitLimit === 1 && (attemptProtocol !== 2 || !clientId)) {
+      throw new ConflictException({
+        code: 'QUIZ_CLIENT_UPDATE_REQUIRED',
+        message: 'Reload the quiz page before starting this supervised attempt',
+      });
+    }
     const durationMs = (quiz.durationMinutes || 15) * 60 * 1000;
     const startedAt = Date.now();
     const targetExpireMs = startedAt + durationMs;
@@ -1719,7 +1950,8 @@ export class QuizzesService {
       draftAnswers: [],
       exitCount: 0,
       lastActiveAt: new Date(startedAt),
-      ...(quiz.allowResume !== false && clientId
+      strictExitLimit,
+      ...((quiz.allowResume !== false || strictExitLimit === 1) && clientId
         ? {
             activeClientId: clientId,
             activeDevice: quizDevice(userAgent),
@@ -1728,7 +1960,24 @@ export class QuizzesService {
     });
 
     try {
-      await attempt.save();
+      const newAttempt = attempt;
+      await this.quizModel.db.transaction(async (session) => {
+        const admitted = await this.quizModel.updateOne(
+          {
+            _id: quiz._id,
+            isPublished: true,
+            ...('updatedAt' in quiz ? { updatedAt: quiz.updatedAt } : {}),
+            $or: [{ endsAt: null }, { endsAt: { $gt: new Date() } }],
+          },
+          { $inc: { attemptAdmissionVersion: 1 } },
+          { timestamps: false, session },
+        );
+        if (!admitted.matchedCount)
+          throw new ConflictException(
+            'The quiz changed. Reload before starting.',
+          );
+        await newAttempt.save({ session });
+      });
     } catch (error) {
       if ((error as { code?: number }).code === 11000) {
         return this.startQuizAttempt(
@@ -1736,11 +1985,13 @@ export class QuizzesService {
           studentUserId,
           clientId,
           userAgent,
+          attemptProtocol,
         );
       }
       throw error;
     }
     this.metricsService?.updateActiveQuizAttempts(1);
+    this.realtime?.publish(`quiz:${String(quiz._id)}`);
 
     const initialDelayMs = Math.max(
       0,
@@ -1784,6 +2035,7 @@ export class QuizzesService {
       allowResume: quiz.allowResume !== false,
       draftAnswers: [],
       isResumed: false,
+      strictExitLimit,
     };
   }
 
@@ -1816,6 +2068,8 @@ export class QuizzesService {
         serverTime,
         expiresAt,
       };
+    if (attempt?.finalization)
+      return { state: 'finalizing', serverTime, expiresAt };
     const state =
       quiz?.isPublished &&
       attempt?.status === 'in_progress' &&
@@ -1824,7 +2078,7 @@ export class QuizzesService {
       expiresAt > serverTime
         ? 'active'
         : 'closed';
-    return { state, serverTime, expiresAt };
+    return { state, serverTime, expiresAt, attemptStatus: attempt?.status };
   }
 
   /**
@@ -1860,13 +2114,20 @@ export class QuizzesService {
         finalization: { $exists: false },
         expiresAt: { $gte: now },
         ...activeQuizClient(dto.clientId),
+        ...(dto.draftRevision === undefined
+          ? { draftRevision: { $exists: false } }
+          : {}),
       },
-      {
-        $set: {
-          draftAnswers: cleanAnswers,
-          lastActiveAt: now,
-        },
-      },
+      dto.draftRevision === undefined
+        ? { $set: { draftAnswers: cleanAnswers, lastActiveAt: now } }
+        : [
+            {
+              $set: {
+                ...versionedQuizDraft(cleanAnswers, dto.draftRevision),
+                lastActiveAt: now,
+              },
+            },
+          ],
       { new: true },
     );
 
@@ -1917,9 +2178,14 @@ export class QuizzesService {
       expiresAt: { $gte: receivedAt },
       ...activeQuizClient(dto.clientId),
     };
+    const strictExitLimit = attempt.strictExitLimit ?? 2;
     const draftUpdate =
-      cleanAnswers.length > 0 ? { draftAnswers: cleanAnswers } : {};
-    if (quiz.allowResume === false) {
+      dto.answers && dto.draftRevision !== undefined
+        ? versionedQuizDraft(cleanAnswers, dto.draftRevision)
+        : cleanAnswers.length > 0
+          ? { draftAnswers: latestQuizAnswers(cleanAnswers) }
+          : {};
+    if (strictExitLimit === 1 || quiz.allowResume === false) {
       const updated = await this.attemptModel.findOneAndUpdate(
         attemptFilter,
         [
@@ -1927,18 +2193,17 @@ export class QuizzesService {
             $set: {
               exitCount: { $add: [{ $ifNull: ['$exitCount', 0] }, 1] },
               lastActiveAt: receivedAt,
-              ...(cleanAnswers.length
-                ? { draftAnswers: { $literal: cleanAnswers } }
-                : {}),
+              ...draftUpdate,
             },
           },
           {
             $set: {
               finalization: {
                 $cond: [
-                  dto.reason === 'force_terminate'
+                  dto.reason === 'force_terminate' ||
+                  (strictExitLimit === 1 && dto.reason === 'confirmed_exit')
                     ? true
-                    : { $gte: ['$exitCount', 2] },
+                    : { $gte: ['$exitCount', strictExitLimit] },
                   {
                     status: 'terminated_by_exit',
                     receivedAt,
@@ -1962,9 +2227,9 @@ export class QuizzesService {
         return {
           status: 'terminated_by_exit',
           exitCount,
-          maxAllowedExits: 1,
+          maxAllowedExits: strictExitLimit - 1,
           message:
-            'تم إنهاء الاختبار وتسليمه تلقائياً بسبب تكرار مغادرة الصفحة أو تبديل التبويب (الوضع المشدد)',
+            'تم إنهاء الاختبار وتسليمه تلقائياً بسبب مغادرة صفحة الاختبار',
           submission: await this.studentSubmissionView(
             quiz,
             submission,
@@ -1985,10 +2250,15 @@ export class QuizzesService {
 
     const updated = await this.attemptModel.findOneAndUpdate(
       attemptFilter,
-      {
-        $inc: { exitCount: 1 },
-        $set: { ...draftUpdate, lastActiveAt: receivedAt },
-      },
+      [
+        {
+          $set: {
+            ...draftUpdate,
+            exitCount: { $add: [{ $ifNull: ['$exitCount', 0] }, 1] },
+            lastActiveAt: receivedAt,
+          },
+        },
+      ],
       { new: true },
     );
     if (!updated) return { handled: false };
@@ -2018,25 +2288,41 @@ export class QuizzesService {
       quiz.isPublished &&
       (!quiz.endsAt || receivedAt <= new Date(quiz.endsAt))
     ) {
-      attempt = await this.attemptModel.findOneAndUpdate(
-        {
-          ...identity,
-          status: 'in_progress',
-          finalization: { $exists: false },
-          expiresAt: { $gte: receivedAt },
-          ...activeQuizClient(dto.clientId),
-        },
-        {
-          $set: {
-            finalization: {
-              status: 'submitted',
-              receivedAt,
-              answers: dto.answers,
+      const filter = {
+        ...identity,
+        status: 'in_progress',
+        finalization: { $exists: false },
+        expiresAt: { $gte: receivedAt },
+        ...activeQuizClient(dto.clientId),
+      };
+      const finalization = { status: 'submitted', receivedAt };
+      if (dto.draftRevision === undefined) {
+        attempt = await this.attemptModel.findOneAndUpdate(
+          { ...filter, draftRevision: { $exists: false } },
+          {
+            $set: {
+              finalization: { ...finalization, answers: dto.answers },
             },
           },
-        },
-        { new: true },
-      );
+          { new: true },
+        );
+      }
+      if (!attempt && (dto.draftRevision !== undefined || dto.clientId)) {
+        attempt = await this.attemptModel.findOneAndUpdate(
+          filter,
+          [
+            {
+              $set: {
+                finalization: {
+                  ...finalization,
+                  answers: latestQuizAnswers(dto.answers, dto.draftRevision),
+                },
+              },
+            },
+          ],
+          { new: true },
+        );
+      }
     }
 
     if (!attempt) attempt = await this.attemptModel.findOne(identity);
@@ -2185,6 +2471,8 @@ export class QuizzesService {
     if (finalized.modifiedCount === 1) {
       this.metricsService?.updateActiveQuizAttempts(-1);
       this.metricsService?.recordQuizSubmission(saved.isPassed);
+      this.realtime?.publish(`quiz:${String(quiz._id)}`);
+      this.realtime?.publish(`student-quiz:${String(studentUserObjectId)}`);
     }
     return saved;
   }
@@ -2474,11 +2762,7 @@ export class QuizzesService {
     optionIndex?: number,
   ) {
     const quiz = await this.findOne(quizId);
-    if (
-      !quiz.isPublished ||
-      quiz.presentationVersion !== 2 ||
-      !this.quizImages
-    ) {
+    if (!quiz.isPublished || !this.quizImages) {
       throw new NotFoundException('Image not found');
     }
     const identity = {
@@ -2491,9 +2775,10 @@ export class QuizzesService {
         'status expiresAt finalization.status assignedQuestions.id assignedQuestions.imageId assignedQuestions.optionImages',
       )
       .lean();
-    const question = attempt?.assignedQuestions?.find(
-      (question) => question.id === questionId,
-    );
+    const questions =
+      attempt?.assignedQuestions ??
+      (quiz.presentationVersion === 2 ? [] : quiz.questions);
+    const question = questions?.find((question) => question.id === questionId);
     const imageId =
       optionIndex === undefined
         ? question?.imageId
@@ -2518,14 +2803,16 @@ export class QuizzesService {
         !(await this.submissionModel.exists(identity))
       )
         throw new ForbiddenException('Quiz review is unavailable');
-    } else if (
-      attempt.status !== 'in_progress' ||
-      attempt.finalization ||
-      attempt.expiresAt.getTime() <= now ||
-      (quiz.startsAt && new Date(quiz.startsAt).getTime() > now) ||
-      (quiz.endsAt && new Date(quiz.endsAt).getTime() <= now)
-    ) {
-      throw new ForbiddenException('Quiz attempt is closed');
+    } else {
+      await this.assertQuizEnrollment(quiz.courseId, identity.studentId);
+      if (
+        attempt.status !== 'in_progress' ||
+        attempt.finalization ||
+        attempt.expiresAt.getTime() <= now ||
+        (quiz.startsAt && new Date(quiz.startsAt).getTime() > now) ||
+        (quiz.endsAt && new Date(quiz.endsAt).getTime() <= now)
+      )
+        throw new ForbiddenException('Quiz attempt is closed');
     }
     return this.quizImages.open(String(quiz.courseId), imageId);
   }

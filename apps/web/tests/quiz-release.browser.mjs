@@ -27,6 +27,7 @@ let submitFailuresRemaining = 0;
 let saveDespiteSubmitFailure = false;
 let studentReceipt;
 let handoff;
+let strictExitFixture = false;
 const submitRequests = [];
 const bankFixtureId = '300000000000000000000001';
 const base = {
@@ -217,6 +218,7 @@ const server = http.createServer(async (req, res) => {
           handoff.device = req.headers['user-agent'].includes('Mobile') ? 'phone' : 'computer';
         }
         res.end(JSON.stringify({ quiz, attemptId: fixtureId, startedAt: handoff?.startedAt ?? serverTime, expiresAt, serverTime,
+          ...(strictExitFixture ? { strictExitLimit: 1 } : {}),
           remainingSeconds: Math.ceil((Date.parse(expiresAt) - now) / 1000), draftAnswers: handoff?.draft ?? [], allowResume: settings.allowResume,
           isResumed: Boolean(previousDevice), previousDevice })); return;
       }
@@ -235,6 +237,11 @@ const server = http.createServer(async (req, res) => {
       }
       if (studentImageAttempt && pathname === `/students/me/quizzes/${fixtureId}/exit`) {
         studentImageExits++;
+        if (strictExitFixture) {
+          studentReceipt = { message: 'Recorded', totalMarks: 2, publishResults: false, submittedAt: new Date().toISOString() };
+          res.end(JSON.stringify({ status: 'terminated_by_exit', exitCount: 1, submission: studentReceipt }));
+          return;
+        }
         res.end(JSON.stringify({ status: 'in_progress' })); return;
       }
       if (studentImageAttempt && pathname === `/students/me/quizzes/${fixtureId}/save-draft`) {
@@ -686,6 +693,12 @@ try {
     const bankRow = panel.getByRole('listitem').filter({ hasText: 'Question from the bank' });
     await bankRow.getByText(text('Original author', 'صاحب السؤال'), { exact: true }).waitFor();
     await bankRow.getByText(/Excel/).waitFor();
+    const mineRequest = page.waitForRequest((request) => new URL(request.url()).searchParams.get('mine') === '1');
+    await panel.getByRole('checkbox', { name: text('My questions', 'أسئلتي'), exact: true }).click();
+    await mineRequest;
+    await bankRow.getByRole('button', { name: text('Edit bank question', 'تعديل سؤال البنك'), exact: true }).click();
+    await page.getByRole('dialog', { name: text('Edit bank question', 'تعديل سؤال البنك'), exact: true }).waitFor();
+    await page.keyboard.press('Escape');
     await bankRow.getByRole('button', { name: text('Archive question', 'أرشفة السؤال'), exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: text('Archive', 'أرشفة'), exact: true }).click();
     await bankRow.waitFor({ state: 'hidden' });
@@ -1110,16 +1123,132 @@ try {
     await Promise.all([phone.close(), laptop.close()]);
     handoff = undefined;
   }
-  reset(3_000);
-  settings.resultsReleaseMode = settings.reviewReleaseMode = 'manual';
+  reset();
+  settings.allowResume = false;
   studentReceipt = undefined;
-  await page.goto(`${address}/en/dashboard/quizzes`);
-  await page.getByRole('button', { name: 'Start Quiz Now', exact: true }).waitFor();
-  await page.context().setOffline(true);
-  await page.getByRole('button', { name: 'Start Quiz Now', exact: true }).waitFor({ state: 'hidden' });
-  await page.getByText('No Online Quizzes Available', { exact: true }).waitFor();
-  await page.context().setOffline(false);
+  studentImageExits = 0;
+  strictExitFixture = true;
+  const strictPage = await browser.newPage();
+  strictPage.on('pageerror', (error) => errors.push(error.message));
+  const setVisibility = (page, value) => page.evaluate((visibility) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: visibility });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, value);
+  try {
+    await strictPage.clock.install();
+    await strictPage.goto(`${address}/en/dashboard/quizzes`);
+    await strictPage.getByRole('button', { name: 'Start Quiz Now', exact: true }).click();
+    await strictPage.getByRole('button', { name: 'I Understand & Start Quiz', exact: true }).click();
+    await strictPage.getByRole('button', { name: '5', exact: true }).click();
+    await setVisibility(strictPage, 'hidden');
+    await strictPage.clock.runFor(5_000);
+    await setVisibility(strictPage, 'visible');
+    await strictPage.clock.runFor(1_500);
+    assert.equal(studentImageExits, 0, 'returning before the grace period keeps the attempt open');
+    await setVisibility(strictPage, 'hidden');
+    await strictPage.clock.runFor(6_100);
+    await strictPage.getByRole('heading', { name: 'Quiz Submitted Successfully!' }).waitFor();
+    assert.equal(studentImageExits, 1, 'the first confirmed exit finalizes the strict attempt');
+  } finally {
+    strictExitFixture = false;
+    await strictPage.close();
+  }
+  const offlinePage = await browser.newPage();
+  offlinePage.on('pageerror', (error) => errors.push(error.message));
+  try {
+    const anchor = Date.now() + 1_000;
+    await offlinePage.clock.install({ time: new Date(anchor - 1_000) });
+    await offlinePage.clock.pauseAt(new Date(anchor));
+    const offlineQuiz = (id, title, milliseconds) => ({
+      ...base, _id: id, title, endsAt: new Date(anchor + milliseconds).toISOString(),
+      resultsReleaseMode: 'manual', reviewReleaseMode: 'manual',
+      questionsCount: 1, isSubmitted: false, isOpen: true, isEnded: false,
+    });
+    await offlinePage.route('**/students/me/quizzes', (route) => route.fulfill({ json: {
+      success: true, timestamp: new Date(anchor).toISOString(),
+      data: [
+        offlineQuiz(fixtureId, 'First offline quiz', 3_000),
+        offlineQuiz('100000000000000000000002', 'Second offline quiz', 7_000),
+      ],
+    } }));
+    await Promise.all([
+      offlinePage.waitForResponse((response) => response.url().endsWith('/students/me/quizzes')),
+      offlinePage.goto(`${address}/en/dashboard/quizzes`),
+    ]);
+    await offlinePage.clock.runFor(100);
+    const starts = offlinePage.getByRole('button', { name: 'Start Quiz Now', exact: true });
+    await starts.nth(1).waitFor();
+    await offlinePage.context().setOffline(true);
+    assert.equal(await offlinePage.evaluate(() => navigator.onLine), false);
+    await setVisibility(offlinePage, 'hidden');
+    await offlinePage.clock.runFor(3_100);
+    await offlinePage.getByText('First offline quiz', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await starts.count(), 1);
+    await offlinePage.clock.runFor(4_100);
+    await starts.first().waitFor({ state: 'hidden' });
+    await offlinePage.getByText('No Online Quizzes Available', { exact: true }).waitFor();
+  } finally {
+    await offlinePage.close();
+  }
   studentImageAttempt = false;
+  reset(-10_000);
+  settings = { ...settings, presentationVersion: 2, publishedAt: new Date().toISOString(), revision: 4, canEdit: true };
+  await page.goto(`${address}/en/admin/quizzes?edit=${fixtureId}`);
+  const inlineBuilder = page.getByRole('tabpanel', { name: 'Quiz Builder' });
+  await inlineBuilder.getByRole('button', { name: 'Settings', exact: true }).click();
+  await inlineBuilder.getByRole('button', { name: 'Marks release' }).click();
+  await page.getByRole('menuitemradio', { name: 'Manual control', exact: true }).click();
+  settings = { ...settings, revision: 5, reviewReleaseMode: 'manual' };
+  const releaseWrites = [];
+  const interceptRevision = async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    const body = route.request().postDataJSON();
+    releaseWrites.push(body);
+    if (body.revision === 4) return route.fulfill({ status: 409, json: { code: 'QUIZ_REVISION_CONFLICT', message: 'Revision changed' } });
+    return route.continue();
+  };
+  const quizDetails = `**/admin/quizzes/${fixtureId}`;
+  await page.route(quizDetails, interceptRevision);
+  await inlineBuilder.getByRole('button', { name: 'Save release settings' }).click();
+  await inlineBuilder.getByRole('button', { name: 'Answer review' }).filter({ hasText: 'Manual control' }).waitFor();
+  assert.deepEqual(releaseWrites, [
+    { resultsReleaseMode: 'manual', revision: 4 },
+    { resultsReleaseMode: 'manual', revision: 5 },
+  ]);
+  assert.equal(settings.reviewReleaseMode, 'manual');
+  await page.unroute(quizDetails, interceptRevision);
+  await inlineBuilder.getByRole('button', { name: 'Back to quiz list' }).click();
+  await page.getByRole('tab', { name: 'Quiz List', selected: true }).waitFor();
+
+  const importPath = `**/admin/courses/${courseId}/question-bank/import/`;
+  const questions = ['new', 'reused', 'failed'].map((id) => ({ ...base.questions[0], id, text: `${id} question` }));
+  const previewBank = (route) => route.fulfill({ json: {
+    totalRows: 3, validCount: 3, duplicates: 1, errors: [], questions,
+    rows: questions.map((question, index) => ({ question, rowNum: index + 2, duplicate: index === 1, inBank: index === 1 })),
+  } });
+  const importedBatches = [];
+  const commitBank = (route) => {
+    const ids = route.request().postDataJSON().questions.map(({ id }) => id);
+    importedBatches.push(ids);
+    return route.fulfill({ json: { results: ids.map((id) => id === 'failed' && importedBatches.length === 1
+      ? { id, error: 'Temporary save failure' }
+      : { id, bankQuestionId: bankFixtureId, duplicate: id === 'reused' }) } });
+  };
+  await page.route(`${importPath}preview`, previewBank);
+  await page.route(`${importPath}commit`, commitBank);
+  await page.goto(`${address}/en/admin/quizzes?courseId=${courseId}`);
+  await page.getByRole('button', { name: 'Create Quiz', exact: true }).click();
+  await inlineBuilder.getByRole('button', { name: 'Questions', exact: true }).click();
+  await inlineBuilder.getByRole('button', { name: 'Excel / CSV', exact: true }).click();
+  await inlineBuilder.getByLabel('Question spreadsheet').setInputFiles({ name: 'questions.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('fixture') });
+  await inlineBuilder.getByText('Already in the bank', { exact: true }).waitFor();
+  await inlineBuilder.getByRole('button', { name: 'Save to bank', exact: true }).click();
+  const bankResults = inlineBuilder.getByRole('region', { name: 'Bank save results' });
+  await bankResults.getByText('Temporary save failure', { exact: true }).waitFor();
+  assert.match(await bankResults.getByRole('status').innerText(), /New\s+1\s+Reused\s+1\s+Failed\s+1/);
+  await bankResults.getByRole('button', { name: 'Retry failed rows', exact: true }).click();
+  await bankResults.getByText('Temporary save failure', { exact: true }).waitFor({ state: 'hidden' });
+  assert.deepEqual(importedBatches, [['new', 'reused', 'failed'], ['failed']]);
   console.log('Quiz release browser acceptance passed: Arabic/English controls, automatic marks/manual review defaults, staff assignment selectors/error recovery, closing validation, closed-quiz editing, Cairo inputs in foreign timezones, atomic sheet replacement, deadline refresh and open result updates.');
   }
   assert.deepEqual(errors, []);

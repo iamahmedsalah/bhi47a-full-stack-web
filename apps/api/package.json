@@ -54,6 +54,7 @@
     "exceljs": "^4.4.0",
     "firebase-admin": "^14.5.1",
     "google-auth-library": "^11.1.0",
+    "ioredis": "^5.10.1",
     "jszip": "3.10.2",
     "mongoose": "^8.24.10",
     "passport": "^0.7.0",

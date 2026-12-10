@@ -328,9 +328,7 @@ describe('StudentsService Unit Tests', () => {
       expect(stats.graduated).toBe(2);
       expect(stats.liveOnline).toBe(15);
       expect(stats.liveOnlineStaff).toBe(5);
-      expect(mockUsersService.countActiveOnlineStudents).toHaveBeenCalledWith(
-        60,
-      );
+      expect(mockUsersService.countActiveOnlineStudents).toHaveBeenCalledWith();
 
       // Verify department breakdown
       expect(stats.departments).toEqual(

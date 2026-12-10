@@ -1,6 +1,6 @@
-import { QuizBuilder } from '@/features/quizzes/components/builder/quiz-builder';
+import { redirect } from 'next/navigation';
 
-export default async function EditQuizPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
-  return <QuizBuilder quizId={id} />;
+export default async function EditQuizPage({ params }: { params: Promise<{ locale: string; id: string }> }) {
+  const { locale, id } = await params;
+  redirect(`/${locale}/admin/quizzes?edit=${encodeURIComponent(id)}`);
 }

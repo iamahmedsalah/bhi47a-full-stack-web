@@ -376,7 +376,35 @@ export class QuizAttemptClientDto {
   clientId?: string;
 }
 
-export class SaveQuizDraftDto extends QuizAttemptClientDto {
+export class DeleteQuizDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  attempts?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  submissions?: number;
+}
+
+export class StartQuizAttemptDto extends QuizAttemptClientDto {
+  @IsOptional()
+  @IsIn([2])
+  attemptProtocol?: 2;
+}
+
+class QuizAttemptAnswersDto extends QuizAttemptClientDto {
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(Number.MAX_SAFE_INTEGER)
+  draftRevision?: number;
+}
+
+export class SaveQuizDraftDto extends QuizAttemptAnswersDto {
   @ApiProperty({ type: [SubmitQuizAnswerDto] })
   @IsArray()
   @ValidateNested({ each: true })
@@ -384,7 +412,7 @@ export class SaveQuizDraftDto extends QuizAttemptClientDto {
   answers!: SubmitQuizAnswerDto[];
 }
 
-export class ExitQuizAttemptDto extends QuizAttemptClientDto {
+export class ExitQuizAttemptDto extends QuizAttemptAnswersDto {
   @ApiPropertyOptional({ type: [SubmitQuizAnswerDto] })
   @IsOptional()
   @IsArray()
@@ -398,7 +426,7 @@ export class ExitQuizAttemptDto extends QuizAttemptClientDto {
   reason?: string;
 }
 
-export class SubmitQuizDto extends QuizAttemptClientDto {
+export class SubmitQuizDto extends QuizAttemptAnswersDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsDateString()

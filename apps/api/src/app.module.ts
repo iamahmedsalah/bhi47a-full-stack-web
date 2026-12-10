@@ -27,6 +27,8 @@ import { AcademicAdvisingModule } from './modules/academic-advising/academic-adv
 import { AiModule } from './modules/ai/ai.module';
 import { StaffManagementModule } from './modules/staff-management/staff-management.module';
 import { QuizzesModule } from './modules/quizzes/quizzes.module';
+import { RealtimeBusModule } from './core/realtime/realtime-bus.module';
+import { RealtimeModule } from './core/realtime/realtime.module';
 import { CourseSchedulesModule } from './modules/course-schedules/course-schedules.module';
 import { HealthController } from './health.controller';
 import { AdmissionsModule } from './modules/admissions/admissions.module';
@@ -66,6 +68,8 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
     AiModule,
     StaffManagementModule,
     QuizzesModule,
+    RealtimeBusModule,
+    RealtimeModule,
     CourseSchedulesModule,
     AdmissionsModule,
     StudentCodesModule,

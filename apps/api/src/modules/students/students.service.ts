@@ -18,6 +18,7 @@ import {
 } from './schemas/student-profile.schema';
 import type { AuthenticatedUser } from '../auth/types/authenticated-request';
 import { UsersService } from '../users/users.service';
+import type { ActiveSessionsQuery } from '../users/active-sessions.query';
 import { EmailsService } from '../emails/emails.service';
 import { renderPasswordResetEmailTemplate } from '../emails/templates/email-template.builder';
 import {
@@ -108,8 +109,8 @@ export class StudentsService {
       return this.onlineCounts.value;
     }
     const value = Promise.all([
-      this.usersService.countActiveOnlineStudents(60),
-      this.usersService.countActiveOnlineStaff(60),
+      this.usersService.countActiveOnlineStudents(),
+      this.usersService.countActiveOnlineStaff(),
     ]);
     this.onlineCounts = { expiresAt: Date.now() + 15_000, value };
     void value.catch(() => {
@@ -668,8 +669,8 @@ export class StudentsService {
     const academicFilter = studentIds ? { studentId: { $in: studentIds } } : {};
     const countOnlineStudents = () =>
       studentIds
-        ? this.usersService.countActiveOnlineStudents(60, studentIds)
-        : this.usersService.countActiveOnlineStudents(60);
+        ? this.usersService.countActiveOnlineStudents(studentIds)
+        : this.usersService.countActiveOnlineStudents();
 
     if (typeof this.academicProfileModel?.aggregate !== 'function') {
       const [
@@ -713,7 +714,7 @@ export class StudentsService {
           .find(academicFilter, 'studentId gpa academicWarnings')
           .lean(),
         countOnlineStudents(),
-        this.usersService.countActiveOnlineStaff(60),
+        this.usersService.countActiveOnlineStaff(),
       ]);
 
       const gpaMap = new Map<string, number>(
@@ -906,7 +907,7 @@ export class StudentsService {
           },
         ]),
         countOnlineStudents(),
-        this.usersService.countActiveOnlineStaff(60),
+        this.usersService.countActiveOnlineStaff(),
       ]);
 
     let total = 0;
@@ -1082,29 +1083,18 @@ export class StudentsService {
     return result;
   }
 
-  async getActiveSessions(windowMinutes = 60) {
-    const threshold = new Date(Date.now() - windowMinutes * 60 * 1000);
-    const onlineThreshold = new Date(Date.now() - 7 * 60 * 1000);
-
-    const activeUsers = (await this.usersService.getActiveUsersForSessions(
-      threshold,
-    )) as unknown as Array<{
-      _id: Types.ObjectId;
-      name: string;
-      role: string;
-      staffType?: string;
-      userCode?: string;
-      studentCode?: string;
-      email?: string;
-      lastLoginAt?: Date;
-      sessionStartedAt?: Date;
-      lastActiveAt?: Date;
-      lastAction?: string;
-      lastActionAr?: string;
-      lastActionRoute?: string;
-      sessionDevice?: string;
-      avatarUrl?: string;
-    }>;
+  async getActiveSessions(query: ActiveSessionsQuery) {
+    const {
+      summary,
+      windowMinutes,
+      items: activeUsers,
+      nextCursor,
+    } = await this.usersService.getActiveUsersForSessions(
+      query,
+      this.studentProfileModel.collection.name,
+    );
+    if (!activeUsers.length)
+      return { ...summary, summary, windowMinutes, nextCursor, items: [] };
 
     const studentCodes = activeUsers
       .map((u) => u.studentCode)
@@ -1138,8 +1128,7 @@ export class StudentsService {
       const lastActive = u.lastActiveAt || u.lastLoginAt || new Date();
       const sessionStart = u.sessionStartedAt || u.lastLoginAt || lastActive;
       const loginTime = u.lastLoginAt || sessionStart;
-      const isOnline =
-        new Date(lastActive).getTime() >= onlineThreshold.getTime();
+      const isOnline = u.isOnline;
       const rawDurationMinutes = Math.round(
         (new Date(lastActive).getTime() - new Date(sessionStart).getTime()) /
           (60 * 1000),
@@ -1195,17 +1184,11 @@ export class StudentsService {
       };
     });
 
-    const students = items.filter((i) => i.role === 'student');
-    const staffMembers = items.filter((i) => i.role !== 'student');
-
     return {
       windowMinutes,
-      totalActive: items.length,
-      onlineNow: items.filter((i) => i.isOnline).length,
-      onlineStudents: students.filter((i) => i.isOnline).length,
-      totalStudents: students.length,
-      onlineStaff: staffMembers.filter((i) => i.isOnline).length,
-      totalStaff: staffMembers.length,
+      ...summary,
+      summary,
+      nextCursor,
       items,
     };
   }

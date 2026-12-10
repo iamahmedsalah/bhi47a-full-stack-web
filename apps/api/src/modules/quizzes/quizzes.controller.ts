@@ -37,6 +37,8 @@ import {
   SaveQuizDraftDto,
   ExitQuizAttemptDto,
   QuizAttemptClientDto,
+  StartQuizAttemptDto,
+  DeleteQuizDto,
 } from './dto/quiz.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -118,7 +120,7 @@ export class QuizzesController {
   async startQuiz(
     @Param('id') quizId: string,
     @CurrentUser('_id') studentUserId: string,
-    @Body() dto: QuizAttemptClientDto,
+    @Body() dto: StartQuizAttemptDto,
     @Headers('user-agent') userAgent?: string,
   ) {
     return this.quizzesService.startQuizAttempt(
@@ -126,6 +128,7 @@ export class QuizzesController {
       studentUserId,
       dto?.clientId,
       userAgent,
+      dto?.attemptProtocol,
     );
   }
 
@@ -332,6 +335,17 @@ export class QuizzesController {
     );
   }
 
+  @Get('admin/quizzes/:id/deletion-summary')
+  @Roles('admin', 'staff')
+  @RequirePermissions(PERMISSIONS.QUIZZES_WRITE)
+  @Header('Cache-Control', 'private, no-store')
+  deletionSummary(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.quizzesService.deletionSummary(id, user);
+  }
+
   @Delete('admin/quizzes/:id')
   @Roles('admin', 'staff')
   @RequirePermissions(PERMISSIONS.QUIZZES_WRITE)
@@ -339,8 +353,9 @@ export class QuizzesController {
   async remove(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
+    @Query() confirmation: DeleteQuizDto,
   ) {
-    return this.quizzesService.remove(id, user);
+    return this.quizzesService.remove(id, user, confirmation);
   }
 
   @Get('admin/quizzes/:id/submissions')
@@ -352,6 +367,17 @@ export class QuizzesController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<unknown[]> {
     return this.quizzesService.getSubmissions(id, user);
+  }
+
+  @Get('admin/quizzes/:id/attempt-summary')
+  @Roles('admin', 'staff')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions(PERMISSIONS.QUIZZES_SUBMISSIONS_READ)
+  attemptSummary(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.quizzesService.getAttemptSummary(id, user);
   }
 
   @Get('admin/quizzes/:id/analytics')

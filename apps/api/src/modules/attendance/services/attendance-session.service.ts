@@ -343,23 +343,23 @@ export class AttendanceSessionService {
       currentStatus = 'EXPIRED';
     }
 
-    // Aggregate counts
-    const [presentCount, lateCount, excusedCount, totalCheckedIn] =
-      await Promise.all([
-        this.recordModel.countDocuments({ sessionId, status: 'present' }),
-        this.recordModel.countDocuments({ sessionId, status: 'late' }),
-        this.recordModel.countDocuments({ sessionId, status: 'excused' }),
-        this.recordModel.countDocuments({ sessionId }),
-      ]);
+    const counts = await this.recordModel.aggregate<{
+      _id: string;
+      count: number;
+    }>([
+      { $match: { sessionId: session._id } },
+      { $group: { _id: '$status', count: { $sum: 1 } } },
+    ]);
+    const byStatus = new Map(counts.map(({ _id, count }) => [_id, count]));
 
     return {
       ...session,
       status: currentStatus,
       stats: {
-        totalCheckedIn,
-        presentCount,
-        lateCount,
-        excusedCount,
+        totalCheckedIn: counts.reduce((total, { count }) => total + count, 0),
+        presentCount: byStatus.get('present') ?? 0,
+        lateCount: byStatus.get('late') ?? 0,
+        excusedCount: byStatus.get('excused') ?? 0,
       },
     };
   }

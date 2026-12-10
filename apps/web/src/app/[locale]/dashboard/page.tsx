@@ -196,7 +196,7 @@ export default function StudentDashboard() {
   // 8. Quizzes Query (detecting open quizzes)
   const quizzesQuery = useQuery({
     queryKey: ["student-online-quizzes"],
-    queryFn: getStudentQuizzesWithTiming,
+    queryFn: ({ signal }) => getStudentQuizzesWithTiming(signal),
     staleTime: 60 * 1000,
     refetchInterval: (query) => query.state.data?.quizzes.length ? 60_000 : 120_000,
     refetchIntervalInBackground: false,

@@ -74,12 +74,14 @@ describe('QuizzesService Unit Tests', () => {
         const exitCount = attempt.exitCount + 1;
         const [force, intent] = update[1].$set.finalization.$cond;
         const answers =
-          update[0].$set.draftAnswers?.$literal ?? attempt.draftAnswers ?? [];
+          update[0].$set.draftAnswers?.$cond?.[1]?.$literal ??
+          attempt.draftAnswers ??
+          [];
         return {
           ...attempt,
           exitCount,
           finalization:
-            force === true || exitCount >= 2
+            force === true || exitCount >= (force.$gte?.[1] ?? 2)
               ? { ...intent, answers }
               : undefined,
         };
@@ -105,19 +107,37 @@ describe('QuizzesService Unit Tests', () => {
       .mockResolvedValue({ acknowledged: true });
     mockAttemptModel.create = jest.fn();
     mockAttemptModel.find = jest.fn();
+    mockAttemptModel.exists = jest.fn().mockResolvedValue(null);
     mockCourseModel.findById = jest.fn();
-    mockCourseModel.find = jest.fn();
+    mockCourseModel.find = jest.fn().mockReturnValue({
+      select: () => ({
+        lean: () => Promise.resolve([{ _id: new Types.ObjectId(courseId) }]),
+      }),
+    });
     mockQuizModel.findById = jest.fn();
     mockQuizModel.exists = jest.fn();
     mockQuizModel.find = jest.fn();
     mockQuizModel.countDocuments = jest.fn();
     mockQuizModel.findByIdAndUpdate = jest.fn();
     mockQuizModel.findByIdAndDelete = jest.fn();
+    mockQuizModel.db = {
+      transaction: (work: (session: object) => Promise<unknown>) => work({}),
+    };
+    mockQuizModel.updateOne = jest.fn().mockResolvedValue({ matchedCount: 1 });
     mockSubmissionModel.findOne = jest.fn();
     mockSubmissionModel.find = jest.fn();
+    mockSubmissionModel.exists = jest.fn().mockResolvedValue(null);
     mockSubmissionModel.create = jest.fn();
     mockSubmissionModel.aggregate = jest.fn();
-    mockRegistrationModel.find = jest.fn();
+    mockRegistrationModel.find = jest.fn().mockReturnValue({
+      select: () => ({
+        sort: () => ({
+          limit: () => ({
+            lean: () => Promise.resolve([{ courses: ['TEST1'] }]),
+          }),
+        }),
+      }),
+    });
     mockStudentProfileModel.findOne = jest.fn().mockReturnValue({
       select: jest.fn().mockReturnValue({
         lean: jest.fn().mockResolvedValue(null),

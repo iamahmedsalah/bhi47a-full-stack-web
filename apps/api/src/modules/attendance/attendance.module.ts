@@ -62,6 +62,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     AttendanceSessionAccessGuard,
   ],
   exports: [
+    AttendanceSessionAccessGuard,
     AttendanceService,
     AttendanceSessionService,
     AttendanceTokenService,

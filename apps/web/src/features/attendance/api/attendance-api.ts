@@ -244,9 +244,10 @@ export const attendanceApi = {
   },
 
   // Get session details & stats
-  async getSessionDetails(sessionId: string): Promise<AttendanceSessionDto> {
+  async getSessionDetails(sessionId: string, signal?: AbortSignal): Promise<AttendanceSessionDto> {
     const res = await api.get<AttendanceSessionDto>(
       `/attendance/sessions/${sessionId}`,
+      { signal },
     );
     return res.data;
   },
@@ -276,10 +277,11 @@ export const attendanceApi = {
       page?: number;
       limit?: number;
     },
+    signal?: AbortSignal,
   ): Promise<PaginatedRecordsResponse> {
     const res = await api.get<PaginatedRecordsResponse>(
       `/attendance/sessions/${sessionId}/records`,
-      { params },
+      { params, signal },
     );
     return res.data;
   },

@@ -12,6 +12,7 @@ import {
 
 export const sessionDigest = (value: string) =>
   createHash('sha256').update(value).digest('hex');
+export const PRESENCE_WINDOW_MS = 75_000;
 export interface SessionClaims {
   sub: string;
   tokenVersion?: number;
@@ -29,6 +30,7 @@ export interface AuthSessionRecord {
   createdAt: Date;
   lastAuthenticatedAt?: Date;
   lastActivityAt?: Date;
+  lastVisibleAt?: Date;
   idleExpiresAt?: Date;
   revokedAt?: Date;
   ip?: string;
@@ -54,6 +56,7 @@ export const AuthSessionSchema = new Schema<AuthSessionRecord>(
     createdAt: { type: Date, default: Date.now },
     lastAuthenticatedAt: Date,
     lastActivityAt: Date,
+    lastVisibleAt: Date,
     idleExpiresAt: Date,
     revokedAt: Date,
     ip: String,
@@ -73,6 +76,7 @@ export const AuthSessionSchema = new Schema<AuthSessionRecord>(
   { collection: 'auth_sessions', versionKey: false },
 );
 AuthSessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+AuthSessionSchema.index({ lastVisibleAt: -1 }, { sparse: true });
 
 @Injectable()
 export class AuthSessionStore {
@@ -301,6 +305,30 @@ export class AuthSessionStore {
       absoluteExpiresAt: absoluteExpiresAt.toISOString(),
       idleTimeoutSeconds: Math.floor(idleTimeoutMs / 1000),
     };
+  }
+
+  async recordPresence(claims: SessionClaims, raw: string) {
+    if (!claims.sid) return false;
+    const now = new Date();
+    const previous = await this.records
+      .findOneAndUpdate(
+        {
+          _id: this.key(claims, raw),
+          userId: claims.sub,
+          tokenVersion: claims.tokenVersion ?? 0,
+          revokedAt: null,
+          expiresAt: { $gt: now },
+          $or: [{ idleExpiresAt: null }, { idleExpiresAt: { $gt: now } }],
+        },
+        { $max: { lastVisibleAt: now } },
+        { returnDocument: 'before', projection: { lastVisibleAt: 1 } },
+      )
+      .lean();
+    return Boolean(
+      previous &&
+      (!previous.lastVisibleAt ||
+        now.getTime() - previous.lastVisibleAt.getTime() >= PRESENCE_WINDOW_MS),
+    );
   }
   async revoke(claims: SessionClaims, raw: string) {
     await this.records.updateOne(

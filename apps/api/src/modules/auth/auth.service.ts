@@ -93,6 +93,10 @@ export class AuthService {
     return this.sessionService.touchSession(token);
   }
 
+  recordPresence(token: string) {
+    return this.sessionService.recordPresence(token);
+  }
+
   getSessionTiming(token?: string) {
     return this.sessionService.getSessionTiming(token);
   }

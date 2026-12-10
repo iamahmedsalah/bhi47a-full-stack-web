@@ -71,6 +71,12 @@ export class QuizAttempt {
   @Prop({ type: String })
   activeDevice?: QuizAttemptDevice;
 
+  @Prop({ type: Number })
+  draftRevision?: number;
+
+  @Prop({ type: Number })
+  strictExitLimit?: number;
+
   @Prop({ type: Number, default: 0 })
   exitCount!: number;
 

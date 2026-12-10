@@ -18,6 +18,10 @@ import { QuizImage } from '../schemas/quiz-image.schema';
 
 const DERIVATIVE = 'c_limit,w_1280,q_auto,f_webp';
 
+export function quizImageDigest(buffer: Buffer) {
+  return `sha256:${createHash('sha256').update(buffer).digest('hex')}`;
+}
+
 export function quizImageFormat(buffer: Buffer) {
   if (buffer.length < 12) return undefined;
   if (buffer.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])))
@@ -205,6 +209,7 @@ export class QuizImageService {
             ? eager.height
             : asset.height,
         bytes: asset.bytes,
+        contentDigest: quizImageDigest(buffer),
       });
       return { imageId: String(id) };
     } catch (error) {
@@ -235,6 +240,73 @@ export class QuizImageService {
       throw new BadRequestException(
         'Question images must belong to the quiz course',
       );
+  }
+
+  async fingerprints(courseId: string, ids: string[]) {
+    if (!ids.length) return new Map<string, string>();
+    const images = await this.images
+      .find({
+        _id: { $in: [...new Set(ids)] },
+        courseId,
+        deleting: false,
+      })
+      .select('contentDigest deliveryPath publicId bytes')
+      .lean();
+    const result = new Map<string, string>();
+    for (const item of images) {
+      const id = String(item._id);
+      let digest = item.contentDigest;
+      if (!digest) {
+        digest = await this.readOriginalDigest(item).catch(() => undefined);
+        if (digest) {
+          await this.images.updateOne(
+            {
+              _id: item._id,
+              courseId,
+              deleting: false,
+              contentDigest: { $exists: false },
+            },
+            { $set: { contentDigest: digest } },
+          );
+        }
+      }
+      if (digest) result.set(id, digest);
+    }
+    return result;
+  }
+
+  private async readOriginalDigest(
+    image: Pick<QuizImage, 'publicId' | 'deliveryPath' | 'bytes'>,
+  ) {
+    const version = image.deliveryPath.match(/\/v(\d+)\//)?.[1];
+    if (
+      !version ||
+      image.bytes > MAX_QUIZ_IMAGE_BYTES ||
+      !/^quiz_questions\/[\da-f]{24}\/[\da-f]{24}$/i.test(image.publicId)
+    )
+      return undefined;
+    const { cloud, secret } = this.credentials();
+    const url = `https://res.cloudinary.com${this.signDeliveryPath(cloud, secret, `v${version}/${image.publicId}`)}`;
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(5_000),
+      redirect: 'error',
+    });
+    if (!response.ok || !response.body) return undefined;
+    const reader = response.body.getReader();
+    const hash = createHash('sha256');
+    let size = 0;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_QUIZ_IMAGE_BYTES) return undefined;
+        hash.update(value);
+      }
+      return size === image.bytes ? `sha256:${hash.digest('hex')}` : undefined;
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
   }
 
   async open(courseId: string, imageId: string) {

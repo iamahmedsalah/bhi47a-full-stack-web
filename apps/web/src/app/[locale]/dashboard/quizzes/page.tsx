@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslations, useLocale } from 'next-intl';
 import api, { getApiErrorDetails, getApiErrorMessage } from '@/lib/api';
 import { useQuizReleaseRefresh } from '@/features/quizzes/use-quiz-release-refresh';
+import { useRealtime } from '@/hooks/use-realtime';
 import { ProtectedQuestionImage } from '@/features/quizzes/components/protected-question-image';
 import { QuizQuestionCard } from '@/features/quizzes/components/quiz-question-card';
 import { QuizRetryState } from '@/features/quizzes/components/quiz-retry-state';
@@ -352,6 +353,8 @@ function TakeQuizModal({
     refetchOnReconnect: 'always',
   });
   const status = attemptStatusQuery.data;
+  const awaitingReceipt = status?.state === 'finalizing' ||
+    status?.attemptStatus === 'submitted' || status?.attemptStatus === 'terminated_by_exit';
   const moved = hasMoved || status?.state === 'moved';
   const movedDevice = quizDevices[status?.activeDevice ?? 'unknown'];
   const MovedDeviceIcon = movedDevice.icon;
@@ -365,12 +368,16 @@ function TakeQuizModal({
     (Number.isFinite(startTime) && Number.isFinite(startExpiry)
       ? startExpiry - startTime
       : attemptData.remainingSeconds * 1000);
-  const deadline = status?.state === 'closed' ? status.receivedAt :
+  const deadline = status?.state === 'closed' || status?.state === 'finalizing' ? status.receivedAt :
     status && Number.isFinite(statusTime) && Number.isFinite(statusExpiry)
       ? status.receivedAt + statusExpiry - statusTime
       : startDeadline;
 
   const selectedAnswersRef = React.useRef(selectedAnswers);
+  const draftRevisionRef = React.useRef(0);
+  useEffect(() => {
+    draftRevisionRef.current = attemptData?.draftRevision ?? 0;
+  }, [attemptData]);
   useEffect(() => {
     selectedAnswersRef.current = selectedAnswers;
   }, [selectedAnswers]);
@@ -445,7 +452,7 @@ function TakeQuizModal({
         await draftInFlightRef.current;
         continue;
       }
-      const pending = saveQuizDraft(quizId, answers, clientId).then((ack) => {
+      const pending = saveQuizDraft(quizId, answers, clientId, draftRevisionRef.current).then((ack) => {
         if (!ack.success) throw new Error('Quiz draft was not saved');
         lastSavedHashRef.current = hash;
       });
@@ -462,12 +469,11 @@ function TakeQuizModal({
     (questionId: string, optIndex: number) => {
       if (submittingRef.current || submittedRef.current || moved || timeExpired ||
         (deadline !== undefined && performance.now() >= deadline)) return;
-      setSelectedAnswers((prev) => {
-        if (prev[questionId] === optIndex) return prev;
-        const next = { ...prev, [questionId]: optIndex };
-        selectedAnswersRef.current = next;
-        return next;
-      });
+      if (selectedAnswersRef.current[questionId] === optIndex) return;
+      const next = { ...selectedAnswersRef.current, [questionId]: optIndex };
+      selectedAnswersRef.current = next;
+      draftRevisionRef.current += 1;
+      setSelectedAnswers(next);
 
       if (!quizId) return;
 
@@ -484,7 +490,7 @@ function TakeQuizModal({
     [quizId, flushQuizDraft, moved, timeExpired, deadline],
   );
 
-  const performSubmit = async (automatic = false) => {
+  const performSubmit = async (automatic = false, exitReason?: string) => {
     if (!quiz || !quizId || moved || submittingRef.current || submittedRef.current) return;
     submittingRef.current = true;
     if (draftSaveTimeoutRef.current) clearTimeout(draftSaveTimeoutRef.current);
@@ -501,11 +507,18 @@ function TakeQuizModal({
           currentAnswers[q.id] !== undefined ? currentAnswers[q.id] : -1,
       }));
 
-      const payload = { clientId, startedAt: attemptData?.startedAt, answers: answersPayload };
+      const payload = { clientId, draftRevision: draftRevisionRef.current, startedAt: attemptData?.startedAt, answers: answersPayload };
       const readReceipt = () => getMyQuizSubmission(quizId, recovery.signal).catch(() => null);
+      const send = async () => {
+        if (!exitReason) return submitQuiz(quizId, payload);
+        const result = await recordQuizExit(quizId, answersPayload, exitReason, clientId, payload.draftRevision);
+        const receipt = result.submission ?? await readReceipt();
+        if (receipt) return receipt;
+        throw new Error(isAr ? 'جاري تأكيد التسليم' : 'Confirming submission');
+      };
       let res: SubmitQuizResult | null;
       try {
-        res = await submitQuiz(quizId, payload);
+        res = await send();
       } catch (error) {
         const { statusCode, code } = getApiErrorDetails(error);
         if (code === 'QUIZ_ATTEMPT_MOVED') {
@@ -518,7 +531,7 @@ function TakeQuizModal({
         res = await readReceipt();
         if (recovery.signal.aborted) return;
         // One retry with the identical payload lets the API finish a captured attempt.
-        if (!res && uncertain) res = await submitQuiz(quizId, payload).catch(() => null);
+        if (!res && uncertain) res = await send().catch(() => null);
         const delays = automatic ? [2_000, 4_000, 8_000, 12_000, 16_000, 20_000] : [750, 1_750];
         for (const [index, delay] of delays.entries()) {
           if (res) break;
@@ -526,7 +539,7 @@ function TakeQuizModal({
           if (recovery.signal.aborted) return;
           res = await readReceipt();
           if (!res && automatic && index === 3 && !recovery.signal.aborted)
-            res = await submitQuiz(quizId, payload).catch(() => null);
+            res = await send().catch(() => null);
         }
         if (!res) throw error;
       }
@@ -554,59 +567,68 @@ function TakeQuizModal({
 
   const handleAutoSubmit = async () => {
     if (!quiz || moved || submissionResult || terminatedByExit) return;
-    setTimeExpired(true);
+    if (!awaitingReceipt) setTimeExpired(true);
     if (isSubmitting) return;
-    toast.warning(
-      isAr
-        ? 'انتهى الوقت المحدد للاختبار! جاري تسليم الإجابات تلقائياً...'
-        : 'Quiz time is up! Auto-submitting answers...',
-    );
+    if (status?.state !== 'closed' && status?.state !== 'finalizing')
+      toast.warning(
+        isAr
+          ? 'انتهى الوقت المحدد للاختبار! جاري تسليم الإجابات تلقائياً...'
+          : 'Quiz time is up! Auto-submitting answers...',
+      );
     await performSubmit(true);
   };
 
   const handleAutoSubmitRef = React.useRef(handleAutoSubmit);
+  const performSubmitRef = React.useRef(performSubmit);
   useEffect(() => {
     handleAutoSubmitRef.current = handleAutoSubmit;
+    performSubmitRef.current = performSubmit;
   });
+  useEffect(() => {
+    if (awaitingReceipt) void performSubmitRef.current(true);
+  }, [awaitingReceipt]);
 
   const hiddenGraceTimerRef = React.useRef<NodeJS.Timeout | null>(null);
-  const warningStrikeCountRef = React.useRef<number>(0);
   const mountCooldownRef = React.useRef<number>(0);
+  const firstExitEndsAttempt = attemptData?.strictExitLimit === 1;
 
   // Reset strike counts and cooldown when quiz opens
   useEffect(() => {
     if (open) {
       mountCooldownRef.current = Date.now();
-      warningStrikeCountRef.current = 0;
     }
   }, [open]);
 
   // Anti-Cheat: Visibility change, pagehide, and beforeunload
   useEffect(() => {
-    if (!open || submissionResult || terminatedByExit || moved || timeExpired || !quizId || !quiz) return;
+    if (!open || submissionResult || terminatedByExit || moved || timeExpired || awaitingReceipt || !quizId || !quiz) return;
 
+    let hiddenSince: number | undefined;
+    const answersForExit = () => Object.entries(selectedAnswersRef.current)
+      .filter(([, index]) => index >= 0)
+      .map(([questionId, selectedOptionIndex]) => ({ questionId, selectedOptionIndex }));
+    const endedCooldown = () => firstExitEndsAttempt || Date.now() - mountCooldownRef.current >= 8000;
+    const confirmBackgroundExit = () => {
+      hiddenSince = undefined;
+      if (navigator.onLine !== false) void performSubmitRef.current(false, 'visibilitychange');
+    };
     const handleVisibilityChange = () => {
-      // Ignore during initial 8s cooldown window to allow mobile browser UI, virtual keyboard, and viewport to settle
-      if (mountCooldownRef.current > 0 && Date.now() - mountCooldownRef.current < 8000) return;
-
       if (document.visibilityState === 'hidden') {
-        const currentAnswers = selectedAnswersRef.current;
-        const answersPayload = Object.entries(currentAnswers)
-          .filter(([, idx]) => typeof idx === 'number' && idx >= 0)
-          .map(([qId, idx]) => ({
-            questionId: qId,
-            selectedOptionIndex: idx,
-          }));
-
+        if (!endedCooldown()) return;
         if (!allowResume) {
           // Grace period: allow 6.0s for accidental notification dismissal / virtual keyboard / touch gesture
           if (hiddenGraceTimerRef.current) {
             clearTimeout(hiddenGraceTimerRef.current);
           }
+          hiddenSince = performance.now();
           hiddenGraceTimerRef.current = setTimeout(async () => {
             if (document.visibilityState !== 'hidden') return;
+            if (firstExitEndsAttempt) {
+              confirmBackgroundExit();
+              return;
+            }
             try {
-              const res = await recordQuizExit(quizId, answersPayload, 'visibilitychange');
+              const res = await recordQuizExit(quizId, answersForExit(), 'visibilitychange', clientId, draftRevisionRef.current);
               if (res.status === 'terminated_by_exit') {
                 setTerminatedByExit(true);
                 if (res.submission) {
@@ -617,8 +639,7 @@ function TakeQuizModal({
                     ? 'تم إنهاء الاختبار وتسليمه تلقائياً لتكرار مغادرة شاشة الاختبار (الوضع المشدد)'
                     : 'Quiz auto-submitted and terminated due to repeated window departures (Strict Anti-Cheat)',
                 );
-              } else {
-                warningStrikeCountRef.current += 1;
+              } else if (res.status === 'warning') {
                 toast.warning(
                   isAr
                     ? '⚠️ تحذير مكافحة الغش: تم رصد مغادرة شاشة الاختبار! يرجى البقاء داخل نافذة الاختبار، حيث سيتم إنهاء الاختبار وتسليمه فوراً عند تكرار المغادرة.'
@@ -632,7 +653,7 @@ function TakeQuizModal({
           }, 6000);
         } else {
           // Flexible Resume Mode: Silently persist draft answers without warning or termination
-          void recordQuizExit(quizId, answersPayload, 'visibilitychange', clientId).catch(() => {});
+          void recordQuizExit(quizId, answersForExit(), 'visibilitychange', clientId, draftRevisionRef.current).catch(() => {});
         }
       } else if (document.visibilityState === 'visible') {
         // User returned within grace period -> cancel any pending termination
@@ -640,39 +661,18 @@ function TakeQuizModal({
           clearTimeout(hiddenGraceTimerRef.current);
           hiddenGraceTimerRef.current = null;
         }
+        if (firstExitEndsAttempt && hiddenSince !== undefined && performance.now() - hiddenSince >= 6000)
+          confirmBackgroundExit();
+        hiddenSince = undefined;
       }
     };
 
     const handlePageHide = () => {
-      if (mountCooldownRef.current > 0 && Date.now() - mountCooldownRef.current < 8000) return;
+      if (!endedCooldown() || submittedRef.current) return;
       if (hiddenGraceTimerRef.current) {
         clearTimeout(hiddenGraceTimerRef.current);
       }
-      const currentAnswers = selectedAnswersRef.current;
-      const answersPayload = Object.entries(currentAnswers)
-        .filter(([, idx]) => typeof idx === 'number' && idx >= 0)
-        .map(([qId, idx]) => ({
-          questionId: qId,
-          selectedOptionIndex: idx,
-        }));
-
-      if (!allowResume && warningStrikeCountRef.current >= 2) {
-        if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
-          try {
-            const blob = new Blob(
-              [JSON.stringify({ answers: answersPayload, reason: 'force_terminate' })],
-              { type: 'application/json' },
-            );
-            navigator.sendBeacon(`/api/quizzes/${quizId}/exit`, blob);
-            return;
-          } catch {
-            // Fallback
-          }
-        }
-        void recordQuizExit(quizId, answersPayload, 'force_terminate').catch(() => {});
-      } else {
-        void recordQuizExit(quizId, answersPayload, 'pagehide', clientId).catch(() => {});
-      }
+      void recordQuizExit(quizId, answersForExit(), 'pagehide', clientId, draftRevisionRef.current, true).catch(() => {});
     };
 
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -694,7 +694,7 @@ function TakeQuizModal({
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, [open, submissionResult, terminatedByExit, quizId, allowResume, quiz, isAr, clientId, moved, timeExpired]);
+  }, [open, submissionResult, terminatedByExit, quizId, allowResume, quiz, isAr, clientId, moved, timeExpired, awaitingReceipt, firstExitEndsAttempt]);
 
   const questionsCount = quiz?.questions?.length || 0;
   const answeredCount = useMemo(() => {
@@ -710,6 +710,7 @@ function TakeQuizModal({
       terminatedByExit ||
       moved ||
       timeExpired ||
+      awaitingReceipt ||
       attemptQuery.isError ||
       !attemptData?.quiz
     ) {
@@ -758,7 +759,7 @@ function TakeQuizModal({
 
   const handleConfirmExit = async () => {
     setShowExitConfirm(false);
-    await performSubmit();
+    await performSubmit(false, firstExitEndsAttempt ? 'confirmed_exit' : undefined);
     if (!submittedRef.current) return;
     queryClient.removeQueries({ queryKey: ['start-quiz-attempt', quizId] });
     setSubmissionResult(null);
@@ -771,7 +772,7 @@ function TakeQuizModal({
       {/* Exit Confirmation Dialog - strictly rendered for Strict Mode (!allowResume) */}
       {!allowResume && (
         <ConfirmDialog
-          open={showExitConfirm && !timeExpired}
+          open={showExitConfirm && !timeExpired && !awaitingReceipt}
           onOpenChange={setShowExitConfirm}
           title={isAr ? 'تأكيد مغادرة الاختبار والتسليم الفوري' : 'Confirm Quiz Exit & Submission'}
           description={
@@ -796,6 +797,7 @@ function TakeQuizModal({
               !submissionResult &&
               !terminatedByExit &&
               !timeExpired &&
+              !awaitingReceipt &&
               !attemptQuery.isError &&
               attemptData?.quiz &&
               !allowResume
@@ -813,6 +815,7 @@ function TakeQuizModal({
               !submissionResult &&
               !terminatedByExit &&
               !timeExpired &&
+              !awaitingReceipt &&
               !attemptQuery.isError &&
               attemptData?.quiz &&
               !allowResume
@@ -966,10 +969,12 @@ function TakeQuizModal({
             </p>
             <Button onClick={() => void handleClose()}>{isAr ? 'إغلاق' : 'Close'}</Button>
           </div>
-        ) : timeExpired ? (
+        ) : timeExpired || awaitingReceipt ? (
           <div className="mx-auto flex max-w-sm flex-col items-center gap-4 py-8 text-center" dir={isAr ? 'rtl' : 'ltr'}>
             <Clock className="size-10 text-primary" aria-hidden />
-            <DialogTitle>{isAr ? 'انتهى وقت المحاولة' : 'Your attempt time has ended'}</DialogTitle>
+            <DialogTitle>{awaitingReceipt
+              ? (isAr ? 'جاري تأكيد التسليم' : 'Confirming submission')
+              : (isAr ? 'انتهى وقت المحاولة' : 'Your attempt time has ended')}</DialogTitle>
             {submissionError ? (
               <p role="alert" className="text-sm text-destructive">{submissionError}</p>
             ) : (
@@ -1136,7 +1141,9 @@ function TakeQuizModal({
                 className="bg-primary text-white hover:bg-primary-hover rounded-squircle font-semibold text-xs gap-1.5"
               >
                 {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                <span>{submissionError ? (isAr ? 'إعادة محاولة التسليم' : 'Retry submission') : (isAr ? 'تسليم الاختبار الآن' : 'Submit Quiz Now')}</span>
+                <span>{isSubmitting
+                  ? (isAr ? 'جاري تأكيد التسليم' : 'Confirming submission')
+                  : submissionError ? (isAr ? 'إعادة محاولة التسليم' : 'Retry submission') : (isAr ? 'تسليم الاختبار الآن' : 'Submit Quiz Now')}</span>
               </Button>
             </DialogFooter>
           </div>
@@ -1699,6 +1706,12 @@ function StudentQuizResultModal({
 }
 
 /* ─── Main Student Quizzes Page ────────────────────────── */
+function canOpenQuiz(quiz: StudentQuizViewItem) {
+  return quiz.isOpen && !quiz.isSubmitted && !quiz.isFinalizing &&
+    (!quiz.attemptStatus || (quiz.attemptStatus === 'in_progress' &&
+      (quiz.canResumeAttempt ?? quiz.allowResume !== false)));
+}
+
 export default function StudentQuizzesPage() {
   const t = useTranslations('studentPortal');
   const tCommon = useTranslations('common');
@@ -1715,12 +1728,19 @@ export default function StudentQuizzesPage() {
   const [resultModalQuizId, setResultModalQuizId] = useState<string | null>(null);
   const tRelease = useTranslations('quizRelease');
 
+  const watchQuizList = activeTab === 'online' && !takingQuizId;
+  const onlineQuizKey = ['student-online-quizzes'] as const;
+  const connected = useRealtime(watchQuizList ? 'student-quizzes' : null, () => {
+    void queryClient.invalidateQueries({ queryKey: onlineQuizKey, exact: true });
+  }, 2_000);
+
   // 1. Fetch Online Quizzes from Quizzes module
   const onlineQuizzesQuery = useQuery({
-    queryKey: ['student-online-quizzes'],
-    queryFn: () => getStudentQuizzesWithTiming(),
+    queryKey: onlineQuizKey,
+    queryFn: ({ signal }) => getStudentQuizzesWithTiming(signal),
     refetchOnWindowFocus: 'always',
     refetchOnReconnect: 'always',
+    refetchInterval: watchQuizList ? (connected ? 60_000 : 30_000) : false,
   });
 
   // 2. Fetch past uploaded excel quiz scores
@@ -1738,10 +1758,11 @@ export default function StudentQuizzesPage() {
   const onlineQuizzes = useMemo(() => (studentSnapshot?.quizzes ?? []).map((quiz) => {
     const windowEnded = quiz.isEnded || Date.parse(quiz.endsAt ?? '') <= lastBoundaryTime;
     const attemptEnded = quiz.attemptStatus === 'in_progress' && Date.parse(quiz.attemptExpiresAt ?? '') <= lastBoundaryTime;
-    if (!windowEnded && !attemptEnded) return quiz;
+    const isOpen = !windowEnded && (quiz.isOpen || Date.parse(quiz.startsAt ?? '') <= lastBoundaryTime);
+    if (quiz.isOpen === isOpen && quiz.isEnded === windowEnded && !attemptEnded) return quiz;
     return {
       ...quiz,
-      isOpen: quiz.isOpen && !windowEnded,
+      isOpen,
       isEnded: windowEnded,
       attemptStatus: attemptEnded ? 'timed_out' as const : quiz.attemptStatus,
     };
@@ -1840,8 +1861,7 @@ export default function StudentQuizzesPage() {
     }, [combinedCourses]);
 
   const activeOpenQuizzesCount = useMemo(() => {
-    return onlineQuizzes.filter((q) => q.isOpen && !q.isSubmitted &&
-      (!q.attemptStatus || (q.attemptStatus === 'in_progress' && q.allowResume !== false))).length;
+    return onlineQuizzes.filter(canOpenQuiz).length;
   }, [onlineQuizzes]);
 
   return (
@@ -1920,11 +1940,10 @@ export default function StudentQuizzesPage() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {visibleQuizzes.map((quiz) => {
-                const isStrictLocked = quiz.attemptStatus === 'in_progress' && quiz.allowResume === false;
-                const isTerminated = quiz.attemptStatus === 'terminated_by_exit' || isStrictLocked;
+                const isTerminated = quiz.attemptStatus === 'terminated_by_exit';
                 const isInProgress = quiz.attemptStatus === 'in_progress';
                 const isTimedOut = quiz.attemptStatus === 'timed_out';
-                const canTake = quiz.isOpen && !quiz.isSubmitted && (!quiz.attemptStatus || (isInProgress && quiz.allowResume !== false));
+                const canTake = canOpenQuiz(quiz);
 
                 return (
                   <motion.div
@@ -1945,15 +1964,17 @@ export default function StudentQuizzesPage() {
                               <CheckCircle2 className="h-3 w-3" />
                               <span>{isAr ? 'تم التسليم' : 'Submitted'}</span>
                             </span>
+                          ) : quiz.isFinalizing ? (
+                            <span className="text-xs text-muted-foreground">{isAr ? 'جاري تأكيد التسليم' : 'Confirming submission'}</span>
                           ) : isTerminated ? (
                             <span className="inline-flex items-center gap-1 rounded-squircle border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-xs font-bold text-rose-400">
                               <AlertTriangle className="h-3 w-3" />
                               <span>{isAr ? 'ملغى (خروج)' : 'Terminated'}</span>
                             </span>
-                          ) : isInProgress && quiz.allowResume !== false ? (
+                          ) : isInProgress ? (
                             <span className="inline-flex items-center gap-1.5 rounded-squircle border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-xs font-bold text-cyan-400">
                               <span className="h-2 w-2 rounded-full bg-cyan-400 animate-pulse" />
-                              <span>{isAr ? 'جارٍ وقابل للاستئناف' : 'In Progress (Resumable)'}</span>
+                              <span>{isAr ? 'المحاولة جارية' : 'Attempt in Progress'}</span>
                             </span>
                           ) : quiz.isOpen ? (
                             <span className="inline-flex items-center gap-1.5 rounded-squircle border border-teal-500/30 bg-teal-500/10 px-2.5 py-0.5 text-xs font-bold text-teal-400">
@@ -2105,6 +2126,8 @@ export default function StudentQuizzesPage() {
                               )}
                             </div>
                           )
+                        ) : quiz.isFinalizing ? (
+                          <span className="text-center text-xs text-muted-foreground">{isAr ? 'جاري تأكيد التسليم' : 'Confirming submission'}</span>
                         ) : isTerminated ? (
                           <>
                             <div className="flex flex-col items-center justify-center w-full py-1 text-center space-y-1">
@@ -2138,12 +2161,12 @@ export default function StudentQuizzesPage() {
                           <Button
                             onClick={() => setConfirmStartQuiz(quiz)}
                             className={`w-full font-bold text-white rounded-squircle gap-2 shadow-lg ${
-                              isInProgress && quiz.allowResume !== false
+                              isInProgress
                                 ? 'bg-cyan-600 hover:bg-cyan-500 shadow-cyan-600/20'
                                 : 'bg-primary hover:bg-primary-hover shadow-primary/20'
                             }`}
                           >
-                            {isInProgress && quiz.allowResume !== false ? (
+                            {isInProgress ? (
                               <>
                                 <RotateCcw className="h-4 w-4" />
                                 <span>{isAr ? 'استئناف الاختبار الجاري' : 'Resume Quiz in Progress'}</span>
@@ -2515,8 +2538,7 @@ export default function StudentQuizzesPage() {
       <QuizStartInstructionDialog
         quiz={confirmStartQuiz}
         open={Boolean(confirmStartQuiz && visibleQuizzes.some((quiz) =>
-          quiz._id === confirmStartQuiz._id && quiz.isOpen && !quiz.isSubmitted &&
-          (!quiz.attemptStatus || (quiz.attemptStatus === 'in_progress' && quiz.allowResume !== false))))}
+          quiz._id === confirmStartQuiz._id && canOpenQuiz(quiz)))}
         onOpenChange={(op) => !op && setConfirmStartQuiz(null)}
         onConfirmStart={() => {
           if (confirmStartQuiz) {

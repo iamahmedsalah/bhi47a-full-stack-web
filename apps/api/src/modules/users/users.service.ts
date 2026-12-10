@@ -13,6 +13,13 @@ import {
 } from '../../security/password-hasher';
 import type { Role } from '@student-portal/shared';
 import {
+  activeSessionsCursor,
+  buildActiveSessionsQuery,
+  visibleUserCountQuery,
+  type ActiveSessionsQuery,
+  type PresenceSummary,
+} from './active-sessions.query';
+import {
   invalidateRequestRead,
   reuseRequestRead,
 } from '../../core/metrics/request-query-context';
@@ -84,38 +91,23 @@ export class UsersService {
       .lean()) as unknown as UserDocument | null;
   }
 
-  async countActiveOnlineStudents(
-    windowMinutes = 60,
-    studentIds?: Types.ObjectId[],
-  ): Promise<number> {
-    const threshold = new Date(Date.now() - windowMinutes * 60 * 1000);
-    return this.userModel.countDocuments({
-      ...(studentIds ? { _id: { $in: studentIds } } : {}),
-      role: 'student',
-      isActive: true,
-      lastActiveAt: { $gte: threshold },
-      $expr: {
-        $or: [
-          { $eq: [{ $ifNull: ['$lastLogoutAt', null] }, null] },
-          { $gt: ['$lastActiveAt', '$lastLogoutAt'] },
-        ],
-      },
-    });
+  countActiveOnlineStudents(studentIds?: Types.ObjectId[]): Promise<number> {
+    return this.countVisibleUsers(['student'], studentIds);
   }
 
-  async countActiveOnlineStaff(windowMinutes = 60): Promise<number> {
-    const threshold = new Date(Date.now() - windowMinutes * 60 * 1000);
-    return this.userModel.countDocuments({
-      role: { $in: ['staff', 'admin'] },
-      isActive: true,
-      lastActiveAt: { $gte: threshold },
-      $expr: {
-        $or: [
-          { $eq: [{ $ifNull: ['$lastLogoutAt', null] }, null] },
-          { $gt: ['$lastActiveAt', '$lastLogoutAt'] },
-        ],
-      },
-    });
+  countActiveOnlineStaff(): Promise<number> {
+    return this.countVisibleUsers(['staff', 'admin']);
+  }
+
+  private async countVisibleUsers(
+    roles: string[],
+    studentIds?: Types.ObjectId[],
+  ) {
+    if (studentIds?.length === 0) return 0;
+    const [row] = await this.userModel.aggregate<{ total: number }>(
+      visibleUserCountQuery(this.userModel.collection.name, roles, studentIds),
+    );
+    return row?.total ?? 0;
   }
 
   async findByIdentifier(identifier: string): Promise<UserDocument | null> {
@@ -695,24 +687,46 @@ export class UsersService {
     return this.userModel.findOne({ googleId: data.googleId.trim() });
   }
 
-  async getActiveUsersForSessions(threshold: Date) {
-    return this.userModel
-      .find({
-        isActive: true,
-        lastActiveAt: { $gte: threshold },
-        $expr: {
-          $or: [
-            { $eq: [{ $ifNull: ['$lastLogoutAt', null] }, null] },
-            { $gt: ['$lastActiveAt', '$lastLogoutAt'] },
-          ],
-        },
-      })
-      .select(
-        '_id name role staffType userCode studentCode email lastLoginAt sessionStartedAt lastActiveAt lastLogoutAt lastAction lastActionAr lastActionRoute sessionDevice avatarUrl',
-      )
-      .sort({ lastActiveAt: -1 })
-      .limit(200)
-      .lean();
+  async getActiveUsersForSessions(
+    query: ActiveSessionsQuery,
+    profileCollection: string,
+  ) {
+    const { pipeline, limit, windowMinutes } = buildActiveSessionsQuery(
+      query,
+      this.userModel.collection.name,
+      profileCollection,
+    );
+    const [result] = await this.userModel.aggregate<{
+      summary: PresenceSummary[];
+      items?: (Pick<
+        User,
+        | 'name'
+        | 'role'
+        | 'staffType'
+        | 'studentCode'
+        | 'email'
+        | 'lastLoginAt'
+        | 'sessionStartedAt'
+        | 'lastActiveAt'
+        | 'lastAction'
+        | 'lastActionAr'
+        | 'lastActionRoute'
+        | 'sessionDevice'
+      > & { _id: Types.ObjectId; sortAt: Date; isOnline: boolean })[];
+    }>(pipeline);
+    const summary = result?.summary[0] ?? {
+      totalActive: 0,
+      onlineNow: 0,
+      totalStudents: 0,
+      totalStaff: 0,
+      onlineStudents: 0,
+      onlineStaff: 0,
+    };
+    const rows = result?.items ?? [];
+    const items = rows.slice(0, limit);
+    const nextCursor =
+      rows.length > limit ? activeSessionsCursor(rows[limit - 1]) : null;
+    return { windowMinutes, summary, items, nextCursor };
   }
 
   /**

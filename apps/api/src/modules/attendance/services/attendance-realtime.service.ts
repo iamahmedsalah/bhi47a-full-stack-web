@@ -1,5 +1,6 @@
-import { Injectable, MessageEvent } from '@nestjs/common';
+import { Injectable, MessageEvent, Optional } from '@nestjs/common';
 import { Observable, Subject, defer, finalize, map } from 'rxjs';
+import { RealtimeBus } from '../../../core/realtime/realtime-bus.service';
 
 export interface AttendanceLiveEvent {
   type: 'CHECK_IN' | 'STATUS_CHANGE' | 'SESSION_CLOSED' | 'SESSION_EXPIRED';
@@ -40,6 +41,8 @@ export interface AttendanceLiveEvent {
 
 @Injectable()
 export class AttendanceRealtimeService {
+  constructor(@Optional() private readonly realtime?: RealtimeBus) {}
+
   private readonly sessionChannels = new Map<
     string,
     { events: Subject<AttendanceLiveEvent>; viewers: number }
@@ -77,12 +80,14 @@ export class AttendanceRealtimeService {
    */
   publishEvent(sessionId: string, event: AttendanceLiveEvent): void {
     this.sessionChannels.get(sessionId)?.events.next(event);
+    this.realtime?.publish(`attendance:${sessionId}`);
   }
 
   /**
    * Closes the session's stream channel and cleans up memory.
    */
   closeSessionStream(sessionId: string): void {
+    this.realtime?.publish(`attendance:${sessionId}`);
     const channel = this.sessionChannels.get(sessionId);
     if (!channel) return;
 

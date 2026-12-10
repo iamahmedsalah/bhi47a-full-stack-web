@@ -40,6 +40,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Collapsible from "@radix-ui/react-collapsible";
 import { useAuth } from "@/providers/auth-provider";
+import { usePresenceSummary } from "@/hooks/use-portal-presence";
 import {
   formatStaffDisplayName,
   getStaffRoleLabel,
@@ -285,6 +286,7 @@ export default function AdminDashboard() {
   const isAr = locale === "ar";
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
+  const presenceSummary = usePresenceSummary(isAdmin);
   const isStaff = user?.role === "staff";
   const isDoctor = isStaff && user?.staffType === "doctor";
   const isTeachingAssistant =
@@ -855,8 +857,8 @@ export default function AdminDashboard() {
                 isAr={isAr}
                 isLoading={studentsStatsQuery.isLoading}
                 totalStudents={totalStudentsCountNum}
-                liveOnline={studentsStatsQuery.data?.liveOnline}
-                liveOnlineStaff={studentsStatsQuery.data?.liveOnlineStaff}
+                liveOnline={presenceSummary.data?.onlineStudents}
+                liveOnlineStaff={presenceSummary.data?.onlineStaff}
                 isAdmin={isAdmin}
                 onLiveOnlineClick={() => setIsActiveSessionsOpen(true)}
               />

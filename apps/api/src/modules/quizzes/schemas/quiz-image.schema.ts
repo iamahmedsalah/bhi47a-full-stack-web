@@ -15,6 +15,9 @@ export class QuizImage {
   @Prop({ required: true })
   deliveryPath!: string;
 
+  @Prop()
+  contentDigest?: string;
+
   @Prop({ required: true })
   contentType!: string;
 

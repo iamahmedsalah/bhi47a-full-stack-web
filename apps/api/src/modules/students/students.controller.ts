@@ -9,6 +9,7 @@ import {
   Param,
   Query,
   Headers,
+  Header,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { StudentsService } from './students.service';
@@ -35,6 +36,7 @@ import {
 import { ParseObjectIdPipe } from '../../common/pipes/parse-objectid.pipe';
 import { PERMISSIONS, STUDENT_READ_PERMISSIONS } from '@student-portal/shared';
 import type { AuthenticatedUser } from '../auth/types/authenticated-request';
+import type { ActiveSessionsQuery } from '../users/active-sessions.query';
 
 @ApiTags('Students')
 @Controller()
@@ -64,9 +66,10 @@ export class StudentsController {
 
   @Get('admin/students/active-sessions')
   @Roles('admin')
+  @Header('Cache-Control', 'private, no-store')
   @ApiOperation({ summary: 'Get active online student sessions (admin only)' })
-  async getActiveSessions(@Query('windowMinutes') windowMinutes?: number) {
-    return this.studentsService.getActiveSessions(Number(windowMinutes) || 60);
+  async getActiveSessions(@Query() query: ActiveSessionsQuery) {
+    return this.studentsService.getActiveSessions(query);
   }
 
   @Get('admin/students/:id')

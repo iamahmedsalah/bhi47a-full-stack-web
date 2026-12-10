@@ -74,6 +74,9 @@ export class Quiz {
   @Prop({ type: Number })
   revision?: number;
 
+  @Prop({ type: Number })
+  attemptAdmissionVersion?: number;
+
   @Prop({ type: Date })
   publishedAt?: Date;
 

@@ -127,6 +127,8 @@ export interface StudentQuizViewItem {
   isEnded: boolean;
   isSubmitted: boolean;
   attemptExpiresAt?: string;
+  canResumeAttempt?: boolean;
+  isFinalizing?: boolean;
   attemptDevice?: QuizAttemptDevice;
   attemptStatus?: 'in_progress' | 'submitted' | 'terminated_by_exit' | 'timed_out';
   submission?: {
@@ -183,10 +185,13 @@ export interface StartQuizAttemptResponse {
   }>;
   isResumed: boolean;
   previousDevice?: QuizAttemptDevice;
+  strictExitLimit?: number;
+  draftRevision?: number;
 }
 
 interface QuizAttemptStatusResponse {
-  state: 'active' | 'moved' | 'closed';
+  state: 'active' | 'moved' | 'closed' | 'finalizing';
+  attemptStatus?: StudentQuizViewItem['attemptStatus'];
   activeDevice?: QuizAttemptDevice;
   serverTime: string;
   expiresAt?: string;
@@ -194,6 +199,7 @@ interface QuizAttemptStatusResponse {
 
 export interface SubmitQuizPayload {
   clientId?: string;
+  draftRevision?: number;
   startedAt?: string;
   answers: Array<{
     questionId: string;
@@ -260,13 +266,33 @@ export async function updateQuiz(id: string, payload: Partial<QuizItem>) {
   return res.data;
 }
 
-export async function deleteQuiz(id: string) {
-  const res = await api.delete<{ message: string }>(`/admin/quizzes/${id}`);
+export async function getQuizDeletionSummary(id: string) {
+  return (await api.get<{ attempts: number; submissions: number; active: number }>(
+    `/admin/quizzes/${id}/deletion-summary`,
+  )).data;
+}
+
+export async function deleteQuiz(id: string, confirmation?: { attempts: number; submissions: number }) {
+  const res = await api.delete<{ message: string }>(`/admin/quizzes/${id}`, { params: confirmation });
   return res.data;
 }
 
 export async function getQuizSubmissions(quizId: string) {
   const res = await api.get<QuizSubmission[]>(`/admin/quizzes/${quizId}/submissions`);
+  return res.data;
+}
+
+export interface QuizAttemptSummary {
+  started: number;
+  inProgress: number;
+  finalizing: number;
+  submitted: number;
+  timedOut: number;
+  terminated: number;
+}
+
+export async function getQuizAttemptSummary(quizId: string, signal?: AbortSignal) {
+  const res = await api.get<QuizAttemptSummary>(`/admin/quizzes/${quizId}/attempt-summary`, { signal });
   return res.data;
 }
 
@@ -332,8 +358,8 @@ export async function getStudentQuizzes() {
   return (await getStudentQuizzesWithTiming()).quizzes;
 }
 
-export async function getStudentQuizzesWithTiming() {
-  const res = await api.get<StudentQuizViewItem[], ApiEnvelope<StudentQuizViewItem[]>>('/students/me/quizzes');
+export async function getStudentQuizzesWithTiming(signal?: AbortSignal) {
+  const res = await api.get<StudentQuizViewItem[], ApiEnvelope<StudentQuizViewItem[]>>('/students/me/quizzes', { signal });
   const receivedAt = performance.now();
   const serverTime = Number.isFinite(Date.parse(res.timestamp)) ? res.timestamp : new Date().toISOString();
   return { quizzes: res.data, serverTime, receivedAt };
@@ -347,7 +373,7 @@ export async function getQuizForTaking(quizId: string) {
 export async function startQuizAttempt(quizId: string, clientId: string) {
   const res = await api.post<StartQuizAttemptResponse>(
     `/students/me/quizzes/${quizId}/start`,
-    { clientId },
+    { clientId, attemptProtocol: 2 },
   );
   return { ...res.data, receivedAt: performance.now() };
 }
@@ -364,10 +390,11 @@ export async function saveQuizDraft(
   quizId: string,
   answers: Array<{ questionId: string; selectedOptionIndex: number }>,
   clientId?: string,
+  draftRevision?: number,
 ) {
   const res = await api.post<{ success: boolean; savedAt?: string }>(
     `/students/me/quizzes/${quizId}/save-draft`,
-    { answers, clientId },
+    { answers, clientId, draftRevision },
   );
   return res.data;
 }
@@ -386,10 +413,13 @@ export async function recordQuizExit(
   answers?: Array<{ questionId: string; selectedOptionIndex: number }>,
   reason?: string,
   clientId?: string,
+  draftRevision?: number,
+  keepalive = false,
 ) {
   const res = await api.post<ExitQuizAttemptResult>(
     `/students/me/quizzes/${quizId}/exit`,
-    { answers, reason, clientId },
+    { answers, reason, clientId, draftRevision },
+    keepalive ? { adapter: 'fetch', fetchOptions: { keepalive: true } } : undefined,
   );
   return res.data;
 }
@@ -495,6 +525,7 @@ export type BankQuestion = Omit<QuizQuestion, 'id'> & {
   creatorNameAr?: string;
   creatorNameEn?: string;
   isArchived?: boolean;
+  purgeAt?: string;
 };
 export type BankQuestionStatus = 'active' | 'archived';
 export type SpreadsheetQuestionImage = {
@@ -504,17 +535,32 @@ export type SpreadsheetQuestionImage = {
 };
 export type BankImportPreview = ParseQuestionsResult & {
   duplicates: number;
-  rows: Array<{ rowNum: number; question: QuizQuestion; duplicate: boolean; images?: SpreadsheetQuestionImage[] }>;
+  rows: Array<{ rowNum: number; question: QuizQuestion; duplicate: boolean; duplicateInFile?: boolean; inBank?: boolean; archived?: boolean; images?: SpreadsheetQuestionImage[] }>;
 };
+export interface BankImportOutcome {
+  id: string;
+  bankQuestionId?: string;
+  duplicate?: boolean;
+  archived?: boolean;
+  error?: string;
+}
 
 const bankPath = (courseId: string) => `/admin/courses/${courseId}/question-bank`;
 export const bankImagePath = (courseId: string, id: string) => `${bankPath(courseId)}/images/${id}`;
 export const studentImagePath = (quizId: string, stage: 'take' | 'review', questionId: string, optionIndex?: number) =>
   `/students/me/quizzes/${quizId}/${stage}/images/${encodeURIComponent(questionId)}${optionIndex === undefined ? '' : `?optionIndex=${optionIndex}`}`;
 
-export async function listBankQuestions(courseId: string, params: { search?: string; type?: QuestionType; createdBy?: string; sort?: 'newest' | 'oldest'; status?: BankQuestionStatus; page: number }) {
+type BankFilters = { search?: string; type?: QuestionType; mine?: 1; sort?: 'newest' | 'oldest'; status?: BankQuestionStatus };
+
+export async function listBankQuestions(courseId: string, params: BankFilters & { page: number }) {
   const response = await api.get<{ items: BankQuestion[]; total: number; totalPages: number }>(bankPath(courseId), { params });
   return response.data;
+}
+
+export async function selectBankQuestions(courseId: string, filters: BankFilters, capacity: number, excludeIds: string[]) {
+  return (await api.post<{ items: BankQuestion[]; total: number; exceedsCapacity: boolean }>(
+    `${bankPath(courseId)}/selection`, { ...filters, capacity, excludeIds },
+  )).data;
 }
 
 export async function saveBankQuestion(courseId: string, question: QuizQuestion, id?: string) {
@@ -532,6 +578,10 @@ export async function restoreBankQuestion(courseId: string, id: string) {
   await api.patch(`${bankPath(courseId)}/${id}/restore`);
 }
 
+export async function deleteBankQuestion(courseId: string, id: string) {
+  await api.delete(`${bankPath(courseId)}/${id}/permanent`);
+}
+
 export async function previewBankImport(courseId: string, file: File) {
   const body = new FormData();
   body.append('file', file);
@@ -540,7 +590,7 @@ export async function previewBankImport(courseId: string, file: File) {
 }
 
 export async function commitBankImport(courseId: string, questions: QuizQuestion[]) {
-  const response = await api.post<{ results: Array<{ id: string; bankQuestionId?: string; duplicate?: boolean; error?: string }> }>(
+  const response = await api.post<{ results: BankImportOutcome[] }>(
     `${bankPath(courseId)}/import/commit`, { questions },
   );
   return response.data.results;

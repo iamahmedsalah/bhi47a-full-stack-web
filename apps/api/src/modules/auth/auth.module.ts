@@ -125,6 +125,8 @@ import {
     { provide: APP_GUARD, useClass: RecentAuthGuard },
   ],
   exports: [
+    JwtModule,
+    JwtStrategy,
     AuthService,
     AuthLoginService,
     AuthPasswordService,

@@ -28,6 +28,7 @@ import {
   CommitBankImportDto,
   QueryQuestionBankDto,
   SaveBankQuestionDto,
+  SelectBankQuestionsDto,
 } from './dto/question-bank.dto';
 import { QuestionBankService } from './services/question-bank.service';
 import { QuizImageService } from './services/quiz-image.service';
@@ -97,6 +98,16 @@ export class QuestionBankController {
     return this.bank.create(course, user, dto);
   }
 
+  @Post('selection')
+  @RequirePermissions(PERMISSIONS.QUIZZES_READ)
+  selectAll(
+    @Param('courseId') course: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: SelectBankQuestionsDto,
+  ) {
+    return this.bank.selectAll(course, user, dto);
+  }
+
   @Patch(':id')
   @RequirePermissions(PERMISSIONS.QUIZZES_WRITE)
   update(
@@ -126,6 +137,17 @@ export class QuestionBankController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.bank.restore(course, id, user);
+  }
+
+  @Delete(':id/permanent')
+  @Roles('admin')
+  @RequirePermissions(PERMISSIONS.QUIZZES_WRITE)
+  remove(
+    @Param('courseId') course: string,
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.bank.remove(course, id, user);
   }
 
   @Post('import/preview')

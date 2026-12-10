@@ -1,0 +1,134 @@
+import { Test } from '@nestjs/testing';
+import { type INestApplication } from '@nestjs/common';
+import { getModelToken } from '@nestjs/mongoose';
+import { JwtService } from '@nestjs/jwt';
+import compression from 'compression';
+import cookieParser from 'cookie-parser';
+import { randomBytes } from 'node:crypto';
+import { Types, type Model } from 'mongoose';
+import { AppModule } from '../src/app.module';
+import { RealtimeBus } from '../src/core/realtime/realtime-bus.service';
+import { TransformInterceptor } from '../src/common/interceptors/transform.interceptor';
+import { AuthSessionService } from '../src/modules/auth/services/auth-session.service';
+import {
+  AuthSessionStore,
+  type SessionClaims,
+} from '../src/modules/auth/services/auth-session-store.service';
+import {
+  User,
+  type UserDocument,
+} from '../src/modules/users/schemas/user.schema';
+
+describe('portal SSE (isolated localhost)', () => {
+  let app: INestApplication;
+  let users: Model<UserDocument>;
+  let root: URL;
+  const ids: Types.ObjectId[] = [];
+
+  beforeAll(async () => {
+    if (
+      !/^mongodb:\/\/(localhost|127\.0\.0\.1):\d+\/[^?]*(test|e2e)$/.test(
+        process.env.MONGODB_URI ?? '',
+      )
+    ) {
+      throw new Error('Realtime tests require an isolated localhost database');
+    }
+    const module = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+    app = module.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.use(cookieParser());
+    app.use(compression());
+    app.useGlobalInterceptors(new TransformInterceptor());
+    await app.listen(0, '127.0.0.1');
+    root = new URL(await app.getUrl());
+    users = app.get(getModelToken(User.name));
+  });
+
+  async function signIn(role: 'admin' | 'student') {
+    const id = new Types.ObjectId();
+    const csrf = randomBytes(16).toString('hex');
+    ids.push(id);
+    await users.collection.insertOne({
+      _id: id,
+      name: 'Realtime fixture',
+      role,
+      passwordHash: 'unused',
+      isActive: true,
+      mustChangePassword: false,
+      tokenVersion: 0,
+      permissions: [],
+      email: `realtime-${randomBytes(8).toString('hex')}@example.test`,
+    });
+    const token = app
+      .get(AuthSessionService)
+      .generateToken(String(id), role, 0);
+    const claims = app.get(JwtService).verify<SessionClaims>(token);
+    const sessions = app.get(AuthSessionStore);
+    await sessions.register(claims);
+    return {
+      cookie: `access_token=${token}; csrf_token=${csrf}`,
+      csrf,
+      revoke: () => sessions.revoke(claims, token),
+    };
+  }
+
+  afterAll(async () => {
+    if (users) {
+      await users.db
+        .collection('auth_sessions')
+        .deleteMany({ userId: { $in: ids.map(String) } });
+      await users.deleteMany({ _id: { $in: ids } });
+    }
+    await app?.close();
+  });
+
+  it('checks permissions, delivers scoped events and stops when a session is revoked', async () => {
+    const url = new URL('/api/realtime/events?scopes=presence', root);
+    const student = await signIn('student');
+    const forbidden = await fetch(url, { headers: { cookie: student.cookie } });
+    expect(forbidden.status).toBe(403);
+    await forbidden.body?.cancel();
+
+    const admin = await signIn('admin');
+    const connection = new AbortController();
+    try {
+      const response = await fetch(url, {
+        headers: { cookie: admin.cookie },
+        signal: connection.signal,
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain(
+        'text/event-stream',
+      );
+      expect(response.headers.get('x-accel-buffering')).toBe('no');
+      const reader = response
+        .body!.pipeThrough(new TextDecoderStream())
+        .getReader();
+      expect((await reader.read()).value).toContain('event: ready');
+      const bus = app.get(RealtimeBus);
+      bus.publish(`quiz:${new Types.ObjectId().toString()}`);
+      const heartbeat = await fetch(new URL('/api/auth/presence', root), {
+        method: 'POST',
+        headers: {
+          cookie: admin.cookie,
+          'x-csrf-token': admin.csrf,
+          origin: process.env.CLIENT_URL ?? 'http://localhost:3000',
+        },
+      });
+      expect(heartbeat.status).toBe(204);
+      expect((await reader.read()).value).toContain(
+        'data: {"scopes":["presence"]}',
+      );
+
+      await admin.revoke();
+      expect((await reader.read()).done).toBe(true);
+      const reconnect = await fetch(url, { headers: { cookie: admin.cookie } });
+      expect(reconnect.status).toBe(401);
+      await reconnect.body?.cancel();
+    } finally {
+      connection.abort();
+    }
+  }, 38_000);
+});

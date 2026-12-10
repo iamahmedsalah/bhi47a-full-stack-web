@@ -198,6 +198,13 @@ export class AuthSessionService {
     }
   }
 
+  recordPresence(token: string) {
+    const claims = this.jwtService.verify<SessionClaims>(token, {
+      algorithms: ['HS256'],
+    });
+    return this.sessionStore?.recordPresence(claims, token);
+  }
+
   async getSessionTiming(token?: string) {
     if (!token || !this.sessionStore) return null;
     try {

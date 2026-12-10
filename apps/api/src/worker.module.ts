@@ -15,6 +15,7 @@ import { EmailsService } from './modules/emails/emails.service';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { NotificationsService } from './modules/notifications/notifications.service';
 import { QuizzesModule } from './modules/quizzes/quizzes.module';
+import { RealtimeBusModule } from './core/realtime/realtime-bus.module';
 import { QuizzesService } from './modules/quizzes/quizzes.service';
 
 const healthPath = () => join(tmpdir(), 'student-portal-worker-health.json');
@@ -32,6 +33,7 @@ const healthPath = () => join(tmpdir(), 'student-portal-worker-health.json');
     EmailsModule,
     NotificationsModule,
     QuizzesModule,
+    RealtimeBusModule,
     GradesModule,
   ],
 })
@@ -42,6 +44,7 @@ export class WorkerModule implements OnModuleInit, OnModuleDestroy {
   private controlTick?: Promise<void>;
   private quizTick?: Promise<void>;
   private quizImageTick?: Promise<void>;
+  private quizArchiveTick?: Promise<void>;
   private nextImageCleanup = 0;
   private reconciliation = { control: 'pending', quizzes: 'pending' };
 
@@ -71,6 +74,12 @@ export class WorkerModule implements OnModuleInit, OnModuleDestroy {
           .finally(() => {
             this.quizImageTick = undefined;
           });
+        this.quizArchiveTick ??= this.quizzes
+          .purgeArchivedQuestions()
+          .catch(() => this.logger.warn('Question bank archive cleanup failed'))
+          .finally(() => {
+            this.quizArchiveTick = undefined;
+          });
       }
       this.controlTick ??= this.runMaintenance('control', () =>
         this.grades.processControlReleases(),
@@ -97,6 +106,7 @@ export class WorkerModule implements OnModuleInit, OnModuleDestroy {
       this.controlTick,
       this.quizTick,
       this.quizImageTick,
+      this.quizArchiveTick,
     ]);
     await this.queues.stopWorkers();
     await rm(healthPath(), { force: true });

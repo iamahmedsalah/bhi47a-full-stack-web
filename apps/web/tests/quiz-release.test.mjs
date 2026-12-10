@@ -31,5 +31,6 @@ test('student availability refreshes at opening, personal timeout, and closing w
   const inProgress = { ...quiz, isOpen: true, attemptStatus: 'in_progress', attemptExpiresAt: new Date(now + 12_000).toISOString() };
   assert.equal(nextStudentQuizDelay([inProgress], now), 12_000);
   assert.equal(nextStudentQuizDelay([inProgress], now + 12_001), 50);
+  assert.equal(nextStudentQuizDelay([inProgress], now + 12_001, now + 12_000), 47_999);
   assert.equal(nextStudentQuizDelay([{ ...inProgress, isEnded: true, isOpen: false, attemptStatus: 'timed_out' }], now), undefined);
 });

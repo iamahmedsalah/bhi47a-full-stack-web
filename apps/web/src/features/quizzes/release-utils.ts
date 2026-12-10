@@ -26,14 +26,14 @@ export interface ReleaseDeadline {
   publishResults?: boolean;
 }
 
-export function nextStudentQuizDelay(quizzes: ReleaseDeadline[], serverNow: number) {
+export function nextStudentQuizDelay(quizzes: ReleaseDeadline[], serverNow: number, processedThrough = -Infinity) {
   const deadlines = quizzes.flatMap((quiz) => [
     quiz.isOpen === false && quiz.isEnded === false ? Date.parse(quiz.startsAt ?? '') : NaN,
     quiz.isEnded === false ? Date.parse(quiz.endsAt ?? '') : NaN,
     quiz.attemptStatus === 'in_progress' ? Date.parse(quiz.attemptExpiresAt ?? '') : NaN,
-  ]).filter(Number.isFinite);
+  ]).filter((deadline) => Number.isFinite(deadline) && deadline > processedThrough);
   if (!deadlines.length) return undefined;
-  return Math.min(2_147_000_000, Math.max(50, Math.min(...deadlines) - serverNow));
+  return Math.min(2_147_000_000, Math.max(50, Math.ceil(Math.min(...deadlines) - serverNow)));
 }
 
 export function quizServerNow(snapshot: { serverTime: string; receivedAt: number }) {

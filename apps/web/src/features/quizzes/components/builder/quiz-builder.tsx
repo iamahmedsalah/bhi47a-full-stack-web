@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useHydrated } from '@/hooks/use-hydrated';
-import { getApiErrorMessage } from '@/lib/api';
+import { getApiErrorDetails, getApiErrorMessage } from '@/lib/api';
 import { cairoDateTimeToIso, toCairoDateTimeLocal } from '@/lib/cairo-time';
 import { useAuth } from '@/providers/auth-provider';
 import {
@@ -34,6 +34,7 @@ import { emptyQuestion, invalidQuestion, QuestionEditor, questionIssue, QUIZ_MAR
 import { ExcelImportPreview, QuestionBankPicker } from './question-sources';
 
 const TYPES = ['mcq', 'true_false'] as const;
+const RELEASE_FIELDS = ['resultsReleaseMode', 'reviewReleaseMode', 'publishResults', 'allowReview'] as const;
 
 type BuilderDraft = {
   courseId: string; title: string; description: string; questions: QuizQuestion[];
@@ -45,6 +46,23 @@ type BuilderDraft = {
 
 type Recovery = { draft: BuilderDraft; key: string; revision?: number; quizId?: string; sourceStorageKey?: string };
 type BuilderIssue = { step: number; target: string; message: string; questionId?: string };
+type ReleaseField = typeof RELEASE_FIELDS[number];
+type ReleaseSettings = Pick<BuilderDraft, ReleaseField>;
+type ReleaseConflict = { latest: QuizItem; fields: ReleaseField[]; changes: Partial<ReleaseSettings> };
+
+function releaseSettings(draft: BuilderDraft): ReleaseSettings {
+  const { resultsReleaseMode, reviewReleaseMode, publishResults, allowReview } = draft;
+  return { resultsReleaseMode, reviewReleaseMode, publishResults, allowReview };
+}
+
+function questionKey(question: QuizQuestion) {
+  const normalize = (text: string) => text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const choices = question.options.map((text, index) => JSON.stringify([
+    normalize(text), question.optionImages?.find(({ optionIndex }) => optionIndex === index)?.imageId ?? '',
+  ]));
+  return JSON.stringify([question.type, normalize(question.text), question.imageId ?? '',
+    choices[question.correctOptionIndex], question.type === 'mcq' ? [...choices].sort() : choices]);
+}
 
 function makeDraft(courseId: string, quiz?: QuizItem): BuilderDraft {
   const defaultStart = new Date(Date.now() + 15 * 60_000);
@@ -98,6 +116,8 @@ function readLegacyDraft(userId: string, initialCourseId: string): Recovery | un
 type BuilderWorkspace = {
   onOpenDraft: (id: string) => void;
   onPublish: () => void;
+  onBack: () => void;
+  onDirtyChange: (dirty: boolean) => void;
 };
 
 export function QuizBuilder({ quizId, initialCourseId = '', workspace }: {
@@ -149,11 +169,11 @@ export function QuizBuilder({ quizId, initialCourseId = '', workspace }: {
   if ((quizId && !quiz.data) || !courses.data || !user) {
     return <p role="status">{isAr ? 'جاري تحميل المحرر…' : 'Loading builder…'}</p>;
   }
-  return <BuilderForm key={quizId ?? 'new'} quiz={quiz.data} initialCourseId={initialCourseId} courses={courses.data} userId={user._id} workspace={workspace} />;
+  return <BuilderForm key={quizId ?? 'new'} quiz={quiz.data} initialCourseId={initialCourseId} courses={courses.data} userId={user._id} isAdmin={user.role === 'admin'} workspace={workspace} />;
 }
 
-function BuilderForm({ quiz, userId, initialCourseId, courses, workspace }: {
-  quiz?: QuizItem; userId: string; initialCourseId: string;
+function BuilderForm({ quiz, userId, isAdmin, initialCourseId, courses, workspace }: {
+  quiz?: QuizItem; userId: string; isAdmin: boolean; initialCourseId: string;
   courses: Awaited<ReturnType<typeof getQuizCourseOptions>>;
   workspace?: BuilderWorkspace;
 }) {
@@ -165,6 +185,8 @@ function BuilderForm({ quiz, userId, initialCourseId, courses, workspace }: {
   const returnPath = `/${locale}/admin/quizzes`;
   const Heading = workspace ? 'h2' : 'h1';
   const openDraft = workspace?.onOpenDraft ?? ((id: string) => router.replace(`${returnPath}/${id}/edit`));
+  const goBack = workspace?.onBack ?? (() => router.push(returnPath));
+  const onDirtyChange = workspace?.onDirtyChange;
   const locked = Boolean(quiz?.publishedAt);
   const [draft, setDraft] = useState(() => makeDraft(initialCourseId, quiz));
   const storageKey = `quiz-builder-v2:${userId}:${quiz?._id ?? 'new'}`;
@@ -183,12 +205,15 @@ function BuilderForm({ quiz, userId, initialCourseId, courses, workspace }: {
   const [uploading, setUploading] = useState(false);
   const [status, setStatus] = useState<'unsaved' | 'saving' | 'saved' | 'error'>(quiz ? 'saved' : 'unsaved');
   const [error, setError] = useState('');
+  const [releaseConflict, setReleaseConflict] = useState<ReleaseConflict>();
+  const [useLatest, setUseLatest] = useState<Partial<Record<ReleaseField, boolean>>>({});
   const [publishOpen, setPublishOpen] = useState(false);
   const [questionPreview, setQuestionPreview] = useState(false);
   const [focusTarget, setFocusTarget] = useState<{ id: string }>();
   const [leave, setLeave] = useState(false);
   const [courseChange, setCourseChange] = useState('');
   const inFlight = useRef(false);
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => {
     if (!focusTarget) return;
     const target = document.getElementById(focusTarget.id);
@@ -282,13 +307,24 @@ function BuilderForm({ quiz, userId, initialCourseId, courses, workspace }: {
   function append(questions: QuizQuestion[], replace = false) {
     const base = replace ? [] : draft.questions;
     const knownIds = new Set(base.flatMap((item) => [item.id, ...(item.bankQuestionId ? [item.bankQuestionId] : [])]));
+    const compareContent = source !== 'manual';
+    const knownContent = new Set(compareContent ? base.map(questionKey) : []);
     const newQuestions = questions.filter((item) => {
       const identity = item.bankQuestionId ?? item.id;
       if (knownIds.has(identity)) return false;
+      if (compareContent) {
+        const key = questionKey(item);
+        if (knownContent.has(key)) return false;
+        knownContent.add(key);
+      }
       knownIds.add(identity);
       return true;
     });
-    change({ questions: [...base, ...newQuestions].slice(0, 500) });
+    if (base.length + newQuestions.length > 500) {
+      setError(label('A quiz can contain up to 500 questions. Reduce the selection and try again.', 'الحد الأقصى للكويز ٥٠٠ سؤال. قلّل التحديد وحاول تاني.'));
+      return;
+    }
+    change({ questions: [...base, ...newQuestions] });
     setSelectedId(newQuestions[0]?.id ?? base[0]?.id ?? '');
     setSource('manual');
   }
@@ -305,7 +341,7 @@ function BuilderForm({ quiz, userId, initialCourseId, courses, workspace }: {
   }
 
   async function save(publish: boolean) {
-    if (inFlight.current || uploading) return;
+    if (inFlight.current || uploading || releaseConflict) return;
     if (!draft.courseId) {
       setError(label('Choose a course before saving.', 'اختر المقرر قبل الحفظ.'));
       setStep(0);
@@ -330,10 +366,7 @@ function BuilderForm({ quiz, userId, initialCourseId, courses, workspace }: {
     inFlight.current = true;
     setStatus('saving');
     setError('');
-    const release = {
-      resultsReleaseMode: draft.resultsReleaseMode, reviewReleaseMode: draft.reviewReleaseMode,
-      publishResults: draft.publishResults, allowReview: draft.allowReview,
-    };
+    const release = releaseSettings(draft);
     const payload: QuizDraftPayload = locked ? release : {
       ...draft, ...release, startsAt, endsAt, durationMinutes: draft.durationMinutes || 15,
     };
@@ -344,6 +377,29 @@ function BuilderForm({ quiz, userId, initialCourseId, courses, workspace }: {
         setServer(saved);
         if (saved.revision !== 0) {
           throw new Error(label('This draft already exists. Open its saved version before editing.', 'المسودة موجودة بالفعل. افتح النسخة المحفوظة قبل التعديل.'));
+        }
+      } else if (locked) {
+        const baseline = releaseSettings(makeDraft(initialCourseId, saved));
+        const changed = RELEASE_FIELDS.filter((field) => release[field] !== baseline[field]);
+        if (changed.length) {
+          const pickChanges = (fields: readonly ReleaseField[]) => Object.fromEntries(fields.map((field) => [field, release[field]])) as Partial<ReleaseSettings>;
+          const id = saved._id;
+          try {
+            saved = await saveBuilderDraft({ ...pickChanges(changed), revision: saved.revision }, id);
+          } catch (cause) {
+            if (getApiErrorDetails(cause).code !== 'QUIZ_REVISION_CONFLICT') throw cause;
+            const latest = await getQuiz(id);
+            const current = releaseSettings(makeDraft(initialCourseId, latest));
+            const pending = changed.filter((field) => current[field] !== release[field]);
+            const overlaps = pending.filter((field) => current[field] !== baseline[field]);
+            if (overlaps.length) {
+              setUseLatest({});
+              setReleaseConflict({ latest, fields: overlaps, changes: pickChanges(pending) });
+              setStatus('error');
+              return;
+            }
+            saved = pending.length ? await saveBuilderDraft({ ...pickChanges(pending), revision: latest.revision }, id) : latest;
+          }
         }
       } else {
         saved = await saveBuilderDraft({ ...payload, revision: saved.revision }, saved._id);
@@ -365,7 +421,12 @@ function BuilderForm({ quiz, userId, initialCourseId, courses, workspace }: {
         else router.push(returnPath);
       } else if (!quiz) openDraft(saved._id);
     } catch (cause) {
-      setError(getApiErrorMessage(cause));
+      const detail = getApiErrorDetails(cause);
+      setError(detail.code === 'QUIZ_AVAILABILITY_LOCKED'
+        ? label('Availability is locked while students can take the quiz.', 'إتاحة الاختبار مقفولة طول فترة دخول الطلاب.')
+        : detail.code === 'QUIZ_REVISION_CONFLICT'
+          ? label('The quiz changed elsewhere. Your edits are still here. Try saving again.', 'الكويز اتعدّل من مكان تاني. تغييراتك لسه موجودة. جرّب الحفظ تاني.')
+          : detail.message);
       setStatus('error');
     } finally {
       inFlight.current = false;
@@ -378,7 +439,7 @@ function BuilderForm({ quiz, userId, initialCourseId, courses, workspace }: {
       : 'pb-[calc(5rem_+_env(safe-area-inset-bottom))]'}`}>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          {!workspace && <Button variant="ghost" className="mb-2 -ms-3" onClick={() => dirty ? setLeave(true) : router.push(returnPath)}>{label('Back to quizzes', 'العودة للاختبارات')}</Button>}
+          <Button variant="outline" className="mb-2" disabled={status === 'saving' || uploading} onClick={() => dirty && !workspace ? setLeave(true) : goBack()}><ListChecks aria-hidden="true" />{label('Back to quiz list', 'الرجوع لجدول الكويزات')}</Button>
           <Heading className="text-2xl font-semibold tracking-tight">{label('Quiz Builder', 'تحرير كويز')}</Heading>
           {draft.title && <p className="mt-1 text-sm text-muted-foreground">{draft.title}</p>}
         </div>
@@ -415,7 +476,35 @@ function BuilderForm({ quiz, userId, initialCourseId, courses, workspace }: {
         ))}
       </nav>
       {error && <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
-      <fieldset disabled={status === 'saving'} className="min-w-0 [&_[aria-invalid=true]]:border-destructive">
+      {releaseConflict && <section className="space-y-3 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4" aria-labelledby="release-conflict-title">
+        <h3 id="release-conflict-title" className="font-semibold">{label('Release settings changed in another session', 'إعدادات الإعلان اتغيّرت من جلسة تانية')}</h3>
+        {releaseConflict.fields.map((field) => {
+          const titles = {
+            resultsReleaseMode: label('Grade release mode', 'طريقة إعلان الدرجات'), reviewReleaseMode: label('Answer review mode', 'طريقة إتاحة مراجعة الإجابات'),
+            publishResults: label('Release grades', 'إعلان الدرجات'), allowReview: label('Allow answer review', 'إتاحة مراجعة الإجابات'),
+          };
+          const current = makeDraft(initialCourseId, releaseConflict.latest)[field];
+          const format = (value: string | boolean | undefined) => {
+            if (typeof value === 'boolean') return value ? label('Enabled', 'مفعّل') : label('Disabled', 'متوقف');
+            return value === 'after_close' ? label('After closing', 'بعد الإغلاق') : value === 'manual' ? label('Manual', 'يدوي') : value;
+          };
+          return <label key={field} className="grid max-w-md gap-1 text-sm">{titles[field]}
+            <select className="rounded-lg border border-border bg-background p-2" value={useLatest[field] ? 'latest' : 'mine'} onChange={(event) => setUseLatest((previous) => ({ ...previous, [field]: event.target.value === 'latest' }))}>
+              <option value="mine">{label('My edit', 'تعديلي')} · {format(releaseConflict.changes[field])}</option>
+              <option value="latest">{label('Current server setting', 'الإعداد الموجود على الخادم')} · {format(current)}</option>
+            </select>
+          </label>;
+        })}
+        <Button variant="outline" onClick={() => {
+          const baseline = makeDraft(initialCourseId, releaseConflict.latest);
+          const changes = Object.fromEntries(Object.entries(releaseConflict.changes).filter(([field]) => !useLatest[field as ReleaseField]));
+          setServer(releaseConflict.latest);
+          setDraft({ ...baseline, ...changes });
+          setReleaseConflict(undefined);
+          setDirty(Object.keys(changes).length > 0);
+        }}>{label('Apply choices', 'تطبيق الاختيارات')}</Button>
+      </section>}
+      <fieldset disabled={status === 'saving' || Boolean(releaseConflict)} className="min-w-0 [&_[aria-invalid=true]]:border-destructive">
         <div className="grid">
           <section className="min-w-0 space-y-5 rounded-2xl border border-border bg-card p-4 sm:p-6">
             {step === 0 && <div className="space-y-4">
@@ -444,7 +533,8 @@ function BuilderForm({ quiz, userId, initialCourseId, courses, workspace }: {
                 </Button>)}
               </div>
               {source === 'excel' && <ExcelImportPreview courseId={draft.courseId} isAr={isAr} onApply={append} onUploading={setUploading} />}
-              {source === 'bank' && <QuestionBankPicker courseId={draft.courseId} userId={userId} isAr={isAr} onAdd={append} onUploading={setUploading} />}
+              {source === 'bank' && <QuestionBankPicker key={draft.courseId} courseId={draft.courseId} isAdmin={isAdmin} isAr={isAr} onAdd={append} onUploading={setUploading}
+                capacity={500 - draft.questions.length} excludeIds={draft.questions.flatMap(({ bankQuestionId }) => bankQuestionId ? [bankQuestionId] : [])} />}
               {source === 'manual' && <div className="grid gap-4 xl:grid-cols-[minmax(11rem,0.65fr)_minmax(0,1fr)]">
                 <div className="space-y-3 rounded-xl border border-border p-3">
                   {TYPES.map((type, index) => (
@@ -591,7 +681,7 @@ function BuilderForm({ quiz, userId, initialCourseId, courses, workspace }: {
         </div>
       </fieldset>
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
-        <Button variant="outline" disabled={uploading || recovery !== undefined || status === 'saving'} onClick={() => void save(false)}>
+        <Button variant="outline" disabled={uploading || recovery !== undefined || status === 'saving' || Boolean(releaseConflict)} onClick={() => void save(false)}>
           <Save className="size-4" aria-hidden />{locked ? label('Save release settings', 'حفظ إعدادات الإعلان') : label('Save draft', 'حفظ المسودة')}
         </Button>
         {step < 3 ? <Button disabled={uploading || status === 'saving'} onClick={() => setStep(step + 1)}>{label('Next step', 'الخطوة التالية')}</Button> : !locked && <>
@@ -639,7 +729,7 @@ function BuilderForm({ quiz, userId, initialCourseId, courses, workspace }: {
       <ConfirmDialog dir={isAr ? 'rtl' : 'ltr'} open={leave} onOpenChange={setLeave}
         title={label('Leave the editor?', 'مغادرة المحرر؟')}
         description={label('Your latest changes have not been saved to the server.', 'آخر تغييراتك لسه ما اتحفظتش على الخادم.')}
-        confirmLabel={label('Leave', 'مغادرة')} cancelLabel={label('Keep editing', 'متابعة التعديل')} onConfirm={() => router.push(returnPath)} />
+        confirmLabel={label('Leave', 'مغادرة')} cancelLabel={label('Keep editing', 'متابعة التعديل')} onConfirm={goBack} />
       <ConfirmDialog dir={isAr ? 'rtl' : 'ltr'} open={Boolean(courseChange)} onOpenChange={(open) => { if (!open) setCourseChange(''); }}
         title={label('Change course and clear questions?', 'تغيير المقرر ومسح الأسئلة؟')}
         description={label('The current question selection belongs to the previous course.', 'الأسئلة الحالية مرتبطة بالمقرر السابق.')}

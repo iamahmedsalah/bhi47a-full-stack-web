@@ -2,18 +2,19 @@
 
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, CheckCircle2, Database, Download, FileSpreadsheet, ImagePlus, LoaderCircle, Pencil, Plus, Replace, RotateCcw, Save, TriangleAlert, UploadCloud, X } from 'lucide-react';
+import { Archive, CheckCircle2, Database, Download, FileSpreadsheet, ImagePlus, LoaderCircle, Pencil, Plus, Replace, RotateCcw, Save, Trash2, TriangleAlert, UploadCloud, X } from 'lucide-react';
 import { QUIZ_MARKS_ERROR } from '@student-portal/shared';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { getApiErrorMessage } from '@/lib/api';
 import {
-  archiveBankQuestion, commitBankImport, downloadQuestionsTemplate, listBankQuestions, previewBankImport, restoreBankQuestion, saveBankQuestion, uploadQuizImage,
-  type BankImportPreview, type BankQuestion, type BankQuestionStatus, type QuestionType, type QuizQuestion,
+  archiveBankQuestion, commitBankImport, deleteBankQuestion, downloadQuestionsTemplate, listBankQuestions, previewBankImport, restoreBankQuestion, saveBankQuestion, selectBankQuestions, uploadQuizImage,
+  type BankImportOutcome, type BankImportPreview, type BankQuestion, type BankQuestionStatus, type QuestionType, type QuizQuestion,
 } from '../../api';
 import { emptyQuestion, invalidQuestion, QuestionEditor, QUIZ_MARKS_ERROR_AR } from './question-editor';
 import { QuizRetryState } from '../quiz-retry-state';
@@ -29,8 +30,9 @@ const importErrorsAr: Record<string, string> = {
   'Enter 2 to 4 distinct answer options': 'اكتب من اختيارين لأربعة اختيارات مختلفة.',
 };
 
-export function QuestionBankPicker({ courseId, userId, isAr, onAdd, onUploading }: {
-  courseId: string; userId: string; isAr: boolean; onAdd: (questions: QuizQuestion[]) => void;
+export function QuestionBankPicker({ courseId, isAdmin, isAr, onAdd, onUploading, capacity, excludeIds }: {
+  courseId: string; isAdmin: boolean; isAr: boolean; onAdd: (questions: QuizQuestion[]) => void;
+  capacity: number; excludeIds: string[];
   onUploading: (uploading: boolean) => void;
 }) {
   const label = (en: string, ar: string) => isAr ? ar : en;
@@ -49,18 +51,23 @@ export function QuestionBankPicker({ courseId, userId, isAr, onAdd, onUploading 
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [archive, setArchive] = useState<BankQuestion>();
+  const [permanent, setPermanent] = useState<BankQuestion>();
+  const filters = { search: search || undefined, type: type === 'all' ? undefined : type, mine: onlyMine ? 1 as const : undefined, sort, status: bankStatus };
   const query = useQuery({
-    queryKey: ['question-bank', courseId, search, type, userId, onlyMine, sort, page, bankStatus],
-    queryFn: () => listBankQuestions(courseId, { search: search || undefined, type: type === 'all' ? undefined : type, createdBy: onlyMine ? userId : undefined, sort, page, status: bankStatus }),
+    queryKey: ['question-bank', courseId, filters, page],
+    queryFn: () => listBankQuestions(courseId, { ...filters, page }),
   });
-  const selectedQuestions = Object.values(selected);
+  const excluded = new Set(excludeIds);
+  const selectedQuestions = Object.values(selected).filter((item) => !excluded.has(item._id));
+  const selectionVersion = useRef(0);
+  const resetSelection = () => { selectionVersion.current++; setSelected({}); setPage(1); setMessage(''); };
 
-  async function mutate(work: () => Promise<void>) {
+  async function mutate(work: () => Promise<void>, refresh = true) {
     setBusy(true);
     setMessage('');
     try {
       await work();
-      await client.invalidateQueries({ queryKey: ['question-bank', courseId] });
+      if (refresh) await client.invalidateQueries({ queryKey: ['question-bank', courseId] });
     } catch (error) {
       setMessage(getApiErrorMessage(error));
     } finally {
@@ -72,11 +79,11 @@ export function QuestionBankPicker({ courseId, userId, isAr, onAdd, onUploading 
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2" role="group" aria-label={label('Question status', 'حالة الأسئلة')}>
         <Button type="button" size="sm" variant={archived ? 'outline' : 'default'} aria-pressed={!archived}
-          disabled={busy || uploading} onClick={() => { setBankStatus('active'); setPage(1); }}>
+          disabled={busy || uploading} onClick={() => { setBankStatus('active'); resetSelection(); }}>
           <Database className="size-4" aria-hidden="true" />{label('Active questions', 'الأسئلة النشطة')}
         </Button>
         <Button type="button" size="sm" variant={archived ? 'default' : 'outline'} aria-pressed={archived}
-          disabled={busy || uploading} onClick={() => { setBankStatus('archived'); setPage(1); setEditing(undefined); }}>
+          disabled={busy || uploading} onClick={() => { setBankStatus('archived'); resetSelection(); setEditing(undefined); }}>
           <Archive className="size-4" aria-hidden="true" />{label('Archived questions', 'الأسئلة المؤرشفة')}
         </Button>
       </div>
@@ -85,12 +92,12 @@ export function QuestionBankPicker({ courseId, userId, isAr, onAdd, onUploading 
           event.preventDefault();
           const value = new FormData(event.currentTarget).get('search');
           setSearch(typeof value === 'string' ? value.trim() : '');
-          setPage(1);
+          resetSelection();
         }} className="flex gap-2">
           <Input name="search" aria-label={label('Search question text', 'ابحث بنص السؤال')} maxLength={100} placeholder={label('Search question text', 'ابحث بنص السؤال')} />
           <Button type="submit" variant="outline">{label('Search', 'بحث')}</Button>
         </form>
-        <Select value={type} onValueChange={(value) => { setType(value as typeof type); setPage(1); }}>
+        <Select value={type} onValueChange={(value) => { setType(value as typeof type); resetSelection(); }}>
           <SelectTrigger aria-label={label('Question type', 'نوع السؤال')}><SelectValue /></SelectTrigger>
           <SelectContent dir={isAr ? 'rtl' : 'ltr'}>
             <SelectItem value="all">{label('All types', 'كل الأنواع')}</SelectItem>
@@ -105,7 +112,7 @@ export function QuestionBankPicker({ courseId, userId, isAr, onAdd, onUploading 
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="flex items-center gap-2 text-sm">
-          <Checkbox checked={onlyMine} onCheckedChange={(checked) => { setOnlyMine(checked === true); setPage(1); }} />
+          <Checkbox checked={onlyMine} onCheckedChange={(checked) => { setOnlyMine(checked === true); resetSelection(); }} />
           {label('My questions', 'أسئلتي')}
         </label>
         <Select value={sort} onValueChange={(value) => { setSort(value === 'oldest' ? 'oldest' : 'newest'); setPage(1); }}>
@@ -116,14 +123,31 @@ export function QuestionBankPicker({ courseId, userId, isAr, onAdd, onUploading 
           </SelectContent>
         </Select>
       </div>
-      {query.isPending && <p role="status">{label('Loading questions…', 'جاري تحميل الأسئلة…')}</p>}
+      {archived && <p className="text-sm text-muted-foreground">
+        {label('Archived questions are permanently removed after 45 days. Restore a question to cancel its removal.', 'الأسئلة المؤرشفة بتتحذف نهائيًا بعد ٤٥ يومًا. استرداد السؤال يلغي الحذف المجدول.')}
+      </p>}
+      {!archived && <div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" disabled={busy || query.isPending || !capacity || !query.data?.total} onClick={() => void mutate(async () => {
+          const version = selectionVersion.current;
+          const result = await selectBankQuestions(courseId, filters, capacity, excludeIds);
+          if (version !== selectionVersion.current) return;
+          if (result.exceedsCapacity) {
+            setMessage(label(`There are ${result.total} matching questions and space for ${capacity}. Narrow the filters or select fewer questions.`, `فيه ${result.total} سؤال مطابق والمتاح ${capacity}. ضيّق الفلاتر أو حدّد أسئلة أقل.`));
+            return;
+          }
+          setSelected(Object.fromEntries(result.items.map((item) => [item._id, item])));
+        }, false)}>{label('Select all matching questions', 'اختيار كل النتائج المطابقة')}</Button>
+        <Button variant="ghost" disabled={busy || !selectedQuestions.length} onClick={() => setSelected({})}>{label('Clear selection', 'إلغاء التحديد')}</Button>
+        <span className="text-xs text-muted-foreground">{label('Selected', 'المحدد')} <bdi>{selectedQuestions.length}</bdi></span>
+      </div>}
+      {query.isPending && <div role="status" className="flex min-h-40 items-center justify-center gap-2 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-5 motion-safe:animate-spin" />{label('Loading questions…', 'جاري تحميل الأسئلة…')}</div>}
       {query.isError && <QuizRetryState isAr={isAr} message={getApiErrorMessage(query.error)}
         retrying={query.isFetching} onRetry={() => void query.refetch()} compact />}
       {query.data?.items.length === 0 && <p className="text-sm text-muted-foreground">{label('No matching questions.', 'لا توجد أسئلة مطابقة.')}</p>}
       <ul className="divide-y divide-border rounded-xl border border-border">
         {query.data?.items.map((item) => (
           <li key={item._id} className="flex items-center gap-2 p-3">
-            {!archived && <Checkbox checked={Boolean(selected[item._id])} aria-label={item.text} onCheckedChange={(checked) => {
+            {!archived && <Checkbox disabled={busy || excluded.has(item._id) || (!selected[item._id] && selectedQuestions.length >= capacity)} checked={Boolean(selected[item._id])} aria-label={item.text} onCheckedChange={(checked) => {
               setSelected((previous) => {
                 const next = { ...previous };
                 if (checked) next[item._id] = item;
@@ -137,6 +161,9 @@ export function QuestionBankPicker({ courseId, userId, isAr, onAdd, onUploading 
                 <bdi>{(isAr ? item.creatorNameAr || item.creatorNameEn : item.creatorNameEn || item.creatorNameAr) || label('Author unavailable', 'اسم صاحب السؤال غير متاح')}</bdi>
                 {' · '}{item.source === 'excel' ? 'Excel' : label('Manual entry', 'إدخال يدوي')}
               </p>
+              {archived && item.purgeAt && <p className="text-xs text-muted-foreground">
+                {label('Scheduled deletion', 'موعد الحذف')} <time dateTime={item.purgeAt}>{new Intl.DateTimeFormat(isAr ? 'ar-EG' : 'en-GB', { dateStyle: 'medium', timeZone: 'Africa/Cairo' }).format(new Date(item.purgeAt))}</time>
+              </p>}
             </div>
             <span className="text-xs tabular-nums text-muted-foreground">{item.points}</span>
             {item.canEdit && archived && <Button type="button" size="sm" variant="outline" disabled={busy}
@@ -154,6 +181,10 @@ export function QuestionBankPicker({ courseId, userId, isAr, onAdd, onUploading 
                 <Archive className="size-4" aria-hidden />
               </Button>
             </>}
+            {isAdmin && <Button type="button" size="icon" variant="ghost" className="text-danger"
+              aria-label={label('Permanently delete question', 'حذف السؤال نهائيًا')} onClick={() => setPermanent(item)}>
+              <Trash2 className="size-4" aria-hidden />
+            </Button>}
           </li>
         ))}
       </ul>
@@ -163,7 +194,7 @@ export function QuestionBankPicker({ courseId, userId, isAr, onAdd, onUploading 
           <span className="text-xs">{page} / {Math.max(1, query.data?.totalPages ?? 1)}</span>
           <Button variant="outline" disabled={page >= (query.data?.totalPages ?? 1)} onClick={() => setPage(page + 1)}>{label('Next', 'التالي')}</Button>
         </div>
-        {!archived && <Button disabled={!selectedQuestions.length} onClick={() => {
+        {!archived && <Button disabled={busy || !selectedQuestions.length || selectedQuestions.length > capacity} onClick={() => {
           onAdd(selectedQuestions.map((question) => ({
             id: crypto.randomUUID(), bankQuestionId: question._id, type: question.type, text: question.text,
             options: question.options, points: question.points, correctOptionIndex: question.correctOptionIndex,
@@ -172,8 +203,12 @@ export function QuestionBankPicker({ courseId, userId, isAr, onAdd, onUploading 
           setSelected({});
         }}>{label('Add selected to quiz', 'إضافة المحدد للاختبار')} ({selectedQuestions.length})</Button>}
       </div>
-      {!archived && editing && (
-        <section className="space-y-3 rounded-xl border border-border p-4">
+      <Dialog open={!archived && Boolean(editing)} onOpenChange={(open) => { if (!open && !uploading && !busy) setEditing(undefined); }}>
+        {editing && <DialogContent dir={isAr ? 'rtl' : 'ltr'} className="max-h-[90vh] max-w-3xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{editId ? label('Edit bank question', 'تعديل سؤال البنك') : label('New bank question', 'سؤال جديد في البنك')}</DialogTitle>
+            <DialogDescription>{label('Saved quizzes keep their original question content.', 'الكويزات المحفوظة بتحتفظ بمحتوى السؤال الأصلي.')}</DialogDescription>
+          </DialogHeader>
           {!editId && <Select value={editing.type} onValueChange={(value) => setEditing(emptyQuestion(value as QuestionType, editing.id, isAr))}>
             <SelectTrigger aria-label={label('Question type', 'نوع السؤال')}><SelectValue /></SelectTrigger>
             <SelectContent dir={isAr ? 'rtl' : 'ltr'}>
@@ -199,9 +234,24 @@ export function QuestionBankPicker({ courseId, userId, isAr, onAdd, onUploading 
             })}><Save className="size-4" aria-hidden />{label('Save to bank', 'حفظ في البنك')}</Button>
             <Button disabled={busy || uploading} variant="outline" onClick={() => setEditing(undefined)}>{label('Cancel', 'إلغاء')}</Button>
           </div>
-        </section>
-      )}
-      {message && <p role="status" className="text-sm">{message}</p>}
+          {message && <p role="status" className="text-sm">{message}</p>}
+        </DialogContent>}
+      </Dialog>
+      {!editing && message && <p role="status" className="text-sm">{message}</p>}
+      <ConfirmDialog dir={isAr ? 'rtl' : 'ltr'} open={Boolean(permanent)} onOpenChange={(open) => { if (!open) setPermanent(undefined); }}
+        title={label('Permanently delete question?', 'حذف السؤال نهائيًا؟')}
+        description={label('The question will be removed from the bank. Copies saved in quizzes remain available.', 'السؤال هيتحذف من البنك نهائيًا. النسخ المحفوظة داخل الكويزات هتفضل متاحة.')}
+        confirmLabel={label('Delete permanently', 'حذف نهائي')} cancelLabel={label('Cancel', 'إلغاء')}
+        onConfirm={() => {
+          if (!permanent) return;
+          const id = permanent._id;
+          void mutate(async () => {
+            await deleteBankQuestion(courseId, id);
+            setSelected((current) => { const next = { ...current }; delete next[id]; return next; });
+            if (page > 1 && query.data?.items.length === 1) setPage(page - 1);
+            setMessage(label('Question deleted.', 'تم حذف السؤال.'));
+          });
+        }} />
       <ConfirmDialog dir={isAr ? 'rtl' : 'ltr'} open={Boolean(archive)} onOpenChange={(open) => { if (!open) setArchive(undefined); }}
         title={label('Archive bank question?', 'أرشفة سؤال البنك؟')}
         description={label('This hides the question from the bank. Its saved copies stay in existing quizzes.', 'السؤال هيختفي من البنك، ونسخه المحفوظة هتفضل في الكويزات الموجودة.')}
@@ -231,19 +281,22 @@ export function ExcelImportPreview({ courseId, isAr, onApply, onUploading }: {
   const [operation, setOperation] = useState<'preview' | 'template' | 'bank' | 'apply'>();
   const [imageProgress, setImageProgress] = useState<number>();
   const [replace, setReplace] = useState(false);
-  const [status, setStatus] = useState('');
+  const [outcomes, setOutcomes] = useState<Record<string, BankImportOutcome>>({});
   const [error, setError] = useState<{ message: string; onRetry?: () => void }>();
   const [bankIds, setBankIds] = useState<Record<string, string>>({});
   const fileInput = useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);
   const uploaded = useRef(new Map<string, string>());
   const client = useQueryClient();
-  const canApply = Boolean(preview?.questions.length) && !operation;
+  const rows = preview?.rows ?? [];
+  const applicable = rows.filter((row) => !row.duplicateInFile && !(outcomes[row.question.id]?.archived ?? row.archived));
+  const results = Object.values(outcomes);
+  const failures = results.filter((result) => result.error);
+  const pendingBankRows = rows.filter((row) => !outcomes[row.question.id]);
 
   async function run(action: NonNullable<typeof operation>, work: () => Promise<void>) {
     if (inFlight.current) return;
     inFlight.current = true;
-    setStatus('');
     setError(undefined);
     setOperation(action);
     if (action === 'bank' || action === 'apply') onUploading(true);
@@ -257,41 +310,59 @@ export function ExcelImportPreview({ courseId, isAr, onApply, onUploading }: {
     }
   }
 
-  async function materializeQuestions() {
+  async function materializeQuestions(selectedRows: typeof rows, onError?: (failure: BankImportOutcome) => void) {
     const questions: QuizQuestion[] = [];
-    const rows = preview?.rows ?? [];
-    const imageCount = rows.reduce((count, row) => count + (row.images?.length ?? 0), 0);
+    const imageCount = selectedRows.reduce((count, row) => count + (row.images?.length ?? 0), 0);
     let completed = 0;
     if (imageCount) setImageProgress(0);
-    for (const { question, rowNum, images } of rows) {
+    for (const { question, rowNum, images } of selectedRows) {
       const next = { ...question, bankQuestionId: bankIds[question.id] };
-      for (const image of images ?? []) {
-        const source = `data:${image.contentType};base64,${image.base64}`;
-        let imageId = uploaded.current.get(source);
-        if (!imageId) {
-          const bytes = Uint8Array.from(atob(image.base64), (character) => character.charCodeAt(0));
-          const file = new File([bytes], `row-${rowNum}.${image.contentType.split('/')[1]}`, { type: image.contentType });
-          try {
-            imageId = await uploadQuizImage(courseId, file, (progress) => {
-              setImageProgress(Math.round((completed * 100 + progress) / imageCount));
-            });
-          } catch (cause) {
-            throw new Error(`${label('Could not upload an image in row', 'تعذّر رفع صورة في الصف')} ${rowNum}. ${getApiErrorMessage(cause)}`);
+      try {
+        for (const image of images ?? []) {
+          const source = `data:${image.contentType};base64,${image.base64}`;
+          let imageId = uploaded.current.get(source);
+          if (!imageId) {
+            const bytes = Uint8Array.from(atob(image.base64), (character) => character.charCodeAt(0));
+            const file = new File([bytes], `row-${rowNum}.${image.contentType.split('/')[1]}`, { type: image.contentType });
+            try {
+              imageId = await uploadQuizImage(courseId, file, (progress) => {
+                setImageProgress(Math.round((completed * 100 + progress) / imageCount));
+              });
+            } catch (cause) {
+              throw new Error(`${label('Could not upload an image in row', 'تعذّر رفع صورة في الصف')} ${rowNum}. ${getApiErrorMessage(cause)}`);
+            }
+            uploaded.current.set(source, imageId);
           }
-          uploaded.current.set(source, imageId);
+          completed++;
+          setImageProgress(Math.round(completed * 100 / imageCount));
+          if (image.optionIndex === undefined) next.imageId = imageId;
+          else next.optionImages = [...(next.optionImages ?? []), { optionIndex: image.optionIndex, imageId }];
         }
-        completed++;
-        setImageProgress(Math.round(completed * 100 / imageCount));
-        if (image.optionIndex === undefined) next.imageId = imageId;
-        else next.optionImages = [...(next.optionImages ?? []), { optionIndex: image.optionIndex, imageId }];
+        questions.push(next);
+      } catch (cause) {
+        if (!onError) throw cause;
+        onError({ id: question.id, error: getApiErrorMessage(cause) });
       }
-      questions.push(next);
     }
     return questions;
   }
 
   function apply(replace: boolean) {
-    void run('apply', async () => onApply(await materializeQuestions(), replace));
+    void run('apply', async () => onApply(await materializeQuestions(applicable), replace));
+  }
+
+  function saveToBank(retry: boolean) {
+    const selectedRows = retry ? rows.filter((row) => outcomes[row.question.id]?.error && !outcomes[row.question.id]?.archived) : pendingBankRows;
+    void run('bank', async () => {
+      const failures: BankImportOutcome[] = [];
+      const questions = await materializeQuestions(selectedRows, (failure) => failures.push(failure));
+      const saved = (questions.length ? await commitBankImport(courseId, questions) : []).map((result) => result.archived
+        ? { ...result, error: label('This question is archived. Restore it from the bank to reuse it.', 'السؤال مؤرشف. استرده من البنك علشان تستخدمه.') }
+        : result);
+      setOutcomes((previous) => ({ ...previous, ...Object.fromEntries([...saved, ...failures].map((result) => [result.id, result])) }));
+      setBankIds((previous) => ({ ...previous, ...Object.fromEntries(saved.flatMap((result) => result.bankQuestionId && !result.archived ? [[result.id, result.bankQuestionId]] : [])) }));
+      await client.invalidateQueries({ queryKey: ['question-bank', courseId] });
+    });
   }
 
   function clearFile() {
@@ -299,7 +370,7 @@ export function ExcelImportPreview({ courseId, isAr, onApply, onUploading }: {
     setPreview(undefined);
     uploaded.current.clear();
     setBankIds({});
-    setStatus('');
+    setOutcomes({});
     setError(undefined);
   }
 
@@ -367,7 +438,6 @@ export function ExcelImportPreview({ courseId, isAr, onApply, onUploading }: {
     {error && (error.onRetry
       ? <QuizRetryState isAr={isAr} compact message={error.message} onRetry={error.onRetry} />
       : <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-center text-sm text-destructive">{error.message}</p>)}
-    {status && <p role="status" className="text-sm">{status}</p>}
     {preview && <>
       <section aria-label={label('Import preview', 'معاينة الاستيراد')} className="space-y-3 rounded-2xl border border-border bg-background/35 p-3 sm:p-4">
         <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -400,9 +470,15 @@ export function ExcelImportPreview({ courseId, isAr, onApply, onUploading }: {
               <tr><th scope="col" className="p-2 text-start">{label('Row', 'الصف')}</th><th scope="col" className="p-2 text-start">{label('Question', 'السؤال')}</th><th scope="col" className="p-2 text-start">{label('Marks', 'الدرجة')}</th></tr>
             </thead>
             <tbody className="divide-y divide-border border-t border-border">
-              {preview.rows.map(({ question, rowNum, duplicate, images }) => <tr key={question.id}>
+              {preview.rows.map(({ question, rowNum, duplicate, duplicateInFile, inBank, archived, images }) => <tr key={question.id}>
                 <td className="p-2 align-top tabular-nums">{rowNum}</td>
-                <td className="min-w-0 break-words p-2"><p className="font-medium"><bdi>{question.text}</bdi> {duplicate && <span className="text-xs text-amber-600 dark:text-amber-400">{label('Duplicate', 'مكرر')}</span>}</p>
+                <td className="min-w-0 break-words p-2"><p className="font-medium"><bdi>{question.text}</bdi></p>
+                  {duplicate && <p className="text-xs text-amber-600 dark:text-amber-400">{[
+                    duplicateInFile && label('Repeated in this file', 'مكرر داخل الملف'),
+                    (outcomes[question.id]?.archived ?? archived)
+                      ? label('Archived in the bank. Restore it to reuse it.', 'مؤرشف في البنك. استرده لاستخدامه.')
+                      : inBank && label('Already in the bank', 'موجود في البنك'),
+                  ].filter(Boolean).join(' · ') || label('Duplicate', 'مكرر')}</p>}
                   <p className="text-xs text-muted-foreground"><bdi>{question.options.join(' · ')}</bdi></p>
                   {images?.length ? <div className="mt-2 flex flex-wrap gap-2">
                     {images.map(({ optionIndex, contentType, base64 }) => {
@@ -421,17 +497,32 @@ export function ExcelImportPreview({ courseId, isAr, onApply, onUploading }: {
         </div>}
       </section>
       <div className="flex flex-wrap gap-2">
-        <Button disabled={!canApply} onClick={() => apply(false)}><Plus className="size-4" aria-hidden="true" />{label('Add to quiz', 'إضافة للكويز')}</Button>
-        <Button disabled={!canApply} variant="outline" onClick={() => setReplace(true)}><Replace className="size-4" aria-hidden="true" />{label('Replace selection', 'استبدال الأسئلة')}</Button>
-        <Button disabled={!canApply} variant="outline" onClick={() => void run('bank', async () => {
-          const results = await commitBankImport(courseId, await materializeQuestions());
-          setBankIds(Object.fromEntries(results.flatMap((result) => result.bankQuestionId ? [[result.id, result.bankQuestionId]] : [])));
-          const duplicates = results.filter((result) => result.duplicate).length;
-          const failed = results.filter((result) => result.error).length;
-          setStatus(`${label('New', 'جديد')} ${results.length - duplicates - failed} · ${label('Reused', 'معاد استخدامه')} ${duplicates} · ${label('Failed', 'تعذر حفظه')} ${failed}`);
-          await client.invalidateQueries({ queryKey: ['question-bank', courseId] });
-        })}><Database className="size-4" aria-hidden="true" />{label('Save to bank', 'حفظ في البنك')}</Button>
+        <Button disabled={!applicable.length || Boolean(operation)} onClick={() => apply(false)}><Plus className="size-4" aria-hidden="true" />{label('Add to quiz', 'إضافة للكويز')}</Button>
+        <Button disabled={!applicable.length || Boolean(operation)} variant="outline" onClick={() => setReplace(true)}><Replace className="size-4" aria-hidden="true" />{label('Replace selection', 'استبدال الأسئلة')}</Button>
+        <Button disabled={!pendingBankRows.length || Boolean(operation)} variant="outline" onClick={() => saveToBank(false)}><Database className="size-4" aria-hidden="true" />{label('Save to bank', 'حفظ في البنك')}</Button>
       </div>
+      {results.length > 0 && <section className="space-y-3 rounded-xl border border-border p-3" aria-label={label('Bank save results', 'نتيجة الحفظ في البنك')}>
+        <div className="flex flex-wrap gap-2" role="status">
+          {[
+            { title: label('New', 'جديد'), count: results.filter((result) => !result.error && !result.duplicate).length, icon: CheckCircle2, tone: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' },
+            { title: label('Reused', 'معاد استخدامه'), count: results.filter((result) => !result.error && result.duplicate).length, icon: Replace, tone: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300' },
+            { title: label('Failed', 'تعذّر حفظه'), count: failures.length, icon: TriangleAlert, tone: 'border-destructive/30 bg-destructive/10 text-destructive' },
+          ].map(({ title, count, icon: Icon, tone }) => <span key={title} className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${tone}`}>
+            <Icon className="size-4" aria-hidden="true" />{title} <bdi className="font-semibold tabular-nums">{count}</bdi>
+          </span>)}
+        </div>
+        {failures.length > 0 && <>
+          <ul className="max-h-40 space-y-1 overflow-auto text-sm text-destructive" tabIndex={0}>
+            {rows.map(({ question, rowNum }) => {
+              const reason = outcomes[question.id]?.error;
+              return reason && <li key={question.id}><bdi className="font-semibold">{label('Row', 'الصف')} {rowNum}</bdi> · <bdi>{isAr ? importErrorsAr[reason] ?? reason : reason}</bdi></li>;
+            })}
+          </ul>
+          {failures.some((result) => !result.archived) && <Button variant="outline" size="sm" disabled={Boolean(operation)} onClick={() => saveToBank(true)}>
+            <RotateCcw className="size-4" aria-hidden="true" />{label('Retry failed rows', 'إعادة محاولة الصفوف المتعثرة')}
+          </Button>}
+        </>}
+      </section>}
     </>}
     {imageProgress !== undefined && <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">

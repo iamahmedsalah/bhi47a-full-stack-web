@@ -265,6 +265,15 @@ export const rateLimitRules: RateLimitRule[] = [
     message: 'Too many quiz requests. Please wait a moment.',
   },
   {
+    name: 'portal-realtime',
+    scope: 'authenticated',
+    methods: ['GET', 'POST'],
+    pattern: /^\/api\/(realtime\/events|auth\/presence)$/,
+    windowMs: minute,
+    max: 60,
+    message: 'Too many realtime requests. Please wait a moment.',
+  },
+  {
     name: 'quiz-draft',
     scope: 'authenticated',
     methods: ['POST'],

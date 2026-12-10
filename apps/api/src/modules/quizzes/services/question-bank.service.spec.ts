@@ -5,7 +5,9 @@ import { PERMISSIONS } from '@student-portal/shared';
 import type { AuthenticatedUser } from '../../auth/types/authenticated-request';
 import type { Course } from '../../courses/schemas/course.schema';
 import type { User } from '../../users/schemas/user.schema';
+import { questionContentHash } from '../quiz-question.policy';
 import type { QuestionBankQuestion } from '../schemas/question-bank.schema';
+import type { Quiz } from '../schemas/quiz.schema';
 import { QuestionBankService } from './question-bank.service';
 import type { QuizImageService } from './quiz-image.service';
 import type { QuizQuestionExcelService } from './quiz-question-excel.service';
@@ -34,6 +36,7 @@ function setup(listed = false) {
   const doc = { _id: savedId, ...question };
   const find = jest.fn(() => ({
     sort: () => ({
+      lean: () => Promise.resolve([]),
       skip: () => ({
         limit: () => ({
           lean: () =>
@@ -81,7 +84,10 @@ function setup(listed = false) {
     bank as unknown as Model<QuestionBankQuestion>,
     courses as unknown as Model<Course>,
     {} as QuizQuestionExcelService,
-    { retain } as unknown as QuizImageService,
+    {
+      retain,
+      fingerprints: () => Promise.resolve(new Map()),
+    } as unknown as QuizImageService,
     {
       find: () => ({
         select: () => ({
@@ -97,6 +103,7 @@ function setup(listed = false) {
         }),
       }),
     } as unknown as Model<User>,
+    {} as Model<Quiz>,
   );
   return {
     service,
@@ -156,6 +163,32 @@ describe('course question bank', () => {
     );
   });
 
+  it('matches reuploaded option images and reordered choices while preserving the correct choice', () => {
+    const original = {
+      ...question,
+      optionImages: [{ optionIndex: 0, imageId: 'first-upload' }],
+    };
+    const reordered = {
+      ...question,
+      options: ['2', '1', '3', '4'],
+      correctOptionIndex: 1,
+      optionImages: [{ optionIndex: 1, imageId: 'second-upload' }],
+    };
+    const fingerprints = new Map([
+      ['first-upload', 'sha256:same-bytes'],
+      ['second-upload', 'sha256:same-bytes'],
+    ]);
+    expect(questionContentHash(original, fingerprints)).toBe(
+      questionContentHash(reordered, fingerprints),
+    );
+    expect(questionContentHash(original, fingerprints)).not.toBe(
+      questionContentHash(
+        { ...reordered, correctOptionIndex: 0 },
+        fingerprints,
+      ),
+    );
+  });
+
   it('rejects snapshots that reference another course bank even if the supplied content is valid', async () => {
     const { service, findOneAndUpdate } = setup();
     await expect(
@@ -204,7 +237,14 @@ describe('course question bank', () => {
     ).resolves.toEqual({ archived: true });
     expect(updateOne).toHaveBeenCalledWith(
       { _id: String(savedId), courseId, isArchived: false },
-      { $set: { isArchived: true, updatedBy: actor._id } },
+      {
+        $set: {
+          isArchived: true,
+          archivedAt: expect.any(Date),
+          purgeAt: expect.any(Date),
+          updatedBy: actor._id,
+        },
+      },
     );
   });
 
@@ -241,8 +281,8 @@ describe('course question bank', () => {
     expect(find).toHaveBeenLastCalledWith({
       courseId,
       isArchived: true,
-      createdBy: String(creatorId),
-      $and: [{ createdBy: assistant._id }],
+      createdBy: creatorId,
+      $and: [{ createdBy: assistantId }],
     });
     await expect(
       service.restore(String(courseId), String(savedId), assistant),
@@ -253,7 +293,10 @@ describe('course question bank', () => {
       ).resolves.toEqual({ archived: false });
       expect(updateOne).toHaveBeenLastCalledWith(
         { _id: String(savedId), courseId, isArchived: true },
-        { $set: { isArchived: false, updatedBy: user._id } },
+        {
+          $set: { isArchived: false, updatedBy: user._id },
+          $unset: { archivedAt: 1, purgeAt: 1 },
+        },
       );
     }
   });

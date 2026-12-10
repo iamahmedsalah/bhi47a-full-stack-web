@@ -44,6 +44,7 @@ describe('Durable quiz finalization', () => {
   let submissions: mongoose.Model<QuizSubmission>;
   const quizId = new Types.ObjectId();
   const courseId = new Types.ObjectId();
+  const registeredStudents: Types.ObjectId[] = [];
   const questionId = 'question-1';
   const correct = [{ questionId, selectedOptionIndex: 1 }];
   const wrong = [{ questionId, selectedOptionIndex: 0 }];
@@ -82,6 +83,7 @@ describe('Durable quiz finalization', () => {
           provide: QuizImageService,
           useValue: {
             retain: jest.fn().mockResolvedValue(undefined),
+            fingerprints: jest.fn().mockResolvedValue(new Map()),
             open: jest.fn((_courseId: string, imageId: string) =>
               Promise.resolve({ contentType: 'image/png', imageId }),
             ),
@@ -147,6 +149,12 @@ describe('Durable quiz finalization', () => {
         },
       ],
     });
+    await connection.db!.collection('courses').insertOne({
+      _id: courseId,
+      code: 'TEST1',
+      name: 'Synthetic course',
+      isActive: true,
+    });
   });
 
   afterAll(async () => {
@@ -155,12 +163,28 @@ describe('Durable quiz finalization', () => {
       attempts.deleteMany({ quizId }),
       submissions.deleteMany({ quizId }),
       connection.db.collection('quizzes').deleteOne({ _id: quizId }),
+      connection.db.collection('courses').deleteOne({ _id: courseId }),
+      connection.db.collection('course_registrations').deleteMany({
+        studentId: { $in: registeredStudents },
+      }),
     ]);
     await connection.close();
   });
 
-  async function seed(expiryOffset: number) {
+  async function enroll() {
     const studentId = new Types.ObjectId();
+    registeredStudents.push(studentId);
+    await connection.db!.collection('course_registrations').insertOne({
+      studentId,
+      courses: ['TEST1'],
+      status: 'approved',
+      createdAt: new Date(),
+    });
+    return studentId;
+  }
+
+  async function seed(expiryOffset: number) {
+    const studentId = await enroll();
     const attempt = await attempts.create({
       quizId,
       studentId,
@@ -265,6 +289,76 @@ describe('Durable quiz finalization', () => {
     });
   });
 
+  it('checks registration for legacy starts and keeps the latest draft when the first strict exit is older', async () => {
+    const quiz = String(quizId);
+    const unregistered = String(new Types.ObjectId());
+    await expect(service.startQuizAttempt(quiz, unregistered)).rejects.toThrow(
+      'outside your registered courses',
+    );
+    await expect(service.getQuizForTaking(quiz, unregistered)).rejects.toThrow(
+      'outside your registered courses',
+    );
+
+    const studentId = String(await enroll());
+    const clientId = randomUUID();
+    const quizzes = connection.model(Quiz.name);
+    await quizzes.updateOne({ _id: quizId }, { $set: { allowResume: false } });
+    try {
+      await expect(
+        service.startQuizAttempt(quiz, studentId, clientId),
+      ).rejects.toMatchObject({
+        response: { code: 'QUIZ_CLIENT_UPDATE_REQUIRED' },
+      });
+      const started = await service.startQuizAttempt(
+        quiz,
+        studentId,
+        clientId,
+        'Windows',
+        2,
+      );
+      expect(started.strictExitLimit).toBe(1);
+      await expect(
+        service.startQuizAttempt(quiz, studentId, randomUUID(), 'iPhone', 2),
+      ).rejects.toMatchObject({
+        response: { code: 'QUIZ_STRICT_SESSION_LOCKED' },
+      });
+      await expect(
+        service.saveDraft(quiz, studentId, {
+          clientId,
+          draftRevision: 2,
+          answers: correct,
+        }),
+      ).resolves.toMatchObject({ success: true });
+      await service.saveDraft(quiz, studentId, {
+        clientId,
+        draftRevision: 1,
+        answers: wrong,
+      });
+      const exit = {
+        clientId,
+        draftRevision: 1,
+        answers: wrong,
+        reason: 'pagehide',
+      };
+      await expect(
+        service.recordExit(quiz, studentId, exit),
+      ).resolves.toMatchObject({
+        status: 'terminated_by_exit',
+        exitCount: 1,
+      });
+      await expect(service.recordExit(quiz, studentId, exit)).resolves.toEqual({
+        handled: false,
+      });
+      const saved = await submissions
+        .find({ quizId, studentId: new Types.ObjectId(studentId) })
+        .lean();
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({ score: 1, answers: correct });
+    } finally {
+      await quizzes.updateOne({ _id: quizId }, { $set: { allowResume: true } });
+    }
+  });
+
   it('persists a V2 draft and bank snapshot, then grades a stable randomized attempt with fractional marks', async () => {
     const isolatedCourseId = new Types.ObjectId();
     const studentId = new Types.ObjectId();
@@ -326,7 +420,36 @@ describe('Durable quiz finalization', () => {
         options: ['True', 'False'],
         correctOptionIndex: 0,
         points: 0.25,
+        source: 'excel' as const,
       };
+      const competingDraft = await service.create(actor, {
+        ...payload,
+        draftKey: randomUUID(),
+        title: 'Publish or delete',
+        questions: [trueFalse, multipleChoice],
+      });
+      const competingId = String(competingDraft._id);
+      const competingOperations = await Promise.allSettled([
+        service.remove(competingId, actor),
+        service.update(competingId, actor, {
+          revision: competingDraft.revision,
+          isPublished: true,
+        }),
+      ]);
+      expect(
+        competingOperations.filter(({ status }) => status === 'fulfilled'),
+      ).toHaveLength(1);
+      const competingRecord = await db
+        .collection('quizzes')
+        .findOne({ _id: competingDraft._id });
+      if (competingOperations[0].status === 'fulfilled') {
+        expect(competingRecord).toBeNull();
+      } else {
+        expect(competingRecord).toMatchObject({
+          isPublished: true,
+          publishedAt: expect.any(Date),
+        });
+      }
       const edited = await service.update(draftId, actor, {
         revision: 0,
         title: 'Fractional V2 quiz',
@@ -350,6 +473,55 @@ describe('Durable quiz finalization', () => {
         (question) => question.id === multipleChoice.id,
       )?.bankQuestionId;
       expect(bankQuestionId).toBeDefined();
+      const entries = await db
+        .collection('question_bank_questions')
+        .find({ courseId: isolatedCourseId })
+        .toArray();
+      expect(entries).toHaveLength(2);
+      expect(entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            text: multipleChoice.text,
+            source: 'manual',
+            createdBy: new Types.ObjectId(actor._id),
+            createdAt: expect.any(Date),
+          }),
+          expect.objectContaining({
+            text: trueFalse.text,
+            source: 'excel',
+            createdBy: new Types.ObjectId(actor._id),
+            createdAt: expect.any(Date),
+          }),
+        ]),
+      );
+      const duplicate = await bank.commitImport(
+        String(isolatedCourseId),
+        actor,
+        [multipleChoice],
+      );
+      expect(duplicate.results).toEqual([
+        expect.objectContaining({ bankQuestionId, duplicate: true }),
+      ]);
+      const mine = await bank.list(String(isolatedCourseId), actor, {
+        mine: 1,
+      });
+      expect(mine.items.map(({ _id }) => String(_id))).toContain(
+        bankQuestionId,
+      );
+      const allMine = await bank.selectAll(String(isolatedCourseId), actor, {
+        mine: 1,
+        capacity: 1,
+      });
+      expect(allMine).toMatchObject({ exceedsCapacity: true, items: [] });
+      const reused = await db
+        .collection('question_bank_questions')
+        .findOne({ _id: new Types.ObjectId(bankQuestionId) });
+      expect(reused).toMatchObject(
+        entries.find((entry) => String(entry._id) === bankQuestionId)!,
+      );
+      await expect(service.remove(draftId, actor)).rejects.toThrow(
+        'after confirming its records',
+      );
       await bank.update(String(isolatedCourseId), bankQuestionId!, actor, {
         ...multipleChoice,
         text: 'Updated bank question',
@@ -359,6 +531,13 @@ describe('Durable quiz finalization', () => {
       const archived = await bank.list(String(isolatedCourseId), actor, {
         status: 'archived',
       });
+      const archivedEntry = archived.items.find(
+        (item) => String(item._id) === bankQuestionId,
+      );
+      expect(
+        archivedEntry!.purgeAt!.getTime() -
+          archivedEntry!.archivedAt!.getTime(),
+      ).toBe(45 * 86_400_000);
       expect(archived.items.map((item) => String(item._id))).toContain(
         bankQuestionId,
       );
@@ -372,6 +551,12 @@ describe('Durable quiz finalization', () => {
         bankQuestionId,
       );
       await bank.archive(String(isolatedCourseId), bankQuestionId!, actor);
+      await bank.remove(String(isolatedCourseId), bankQuestionId!, actor);
+      expect(
+        await db
+          .collection('question_bank_questions')
+          .findOne({ _id: new Types.ObjectId(bankQuestionId) }),
+      ).toBeNull();
       await expect(
         service.update(draftId, actor, { title: 'Edit after publication' }),
       ).rejects.toThrow('locked after publishing');
@@ -383,6 +568,9 @@ describe('Durable quiz finalization', () => {
       expect(attemptsStarted[0].attemptId).toEqual(
         attemptsStarted[1].attemptId,
       );
+      await expect(
+        service.remove(draftId, actor, { attempts: 1, submissions: 0 }),
+      ).rejects.toThrow('Wait until all attempts');
       const assigned = attemptsStarted[0].quiz.questions;
       expect(assigned.map((question) => question.id)).toEqual([
         multipleChoice.id,
@@ -494,6 +682,17 @@ describe('Durable quiz finalization', () => {
       ).resolves.toMatchObject({
         imageId: multipleChoice.optionImages[0].imageId,
       });
+      await expect(service.deletionSummary(draftId, actor)).resolves.toEqual({
+        attempts: 1,
+        submissions: 1,
+        active: 0,
+      });
+      await expect(
+        service.remove(draftId, actor, { attempts: 1, submissions: 0 }),
+      ).rejects.toThrow('Confirm the new counts');
+      await service.remove(draftId, actor, { attempts: 1, submissions: 1 });
+      expect(await attempts.countDocuments({ quizId: draftId })).toBe(0);
+      expect(await submissions.countDocuments({ quizId: draftId })).toBe(0);
     } finally {
       await Promise.all([
         attempts.deleteMany({ courseId: isolatedCourseId }),
@@ -510,6 +709,15 @@ describe('Durable quiz finalization', () => {
 
   it('retains the claimed answers when the submission write fails and retries the job', async () => {
     const { attempt, studentId } = await seed(-20_000);
+    const viewer: AuthenticatedUser = {
+      _id: new Types.ObjectId().toString(),
+      name: 'Quiz administrator',
+      role: 'admin',
+      permissions: [],
+      mustChangePassword: false,
+      tokenVersion: 0,
+    };
+    const before = await service.getAttemptSummary(String(quizId), viewer);
     const save = jest.spyOn(submissions.prototype, 'save');
     save.mockRejectedValueOnce(new Error('Transient MongoDB write failure'));
     try {
@@ -528,6 +736,13 @@ describe('Durable quiz finalization', () => {
       status: 'in_progress',
       finalization: { status: 'timed_out', answers: correct },
     });
+    await expect(
+      service.getAttemptSummary(String(quizId), viewer),
+    ).resolves.toMatchObject({
+      started: before.started,
+      inProgress: before.inProgress - 1,
+      finalizing: before.finalizing + 1,
+    });
     await service.handleAutoSubmitJob(
       String(attempt._id),
       String(quizId),
@@ -544,6 +759,13 @@ describe('Durable quiz finalization', () => {
     expect(submitted.submittedAt).toEqual(saved[0].submittedAt);
     await expect(attempts.findById(attempt._id).lean()).resolves.toMatchObject({
       status: 'timed_out',
+    });
+    await expect(
+      service.getAttemptSummary(String(quizId), viewer),
+    ).resolves.toMatchObject({
+      started: before.started,
+      finalizing: before.finalizing,
+      timedOut: before.timedOut + 1,
     });
   });
 

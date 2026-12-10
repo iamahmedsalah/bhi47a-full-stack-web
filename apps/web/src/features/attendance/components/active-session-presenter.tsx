@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useEffectEvent } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Clock, AlertCircle, StopCircle, UserPlus, RefreshCw, Edit2, BookOpen, Copy, MapPin, ExternalLink, Building2, GraduationCap, Monitor, MapPinned } from "lucide-react";
 import {
@@ -32,9 +33,10 @@ import {
   type CustomDropdownOption,
 } from "@/components/ui/custom-dropdown";
 import { toast } from "sonner";
-import { apiBaseUrl } from "@/lib/api";
+import { useRealtime } from "@/hooks/use-realtime";
 import { LocationCapture } from "./location-capture";
 import { LiveAttendeeStream } from "./live-attendee-stream";
+import { AttendancePagination } from "./attendance-pagination";
 import { AttendanceBonusDialog } from "./attendance-bonus-dialog";
 import { AttendanceExportButton } from "./attendance-export-button";
 import { getAttendanceErrorMessage } from "../schemas/attendance-schemas";
@@ -67,16 +69,46 @@ export function ActiveSessionPresenter({
     return initialQr.remainingSeconds || session.qrRotationSeconds || 20;
   });
   const [sessionRemainingSec, setSessionRemainingSec] = useState<number>(0);
-  const [attendees, setAttendees] = useState<AttendanceRecordDto[]>([]);
-  const [stats, setStats] = useState({
-    present: session.stats?.presentCount || 0,
-    late: session.stats?.lateCount || 0,
-    total: session.stats?.totalCheckedIn || 0,
+  const [locallyEnded, setIsSessionEnded] = useState(session.status !== "OPEN");
+  const [attendancePage, setAttendancePage] = useState(1);
+  const queryClient = useQueryClient();
+  const liveKey = ["attendance", "live-session", session._id] as const;
+  const refreshLive = () => {
+    void queryClient.invalidateQueries({ queryKey: liveKey });
+  };
+  const connected = useRealtime(locallyEnded ? null : `attendance:${session._id}`, refreshLive, 250);
+  const live = useQuery({
+    queryKey: [...liveKey, attendancePage],
+    enabled: !locallyEnded,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }) => {
+      const [details, records] = await Promise.all([
+        attendanceApi.getSessionDetails(session._id, signal),
+        attendanceApi.getSessionRecords(session._id, { page: attendancePage, limit: 100 }, signal),
+      ]);
+      return { details, records };
+    },
+    refetchInterval: connected ? 60_000 : 20_000,
   });
+  const remoteStatus = live.data?.details.status;
+  const isSessionEnded = locallyEnded || (remoteStatus !== undefined && remoteStatus !== "OPEN");
+  const attendees = live.data?.records.items ?? [];
+  const totals = live.data?.details.stats ?? session.stats;
+  const stats = {
+    present: totals?.presentCount ?? 0,
+    late: totals?.lateCount ?? 0,
+    total: totals?.totalCheckedIn ?? 0,
+  };
+  const notifyRemoteClose = useEffectEvent((status: "CLOSED" | "EXPIRED") => {
+    toast.info(status === "CLOSED"
+      ? (isArabic ? "تم إغلاق الجلسة" : "Attendance session closed")
+      : (isArabic ? "انتهت مدة جلسة الحضور" : "Attendance session expired"));
+    onSessionClosed();
+  });
+  useEffect(() => {
+    if (remoteStatus && remoteStatus !== "OPEN" && !locallyEnded) notifyRemoteClose(remoteStatus);
+  }, [remoteStatus, locallyEnded]);
 
-  const [isSessionEnded, setIsSessionEnded] = useState(
-    session.status !== "OPEN",
-  );
   const [isClosing, setIsClosing] = useState(false);
   const [showCloseDialog, setShowCloseDialog] = useState(false);
   const [showManualAddDialog, setShowManualAddDialog] = useState(false);
@@ -272,104 +304,6 @@ export function ActiveSessionPresenter({
     }
   };
 
-  // 1. Poll persisted records so updates remain reliable when the API scales
-  // across multiple Vercel Function instances. SSE below remains the fast path.
-  useEffect(() => {
-    let isCancelled = false;
-
-    const refreshAttendees = async () => {
-      try {
-        const response = await attendanceApi.getSessionRecords(session._id, {
-          limit: 100,
-        });
-        if (isCancelled) return;
-
-        setAttendees(response.items);
-        setStats({
-          present: response.items.filter((item) => item.status === "present")
-            .length,
-          late: response.items.filter((item) => item.status === "late").length,
-          total: response.total,
-        });
-      } catch (error) {
-        console.error("Failed to refresh attendees", error);
-      }
-    };
-
-    void refreshAttendees();
-    const interval = window.setInterval(() => {
-      if (!isSessionEnded) void refreshAttendees();
-    }, 20_000);
-
-    return () => {
-      isCancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [session._id, isSessionEnded]);
-
-  // 2. Real-Time Server-Sent Events (SSE) Stream
-  useEffect(() => {
-    const sseUrl = `${apiBaseUrl}/attendance/sessions/${session._id}/live`;
-    let eventSource: EventSource | null = null;
-
-    try {
-      eventSource = new EventSource(sseUrl, { withCredentials: true });
-
-      eventSource.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data.type === "CHECK_IN" && data.record) {
-            const incoming = { ...data.record, _id: data.record._id || data.record.id };
-            setAttendees((prev) => {
-              if (prev.some((a) => a._id === incoming._id)) return prev;
-              return [incoming, ...prev];
-            });
-
-            setStats((prev) => {
-              const isLate = data.record.status === "late";
-              return {
-                total: prev.total + 1,
-                present: isLate ? prev.present : prev.present + 1,
-                late: isLate ? prev.late + 1 : prev.late,
-              };
-            });
-
-            toast.success(
-              isArabic
-                ? `تسجيل حضور: ${data.record.studentName} (${data.record.status === "late" ? "متأخر" : "حاضر"})`
-                : `Checked in: ${data.record.studentName}`,
-            );
-          } else if (data.type === "STATUS_CHANGE" && data.record) {
-            const targetId = data.record._id || data.record.id;
-            setAttendees((prev) =>
-              prev.map((a) =>
-                a._id === targetId ? { ...a, ...data.record, _id: a._id } : a,
-              ),
-            );
-          } else if (data.type === "SESSION_CLOSED") {
-            toast.info(isArabic ? "تم إغلاق الجلسة" : "Session closed");
-            setIsSessionEnded(true);
-            onSessionClosed();
-          }
-        } catch (e) {
-          console.error("Failed to parse SSE payload", e);
-        }
-      };
-
-      eventSource.onerror = (e) => {
-        console.warn("SSE connection interrupted, fallback in place", e);
-      };
-    } catch (e) {
-      console.warn("SSE not supported or failed to connect", e);
-    }
-
-    return () => {
-      if (eventSource) {
-        eventSource.close();
-      }
-    };
-  }, [session._id, isArabic, onSessionClosed]);
-
   // 3. QR Rotation & Session Countdown Timer
   useEffect(() => {
     if (isSessionEnded) return;
@@ -475,6 +409,7 @@ export function ActiveSessionPresenter({
     setIsClosing(true);
     try {
       await attendanceApi.closeSession(session._id);
+      setIsSessionEnded(true);
       toast.success(
         isArabic ? "تم إنهاء جلسة الحضور بنجاح" : "Attendance session closed",
       );
@@ -497,17 +432,12 @@ export function ActiveSessionPresenter({
     setIsSubmittingManual(true);
     setManualError(null);
     try {
-      const record = await attendanceApi.manualStudentCheckIn(session._id, {
+      await attendanceApi.manualStudentCheckIn(session._id, {
         studentCode: manualStudentCode.trim(),
         status: manualStatus,
         reason: manualReason || undefined,
       });
-      setAttendees((prev) => [record, ...prev]);
-      setStats((prev) => ({
-        total: prev.total + 1,
-        present: manualStatus === "present" ? prev.present + 1 : prev.present,
-        late: manualStatus === "late" ? prev.late + 1 : prev.late,
-      }));
+      refreshLive();
       toast.success(
         isArabic
           ? `تم تسجيل حضور الطالب [${manualStudentCode}] يدويًا بنجاح`
@@ -532,16 +462,14 @@ export function ActiveSessionPresenter({
 
     setIsUpdatingStatus(true);
     try {
-      const updated = await attendanceApi.manualUpdateRecord(
+      await attendanceApi.manualUpdateRecord(
         selectedRecord._id,
         {
           status: editStatus,
           reason: editReason || "Correction by academic staff",
         },
       );
-      setAttendees((prev) =>
-        prev.map((a) => (a._id === updated._id ? updated : a)),
-      );
+      refreshLive();
       toast.success(isArabic ? "تم تعديل الحالة بنجاح" : "Status updated");
       setSelectedRecord(null);
     } catch {
@@ -832,30 +760,39 @@ export function ActiveSessionPresenter({
           )}
         </div>
 
-        <LiveAttendeeStream
-          records={attendees}
-          stats={stats}
-          hall={currentSession.location}
-          isArabic={isArabic}
-          isLive={!isSessionEnded}
-          onEdit={(record) => {
-            setSelectedRecord(record);
-            setEditStatus(record.status);
-            setEditReason("");
-          }}
-          onAwardBonus={(record) => setBonusRecord(record)}
-        />
+        <div className="min-w-0 lg:col-span-7">
+          <LiveAttendeeStream
+            records={attendees}
+            stats={stats}
+            hall={currentSession.location}
+            isArabic={isArabic}
+            isLive={!isSessionEnded}
+            onEdit={(record) => {
+              setSelectedRecord(record);
+              setEditStatus(record.status);
+              setEditReason("");
+            }}
+            onAwardBonus={(record) => setBonusRecord(record)}
+          />
+          {live.data && (attendancePage > 1 || live.data.records.totalPages > 1) && (
+            <AttendancePagination
+              page={attendancePage}
+              limit={live.data.records.limit}
+              total={live.data.records.total}
+              totalPages={live.data.records.totalPages}
+              onPage={setAttendancePage}
+              isArabic={isArabic}
+              disabled={live.isPlaceholderData}
+            />
+          )}
+        </div>
       </div>
 
       <AttendanceBonusDialog
         record={bonusRecord}
         isArabic={isArabic}
         onClose={() => setBonusRecord(null)}
-        onSaved={(updated) => {
-          setAttendees((prev) =>
-            prev.map((a) => (a._id === updated._id ? { ...a, ...updated } : a)),
-          );
-        }}
+        onSaved={refreshLive}
       />
 
       {/* Dialog: Confirm Close Session */}

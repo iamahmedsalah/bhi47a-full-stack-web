@@ -4,16 +4,20 @@ import type { QuizQuestion } from './schemas/quiz.schema';
 
 type QuestionContent = Omit<QuizQuestion, 'id'>;
 
-function normalizeText(text: string): string {
+export function normalizeQuestionText(text: string): string {
   return text.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
 }
 
-export function questionContentHash(question: QuestionContent): string {
-  const options = question.options.map(normalizeText);
+export function questionContentHash(
+  question: QuestionContent,
+  fingerprints: ReadonlyMap<string, string> = new Map(),
+): string {
+  const imageIdentity = (id: string) => fingerprints.get(id) ?? id;
+  const options = question.options.map(normalizeQuestionText);
   const optionImages = new Map(
     question.optionImages?.map(({ optionIndex, imageId }) => [
       optionIndex,
-      imageId,
+      imageIdentity(imageId),
     ]),
   );
   const content = optionImages.size
@@ -21,9 +25,11 @@ export function questionContentHash(question: QuestionContent): string {
         .map(
           (option, index) => [option, optionImages.get(index) ?? null] as const,
         )
-        .toSorted(([left], [right]) =>
-          left < right ? -1 : left > right ? 1 : 0,
-        )
+        .toSorted((left, right) => {
+          const a = JSON.stringify(left);
+          const b = JSON.stringify(right);
+          return a < b ? -1 : a > b ? 1 : 0;
+        })
     : question.type === 'mcq'
       ? options.toSorted()
       : options;
@@ -31,10 +37,15 @@ export function questionContentHash(question: QuestionContent): string {
     .update(
       JSON.stringify([
         question.type,
-        normalizeText(question.text),
-        options[question.correctOptionIndex],
+        normalizeQuestionText(question.text),
+        optionImages.size
+          ? [
+              options[question.correctOptionIndex],
+              optionImages.get(question.correctOptionIndex) ?? null,
+            ]
+          : options[question.correctOptionIndex],
         content,
-        question.imageId ?? null,
+        question.imageId ? imageIdentity(question.imageId) : null,
       ]),
     )
     .digest('hex');
@@ -79,7 +90,7 @@ export function questionValidationError(
   if (!isQuizQuestionMark(question.points)) {
     return QUIZ_MARKS_ERROR;
   }
-  const options = question.options.map(normalizeText);
+  const options = question.options.map(normalizeQuestionText);
   const validCount =
     question.type === 'mcq'
       ? options.length >= 2 && options.length <= 4

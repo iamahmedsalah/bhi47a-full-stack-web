@@ -10,6 +10,7 @@ import {
   HttpCode,
   HttpStatus,
   Req,
+  Optional,
 } from '@nestjs/common';
 import * as express from 'express';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
@@ -30,12 +31,16 @@ import { CurrentUser } from './decorators/current-user.decorator';
 import { BrowserAuth } from './guards/auth-origin.guard';
 import { SensitiveOperation } from './guards/recent-auth.guard';
 import { measureDatabaseStage } from '../../core/metrics/request-query-context';
+import { RealtimeBus } from '../../core/realtime/realtime-bus.service';
 
 @ApiTags('Auth')
 @Controller('auth')
 @BrowserAuth()
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    @Optional() private readonly realtime?: RealtimeBus,
+  ) {}
 
   @Public()
   @Post('student/login')
@@ -118,6 +123,7 @@ export class AuthController {
       } catch {
         // Non-blocking: proceed with clearing cookies even if DB activity update fails
       }
+      this.realtime?.publish('presence');
     }
     this.authService.clearCookieToken(res);
     return { message: 'تم تسجيل الخروج بنجاح' }; // Logged out successfully
@@ -262,6 +268,14 @@ export class AuthController {
       req,
     );
     return { user: result.user, csrfToken };
+  }
+
+  @Post('presence')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async presence(@Req() req: express.Request) {
+    if (await this.authService.recordPresence(req.cookies.access_token)) {
+      this.realtime?.publish('presence');
+    }
   }
 
   @Post('heartbeat')

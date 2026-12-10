@@ -12,6 +12,7 @@ import type { AuthenticationResponseJSON } from '@simplewebauthn/browser';
 import { ReauthDialog } from '@/components/auth/reauth-dialog';
 import { SessionTimeoutDialog } from '@/components/common/session-timer-widget';
 import { confirmManualLogout } from '@/hooks/use-session-timer';
+import { usePortalPresence } from '@/hooks/use-portal-presence';
 
 interface User {
   _id: string;
@@ -131,6 +132,10 @@ export function AuthProvider({
     refetchOnWindowFocus: false,
     enabled: !isLoggingOut && !isPublicMarketingRoute(pathname),
   });
+
+  usePortalPresence(meQuery.data?._id,
+    !isLoggingOut && !meQuery.isError && !meQuery.data?.mustChangePassword && !isPublicRoute(pathname),
+    meQuery.data?.session?.absoluteExpiresAt);
 
   const executeLogin = useCallback(async (
     type: 'student' | 'admin' | 'google' | 'passkey',

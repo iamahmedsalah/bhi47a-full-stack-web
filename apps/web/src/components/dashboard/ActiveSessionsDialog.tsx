@@ -2,8 +2,11 @@
 
 import { curriculumDepartmentLabel } from "@student-portal/shared";
 
-import React, { useState, useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import React, { useState } from 'react';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useDebouncedSearch } from '@/hooks/use-debounced-search';
+import { useRealtime } from '@/hooks/use-realtime';
+import type { PresenceSummary } from '@/hooks/use-portal-presence';
 import {
   Dialog,
   DialogContent,
@@ -59,13 +62,8 @@ export interface ActiveSessionItem {
 }
 
 interface ActiveSessionsResponse {
-  windowMinutes: number;
-  totalActive: number;
-  onlineNow: number;
-  onlineStudents?: number;
-  totalStudents?: number;
-  onlineStaff?: number;
-  totalStaff?: number;
+  summary: PresenceSummary;
+  nextCursor: string | null;
   items: ActiveSessionItem[];
 }
 
@@ -133,61 +131,52 @@ export function ActiveSessionsDialog({
   const [categoryTab, setCategoryTab] = useState<'all' | 'students' | 'staff'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'recent'>('all');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [cursors, setCursors] = useState<string[]>([]);
+  const [searchDraft, setSearchDraft] = useDebouncedSearch(searchTerm, (value) => {
+    setSearchTerm(value.trim());
+    setCursors([]);
+  });
+  const selectCategory = (category: typeof categoryTab) => {
+    setCategoryTab(category);
+    setCursors([]);
+  };
+  const selectStatus = (status: typeof statusFilter) => {
+    setStatusFilter(status);
+    setCursors([]);
+  };
+  const params = { windowMinutes: 60, role: categoryTab, status: statusFilter,
+    search: searchTerm, cursor: cursors.at(-1) };
+  const queryKey = queryKeys.students.activeSessions(params);
+  const queryClient = useQueryClient();
+  const connected = useRealtime(open ? 'presence' : null, () => {
+    void queryClient.invalidateQueries({ queryKey, exact: true });
+  });
 
   const {
     data,
     isLoading,
     isFetching,
+    isError,
+    isPlaceholderData,
     refetch,
   } = useQuery<ActiveSessionsResponse>({
-    queryKey: queryKeys.students.activeSessions({ windowMinutes: 60 }),
-    queryFn: async () => {
+    queryKey,
+    queryFn: async ({ signal }) => {
       const res = await api.get<ActiveSessionsResponse>('/admin/students/active-sessions', {
-        params: { windowMinutes: 60 },
+        params, signal,
       });
       return res.data;
     },
     enabled: open,
+    placeholderData: keepPreviousData,
     refetchInterval: open ? 15_000 : false,
   });
 
-  const items = useMemo(() => data?.items || [], [data?.items]);
-
-  const studentsList = useMemo(() => items.filter((i) => i.role === 'student'), [items]);
-  const staffList = useMemo(() => items.filter((i) => i.role !== 'student'), [items]);
-
-  const onlineStudentsCount = useMemo(
-    () => data?.onlineStudents ?? studentsList.filter((i) => i.isOnline).length,
-    [data?.onlineStudents, studentsList],
-  );
-
-  const onlineStaffCount = useMemo(
-    () => data?.onlineStaff ?? staffList.filter((i) => i.isOnline).length,
-    [data?.onlineStaff, staffList],
-  );
-
-  const filteredItems = useMemo(() => {
-    return items.filter((item) => {
-      // Category filter (Students vs Staff vs All)
-      if (categoryTab === 'students' && item.role !== 'student') return false;
-      if (categoryTab === 'staff' && item.role === 'student') return false;
-
-      // Status filter (Online now vs Recent)
-      if (statusFilter === 'online' && !item.isOnline) return false;
-      if (statusFilter === 'recent' && item.isOnline) return false;
-
-      // Search term
-      if (!searchTerm.trim()) return true;
-      const q = searchTerm.toLowerCase().trim();
-      const matchName = (item.name || '').toLowerCase().includes(q);
-      const matchNameAr = (item.nameAr || '').toLowerCase().includes(q);
-      const matchCode = (item.studentCode || '').toLowerCase().includes(q);
-      const matchEmail = (item.academicEmail || '').toLowerCase().includes(q);
-      const matchDept = (item.department || '').toLowerCase().includes(q);
-      const matchRole = (item.roleLabelAr || item.roleLabelEn || '').toLowerCase().includes(q);
-      return matchName || matchNameAr || matchCode || matchEmail || matchDept || matchRole;
-    });
-  }, [items, categoryTab, statusFilter, searchTerm]);
+  const items = data?.items ?? [];
+  const summary = data?.summary;
+  const nextCursor = data?.nextCursor;
+  const onlineStudentsCount = summary?.onlineStudents ?? 0;
+  const onlineStaffCount = summary?.onlineStaff ?? 0;
 
   const handleCopyCode = (code: string) => {
     if (!code) return;
@@ -196,8 +185,8 @@ export function ActiveSessionsDialog({
     setTimeout(() => setCopiedCode(null), 2000);
   };
 
-  const totalActive = data?.totalActive ?? items.length;
-  const onlineNow = data?.onlineNow ?? (onlineStudentsCount + onlineStaffCount);
+  const totalActive = summary?.totalActive ?? 0;
+  const onlineNow = summary?.onlineNow ?? 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -249,8 +238,8 @@ export function ActiveSessionsDialog({
           <div className="grid grid-cols-3 gap-3 mt-4">
             <div
               onClick={() => {
-                setCategoryTab('students');
-                setStatusFilter('online');
+                selectCategory('students');
+                selectStatus('online');
               }}
               className={cn(
                 'rounded-xl border p-2.5 text-center transition-all cursor-pointer select-none',
@@ -273,8 +262,8 @@ export function ActiveSessionsDialog({
 
             <div
               onClick={() => {
-                setCategoryTab('staff');
-                setStatusFilter('online');
+                selectCategory('staff');
+                selectStatus('online');
               }}
               className={cn(
                 'rounded-xl border p-2.5 text-center transition-all cursor-pointer select-none',
@@ -297,8 +286,8 @@ export function ActiveSessionsDialog({
 
             <div
               onClick={() => {
-                setCategoryTab('all');
-                setStatusFilter('all');
+                selectCategory('all');
+                selectStatus('all');
               }}
               className={cn(
                 'rounded-xl border p-2.5 text-center transition-all cursor-pointer select-none',
@@ -309,7 +298,7 @@ export function ActiveSessionsDialog({
             >
               <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-muted-foreground">
                 <Users className="h-3.5 w-3.5 text-primary" />
-                <span>{isAr ? 'إجمالي الجلسات النشطة' : 'Total Active Sessions'}</span>
+                <span>{isAr ? 'الحسابات المتصلة والنشطة مؤخرًا' : 'Online and recently active accounts'}</span>
               </div>
               <p className="font-mono text-xl font-bold text-foreground mt-0.5">
                 {totalActive}
@@ -322,7 +311,7 @@ export function ActiveSessionsDialog({
             <div className="flex items-center gap-1 rounded-squircle border border-border/70 bg-surface/60 p-1 text-xs">
               <button
                 type="button"
-                onClick={() => setCategoryTab('all')}
+                onClick={() => selectCategory('all')}
                 className={cn(
                   'rounded-squircle px-3 py-1 text-xs font-medium transition-all cursor-pointer',
                   categoryTab === 'all'
@@ -330,11 +319,11 @@ export function ActiveSessionsDialog({
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                {isAr ? 'الكل' : 'All'} ({items.length})
+                {isAr ? 'الكل' : 'All'} ({totalActive})
               </button>
               <button
                 type="button"
-                onClick={() => setCategoryTab('students')}
+                onClick={() => selectCategory('students')}
                 className={cn(
                   'rounded-squircle px-3 py-1 text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5',
                   categoryTab === 'students'
@@ -343,11 +332,11 @@ export function ActiveSessionsDialog({
                 )}
               >
                 <GraduationCap className="h-3.5 w-3.5" />
-                <span>{isAr ? 'الطلاب' : 'Students'}</span> ({studentsList.length})
+                <span>{isAr ? 'الطلاب' : 'Students'}</span> ({summary?.totalStudents ?? 0})
               </button>
               <button
                 type="button"
-                onClick={() => setCategoryTab('staff')}
+                onClick={() => selectCategory('staff')}
                 className={cn(
                   'rounded-squircle px-3 py-1 text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5',
                   categoryTab === 'staff'
@@ -356,7 +345,7 @@ export function ActiveSessionsDialog({
                 )}
               >
                 <Briefcase className="h-3.5 w-3.5" />
-                <span>{isAr ? 'هيئة التدريس والإدارة' : 'Faculty & Staff'}</span> ({staffList.length})
+                <span>{isAr ? 'هيئة التدريس والإدارة' : 'Faculty & Staff'}</span> ({summary?.totalStaff ?? 0})
               </button>
             </div>
 
@@ -364,7 +353,7 @@ export function ActiveSessionsDialog({
             <div className="flex items-center gap-1 rounded-squircle border border-border/70 bg-surface/50 p-1 text-xs">
               <button
                 type="button"
-                onClick={() => setStatusFilter('all')}
+                onClick={() => selectStatus('all')}
                 className={cn(
                   'rounded-squircle px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
                   statusFilter === 'all'
@@ -376,7 +365,7 @@ export function ActiveSessionsDialog({
               </button>
               <button
                 type="button"
-                onClick={() => setStatusFilter('online')}
+                onClick={() => selectStatus('online')}
                 className={cn(
                   'rounded-squircle px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer flex items-center gap-1',
                   statusFilter === 'online'
@@ -389,7 +378,7 @@ export function ActiveSessionsDialog({
               </button>
               <button
                 type="button"
-                onClick={() => setStatusFilter('recent')}
+                onClick={() => selectStatus('recent')}
                 className={cn(
                   'rounded-squircle px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
                   statusFilter === 'recent'
@@ -412,8 +401,9 @@ export function ActiveSessionsDialog({
             />
             <input
               type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              value={searchDraft}
+              maxLength={100}
+              onChange={(e) => setSearchDraft(e.target.value)}
               placeholder={
                 categoryTab === 'students'
                   ? isAr
@@ -442,7 +432,11 @@ export function ActiveSessionsDialog({
               <RefreshCw className="h-7 w-7 animate-spin text-primary" />
               <p className="text-xs">{isAr ? 'جاري فحص وتحديث جلسات المستخدمين...' : 'Loading active sessions...'}</p>
             </div>
-          ) : filteredItems.length === 0 ? (
+          ) : isError && !data ? (
+            <p className="py-10 text-center text-sm text-muted-foreground" role="alert">
+              {isAr ? 'تعذّر تحميل المتواجدين. جرّب التحديث.' : 'Could not load users. Refresh to try again.'}
+            </p>
+          ) : items.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-64 rounded-xl border border-dashed border-border/70 p-6 text-center text-muted-foreground gap-2">
               <Users className="h-8 w-8 text-muted-foreground/50" />
               <p className="text-sm font-semibold text-foreground/80">
@@ -462,7 +456,7 @@ export function ActiveSessionsDialog({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {filteredItems.map((item) => {
+              {items.map((item) => {
                 const displayName = isAr ? item.nameAr || item.name : item.name;
                 const isStudent = item.role === 'student';
                 const isCopied = copiedCode === item.studentCode;
@@ -611,10 +605,26 @@ export function ActiveSessionsDialog({
             <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
             <span>
               {isAr
-                ? 'يتم تحديث الجلسات تلقائياً كل 15 ثانية فور حدوث أي نشاط أو خروج'
-                : 'Sessions auto-refresh every 15 seconds in real time'}
+                ? (connected ? 'التحديث اللحظي متصل' : 'تحديث تلقائي كل 15 ثانية')
+                : (connected ? 'Live updates connected' : 'Auto-refresh every 15 seconds')}
             </span>
           </div>
+
+          {(cursors.length > 0 || nextCursor) && (
+            <nav aria-label={isAr ? 'صفحات المتواجدين' : 'Online users pages'} className="flex items-center gap-2">
+              <button type="button" className="rounded-squircle border px-2 py-1 disabled:opacity-50"
+                disabled={!cursors.length || isPlaceholderData}
+                onClick={() => setCursors((current) => current.slice(0, -1))}>
+                {isAr ? 'السابق' : 'Previous'}
+              </button>
+              <span>{cursors.length + 1}</span>
+              <button type="button" className="rounded-squircle border px-2 py-1 disabled:opacity-50"
+                disabled={!nextCursor || isPlaceholderData}
+                onClick={() => { if (nextCursor) setCursors((current) => [...current, nextCursor]); }}>
+                {isAr ? 'التالي' : 'Next'}
+              </button>
+            </nav>
+          )}
 
           <button
             type="button"

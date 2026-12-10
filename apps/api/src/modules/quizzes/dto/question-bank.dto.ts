@@ -30,6 +30,11 @@ export class CommitBankImportDto {
 
 export class QueryQuestionBankDto {
   @IsOptional()
+  @Type(() => Number)
+  @IsIn([1])
+  mine?: 1;
+
+  @IsOptional()
   @IsIn(['active', 'archived'])
   status?: 'active' | 'archived';
 
@@ -63,4 +68,18 @@ export class QueryQuestionBankDto {
   @Min(1)
   @Max(100)
   limit?: number;
+}
+
+export class SelectBankQuestionsDto extends QueryQuestionBankDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  capacity!: number;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsMongoId({ each: true })
+  excludeIds?: string[];
 }

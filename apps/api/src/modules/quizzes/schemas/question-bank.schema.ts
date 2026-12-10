@@ -9,6 +9,8 @@ import {
 
 @Schema({ collection: 'question_bank_questions', timestamps: true })
 export class QuestionBankQuestion {
+  @Prop({ type: Number, select: false })
+  referenceVersion?: number;
   @Prop({ type: Types.ObjectId, ref: 'Course', required: true })
   courseId!: Types.ObjectId;
 
@@ -50,11 +52,18 @@ export class QuestionBankQuestion {
 
   @Prop({ default: false })
   isArchived!: boolean;
+
+  @Prop({ type: Date })
+  archivedAt?: Date;
+
+  @Prop({ type: Date })
+  purgeAt?: Date;
 }
 
 export const QuestionBankSchema =
   SchemaFactory.createForClass(QuestionBankQuestion);
 QuestionBankSchema.index({ courseId: 1, contentHash: 1 }, { unique: true });
+QuestionBankSchema.index({ isArchived: 1, purgeAt: 1 });
 QuestionBankSchema.index({
   courseId: 1,
   isArchived: 1,

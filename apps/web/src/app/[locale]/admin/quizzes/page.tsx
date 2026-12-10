@@ -7,7 +7,8 @@ import type { QuizReleaseMode } from '@student-portal/shared';
 import { Checkbox } from '@/components/ui/checkbox';
 import { toCairoDateTimeLocal as toDateTimeLocal, cairoDateTimeToIso } from '@/lib/cairo-time';
 import { replaceImportedQuestions } from '@/features/quizzes/import-utils';
-import { bankImagePath, getQuizAnalytics, getQuizCourseOptions } from '@/features/quizzes/api';
+import { bankImagePath, getQuizAnalytics, getQuizAttemptSummary, getQuizCourseOptions } from '@/features/quizzes/api';
+import { useRealtime } from '@/hooks/use-realtime';
 import { QuizBuilder } from '@/features/quizzes/components/builder/quiz-builder';
 import { CorrectAnswerRadio } from '@/features/quizzes/components/correct-answer-radio';
 import { QuizSectionAnalytics } from '@/features/quizzes/components/quiz-section-analytics';
@@ -104,6 +105,7 @@ import {
   createQuiz,
   updateQuiz,
   deleteQuiz,
+  getQuizDeletionSummary,
   getQuizSubmissions,
   exportQuizAnalysis,
   parseQuestionsExcel,
@@ -1498,6 +1500,19 @@ function SubmissionsModal({
   const [selectedSubmission, setSelectedSubmission] = useState<QuizSubmission | null>(null);
   const [isExporting, setIsExporting] = useState(false);
 
+  const queryClient = useQueryClient();
+  const quizId = quiz?._id;
+  const attemptKey = ['quiz-attempt-summary', quizId] as const;
+  const connected = useRealtime(open && quizId ? `quiz:${quizId}` : null, () => {
+    void queryClient.invalidateQueries({ queryKey: attemptKey, exact: true });
+  }, 400);
+  const attemptSummary = useQuery({
+    queryKey: attemptKey,
+    queryFn: ({ signal }) => getQuizAttemptSummary(quizId!, signal),
+    enabled: Boolean(open && quizId),
+    refetchInterval: connected ? 60_000 : 20_000,
+  });
+  const liveAttempts = attemptSummary.data;
   const submissionsQuery = useQuery({
     queryKey: ['quiz-submissions', quiz?._id],
     queryFn: () => getQuizSubmissions(quiz!._id),
@@ -1694,6 +1709,23 @@ function SubmissionsModal({
           </div>
         </DialogHeader>
 
+        {liveAttempts && (
+          <dl className="grid grid-cols-2 gap-2 rounded-xl border border-border p-3 text-sm sm:grid-cols-3">
+            {[
+              [isAr ? 'بدأوا' : 'Started', liveAttempts.started],
+              [isAr ? 'قيد الحل' : 'In progress', liveAttempts.inProgress],
+              [isAr ? 'جارٍ إنهاؤها' : 'Finalizing', liveAttempts.finalizing],
+              [isAr ? 'سلّموا' : 'Submitted', liveAttempts.submitted],
+              [isAr ? 'انتهى الوقت' : 'Timed out', liveAttempts.timedOut],
+              [isAr ? 'انتهت بالخروج' : 'Ended by exit', liveAttempts.terminated],
+            ].map(([label, count]) => (
+              <div className="flex justify-between gap-2 px-2 py-1" key={label}>
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="font-medium tabular-nums">{count}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
         {submissionsQuery.isLoading ? (
           <div className="flex h-64 items-center justify-center">
             <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -2118,14 +2150,46 @@ function AdminQuizzesContent() {
   const [courseFilter, setCourseFilter] = useState(urlCourseId);
   const [activeTab, setActiveTab] = useState('list');
   const [builder, setBuilder] = useState<{ courseId: string; quizId?: string }>();
+  const [builderDirty, setBuilderDirty] = useState(false);
+  const [pendingBuilder, setPendingBuilder] = useState<typeof builder>();
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [selectedQuiz, setSelectedQuiz] = useState<QuizItem | null>(null);
   const [submissionsQuiz, setSubmissionsQuiz] = useState<QuizItem | null>(null);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [quizToDelete, setQuizToDelete] = useState<QuizItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [previewQuiz, setPreviewQuiz] = useState<QuizItem | null>(null);
   const [, setLoadingQuizId] = useState<string | null>(null);
+  const editId = searchParams?.get('edit');
+  const requestedEditor = !builder && canWrite && editId ? { courseId: '', quizId: editId } : undefined;
+  const openEditor = builder ?? requestedEditor;
+  const visibleTab = canWrite ? requestedEditor ? 'builder' : activeTab : 'list';
+  const deletionSummary = useQuery({
+    queryKey: ['quiz-deletion-summary', quizToDelete?._id],
+    queryFn: () => getQuizDeletionSummary(quizToDelete!._id),
+    enabled: isDeleteOpen && Boolean(quizToDelete),
+    refetchOnMount: 'always',
+  });
+
+  function showList() {
+    if (requestedEditor) setBuilder(requestedEditor);
+    setActiveTab('list');
+    if (editId) {
+      const next = new URLSearchParams(searchParams.toString());
+      next.delete('edit');
+      router.replace(`/${locale}/admin/quizzes${next.size ? `?${next}` : ''}`);
+    }
+  }
+
+  function openBuilder(next: NonNullable<typeof builder>) {
+    if (builderDirty && openEditor?.quizId !== next.quizId) {
+      setPendingBuilder(next);
+      return;
+    }
+    setBuilder(next);
+    setActiveTab('builder');
+  }
 
   const handleOpenEdit = async (quiz: QuizItem) => {
     try {
@@ -2133,7 +2197,8 @@ function AdminQuizzesContent() {
       const full = await getQuiz(quiz._id);
       if (!(full.canEdit ?? user?.role === 'admin')) return;
       if (full.presentationVersion === 2) {
-        router.push(`/${locale}/admin/quizzes/${full._id}/edit`);
+        queryClient.setQueryData(['quiz-builder', user?._id, full._id], full);
+        openBuilder({ courseId: full.courseId, quizId: full._id });
         return;
       }
       setSelectedQuiz(full);
@@ -2192,21 +2257,27 @@ function AdminQuizzesContent() {
   }, [coursesList]);
 
   const handleDelete = async () => {
-    if (!quizToDelete) return;
+    if (!quizToDelete || !deletionSummary.data || deletionSummary.data.active || deleting) return;
+    setDeleting(true);
     try {
-      await deleteQuiz(quizToDelete._id);
+      const { attempts, submissions } = deletionSummary.data;
+      await deleteQuiz(quizToDelete._id, { attempts, submissions });
       toast.success(isAr ? 'تم حذف الاختبار بنجاح' : 'Quiz deleted successfully');
       setIsDeleteOpen(false);
       setQuizToDelete(null);
-      void queryClient.invalidateQueries({ queryKey: ['admin-quizzes'] });
     } catch (err) {
       toast.error(getApiErrorMessage(err));
+      setIsDeleteOpen(true);
+      await deletionSummary.refetch();
+    } finally {
+      setDeleting(false);
+      void queryClient.invalidateQueries({ queryKey: ['admin-quizzes'] });
     }
   };
 
   const handleTogglePublish = async (quiz: QuizItem) => {
     if (quiz.presentationVersion === 2 && !quiz.publishedAt) {
-      router.push(`/${locale}/admin/quizzes/${quiz._id}/edit`);
+      await handleOpenEdit(quiz);
       return;
     }
     try {
@@ -2535,11 +2606,10 @@ function AdminQuizzesContent() {
         }
         icon={<HelpCircle className="h-6 w-6 text-primary" />}
       />
-      <Tabs dir={isAr ? 'rtl' : 'ltr'} value={canWrite ? activeTab : 'list'} onValueChange={setActiveTab} activationMode="manual" className="space-y-4">
+      <Tabs dir={isAr ? 'rtl' : 'ltr'} value={visibleTab} onValueChange={(tab) => tab === 'list' ? showList() : setActiveTab(tab)} activationMode="manual" className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           {canWrite && <Button className="font-semibold" onClick={() => {
-            if (!builder || builder.quizId) setBuilder({ courseId: courseFilter === 'ALL' ? '' : courseFilter });
-            setActiveTab('builder');
+            openBuilder(openEditor && !openEditor.quizId ? openEditor : { courseId: courseFilter === 'ALL' ? '' : courseFilter });
           }}>
             <Plus aria-hidden="true" />{isAr ? 'إنشاء كويز جديد' : 'Create Quiz'}
           </Button>}
@@ -2547,7 +2617,7 @@ function AdminQuizzesContent() {
             <TabsTrigger value="list" className="gap-2 rounded-squircle data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
               <ListChecks className="size-4" aria-hidden="true" />{isAr ? 'جدول الكويزات' : 'Quiz List'}
             </TabsTrigger>
-            {canWrite && builder && <TabsTrigger value="builder" className="gap-2 rounded-squircle data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
+            {canWrite && openEditor && <TabsTrigger value="builder" className="gap-2 rounded-squircle data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
               <Edit2 className="size-4" aria-hidden="true" />{isAr ? 'تحرير كويز' : 'Quiz Builder'}
             </TabsTrigger>}
           </TabsList>
@@ -2594,10 +2664,12 @@ function AdminQuizzesContent() {
       />}
       </TabsContent>
 
-      {canWrite && builder && <TabsContent value="builder" forceMount className="data-[state=inactive]:hidden">
-        <QuizBuilder initialCourseId={builder.courseId} quizId={builder.quizId} workspace={{
-          onOpenDraft: (quizId) => setBuilder((current) => current && { ...current, quizId }),
-          onPublish: () => { setBuilder(undefined); setActiveTab('list'); },
+      {canWrite && openEditor && <TabsContent value="builder" forceMount className="data-[state=inactive]:hidden">
+        <QuizBuilder initialCourseId={openEditor.courseId} quizId={openEditor.quizId} workspace={{
+          onOpenDraft: (quizId) => setBuilder({ ...openEditor, quizId }),
+          onPublish: () => { showList(); setBuilder(undefined); setBuilderDirty(false); },
+          onBack: showList,
+          onDirtyChange: setBuilderDirty,
         }} />
       </TabsContent>}
       </Tabs>
@@ -2653,19 +2725,28 @@ function AdminQuizzesContent() {
         isAr={isAr}
       />
 
-      {/* Delete Confirmation */}
+      <ConfirmDialog dir={isAr ? 'rtl' : 'ltr'} open={Boolean(pendingBuilder)} onOpenChange={(open) => { if (!open) setPendingBuilder(undefined); }}
+        title={isAr ? 'فتح كويز تاني؟' : 'Open another quiz?'}
+        description={isAr ? 'عندك تعديلات في المحرر لسه ما اتحفظتش على الخادم.' : 'The current editor has changes that have yet to be saved to the server.'}
+        confirmLabel={isAr ? 'فتح الكويز' : 'Open quiz'} cancelLabel={isAr ? 'متابعة التعديل' : 'Keep editing'}
+        destructive={false} onConfirm={() => { setBuilder(pendingBuilder); setActiveTab('builder'); setBuilderDirty(false); }} />
+
       <ConfirmDialog
+        dir={isAr ? 'rtl' : 'ltr'}
         open={isDeleteOpen}
         onOpenChange={setIsDeleteOpen}
         title={isAr ? 'حذف الاختبار' : 'Delete Quiz'}
         description={
-          isAr
-            ? `هل أنت متأكد من حذف الاختبار "${quizToDelete?.title}"؟ سيتم حذف جميع إجابات وتسليمات الطلاب المرتبطة به نهائياً.`
-            : `Are you sure you want to delete "${quizToDelete?.title}"? All student attempts will be deleted permanently.`
+          deletionSummary.isError ? getApiErrorMessage(deletionSummary.error)
+            : deletionSummary.isFetching || !deletionSummary.data ? (isAr ? 'جاري التحقق من المحاولات والتسليمات…' : 'Checking attempts and submissions…')
+            : deletionSummary.data.active ? (isAr ? 'استنى لحد ما تخلص المحاولات الجارية ويتأكد تسليمها.' : 'Wait for active attempts and pending submissions to finish.')
+            : isAr ? `سيُحذف «${quizToDelete?.title}» نهائيًا مع ${deletionSummary.data.attempts} محاولة و${deletionSummary.data.submissions} تسليم.`
+              : `Permanently delete “${quizToDelete?.title}” and its ${deletionSummary.data.attempts} attempts and ${deletionSummary.data.submissions} submissions?`
         }
         confirmLabel={isAr ? 'تأكيد الحذف' : 'Confirm Delete'}
         cancelLabel={isAr ? 'إلغاء' : 'Cancel'}
         destructive
+        disabled={deleting || deletionSummary.isFetching || deletionSummary.isError || !deletionSummary.data || deletionSummary.data.active > 0}
         onConfirm={handleDelete}
       />
     </div>

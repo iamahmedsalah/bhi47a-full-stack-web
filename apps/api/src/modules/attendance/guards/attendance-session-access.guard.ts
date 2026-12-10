@@ -55,19 +55,23 @@ export class AttendanceSessionAccessGuard implements CanActivate {
         ? (await this.records.findById(id).select('sessionId').lean())
             ?.sessionId
         : id;
-    if (
-      !sessionId ||
-      !(await this.sessions.exists({
-        _id: sessionId,
-        ...attendanceSessionScope(user),
-      }))
-    ) {
+    if (!sessionId || !(await this.canSeeSession(String(sessionId), user))) {
       throw new NotFoundException(
         target === 'record' ? 'سجل الحضور غير موجود' : 'جلسة الحضور غير موجودة',
       );
     }
 
     return true;
+  }
+
+  async canSeeSession(
+    id: string,
+    user: NonNullable<AuthenticatedRequest['user']>,
+  ) {
+    if (user.role !== 'admin' && user.role !== 'staff') return false;
+    return Boolean(
+      await this.sessions.exists({ _id: id, ...attendanceSessionScope(user) }),
+    );
   }
 }
 
