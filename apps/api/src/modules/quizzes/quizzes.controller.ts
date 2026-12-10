@@ -61,14 +61,22 @@ export class QuizzesController {
     @Param('questionId') questionId: string,
     @Param('stage') stage: string,
     @CurrentUser('_id') studentId: string,
+    @Query('optionIndex') optionIndex?: string,
   ) {
     if (stage !== 'take' && stage !== 'review')
       throw new BadRequestException('Invalid quiz image context');
+    if (
+      optionIndex !== undefined &&
+      (typeof optionIndex !== 'string' || !/^[0-3]$/.test(optionIndex))
+    ) {
+      throw new BadRequestException('Invalid option image index');
+    }
     const image = await this.quizzesService.getStudentQuestionImage(
       quizId,
       studentId,
       questionId,
       stage === 'review',
+      optionIndex === undefined ? undefined : Number(optionIndex),
     );
     return new StreamableFile(Readable.from(image.stream), {
       type: image.contentType,

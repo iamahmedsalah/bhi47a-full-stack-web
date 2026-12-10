@@ -28,6 +28,7 @@ import { getLocalizedStaffRawName } from '@student-portal/shared';
 import type { QuizItem } from '../api';
 import { bankImagePath } from '../api';
 import { QuizSections } from './quiz-sections';
+import { AuthorQuizQuestionCard } from './quiz-question-card';
 import { ProtectedQuestionImage } from './protected-question-image';
 
 export interface QuizPreviewModalProps {
@@ -237,6 +238,10 @@ export function QuizPreviewModal({
             ) : (
               <div className="space-y-3.5">
                 <QuizSections questions={questions} version={quiz.presentationVersion} isAr={isAr} renderQuestion={(q, qIndex, displayNumber) => {
+                  if (quiz.presentationVersion === 2) return <div key={q.id} className="space-y-2">
+                    <AuthorQuizQuestionCard question={q} courseId={quiz.courseId} number={displayNumber} isAr={isAr} />
+                    {q.explanation && <p className="rounded-lg border border-primary/20 bg-primary/5 p-2.5 text-xs">{q.explanation}</p>}
+                  </div>;
                   const qType = q.type || 'mcq';
                   const options =
                     Array.isArray(q.options) && q.options.length > 0

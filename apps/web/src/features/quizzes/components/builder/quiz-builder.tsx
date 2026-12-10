@@ -1,18 +1,19 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useLocale } from 'next-intl';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowDown, ArrowUp, Check, ClipboardList, Copy, Database, Eye, FileSpreadsheet,
-  Plus, Save, Send, SlidersHorizontal, Trash2, Undo2,
+  ArrowDown, ArrowUp, Check, ChevronDown, ChevronUp, ClipboardList,
+  Copy, Database, Eye, FileSpreadsheet, FolderOpen, ListChecks, ListPlus, Plus,
+  RotateCcw, Save, Send, SlidersHorizontal, Trash2, TriangleAlert, Undo2, X,
 } from 'lucide-react';
-import { PERMISSIONS, type QuizReleaseMode } from '@student-portal/shared';
+import { isQuizQuestionMark, PERMISSIONS, QUIZ_MARKS_ERROR, type QuizReleaseMode } from '@student-portal/shared';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DateTimePicker } from '@/components/ui/date-time-picker';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
@@ -21,13 +22,15 @@ import { getApiErrorMessage } from '@/lib/api';
 import { cairoDateTimeToIso, toCairoDateTimeLocal } from '@/lib/cairo-time';
 import { useAuth } from '@/providers/auth-provider';
 import {
-  bankImagePath, getQuiz, getQuizCourseOptions, saveBuilderDraft,
+  getQuiz, getQuizCourseOptions, saveBuilderDraft,
   type QuizDeliveryQuota, type QuizDraftPayload, type QuizItem, type QuizQuestion,
 } from '../../api';
-import { ProtectedQuestionImage } from '../protected-question-image';
+import { AuthorQuizQuestionCard } from '../quiz-question-card';
 import { QuizReleaseControls } from '../quiz-release-controls';
+import { QuizResumeSetting } from '../quiz-resume-setting';
+import { QuizRetryState } from '../quiz-retry-state';
 import { QuizSections } from '../quiz-sections';
-import { emptyQuestion, invalidQuestion, MARKS, QuestionEditor } from './question-editor';
+import { emptyQuestion, invalidQuestion, QuestionEditor, questionIssue, QUIZ_MARKS_ERROR_AR } from './question-editor';
 import { ExcelImportPreview, QuestionBankPicker } from './question-sources';
 
 const TYPES = ['mcq', 'true_false'] as const;
@@ -40,7 +43,8 @@ type BuilderDraft = {
   publishResults: boolean; allowReview: boolean;
 };
 
-type Recovery = { draft: BuilderDraft; key: string; revision?: number; quizId?: string };
+type Recovery = { draft: BuilderDraft; key: string; revision?: number; quizId?: string; sourceStorageKey?: string };
+type BuilderIssue = { step: number; target: string; message: string; questionId?: string };
 
 function makeDraft(courseId: string, quiz?: QuizItem): BuilderDraft {
   const defaultStart = new Date(Date.now() + 15 * 60_000);
@@ -63,7 +67,9 @@ function readRecovery(key: string): Recovery | undefined {
     const value = localStorage.getItem(key);
     if (!value) return undefined;
     const saved = JSON.parse(value) as Recovery;
-    return saved.draft && typeof saved.key === 'string' && Array.isArray(saved.draft.questions) ? saved : undefined;
+    return saved.draft && typeof saved.key === 'string' && Array.isArray(saved.draft.questions)
+      ? { ...saved, sourceStorageKey: key }
+      : undefined;
   } catch {
     return undefined;
   }
@@ -71,12 +77,14 @@ function readRecovery(key: string): Recovery | undefined {
 
 function readLegacyDraft(userId: string, initialCourseId: string): Recovery | undefined {
   try {
-    const value = localStorage.getItem(`portal_quiz_creator_draft_${userId}`);
+    const sourceStorageKey = `portal_quiz_creator_draft_${userId}`;
+    const value = localStorage.getItem(sourceStorageKey);
     if (!value) return undefined;
     const legacy = JSON.parse(value) as Partial<QuizItem>;
     if (!Array.isArray(legacy.questions)) return undefined;
     return {
       key: crypto.randomUUID(),
+      sourceStorageKey,
       draft: {
         ...makeDraft(initialCourseId, { ...legacy, startsAt: undefined, endsAt: undefined } as QuizItem),
         courseId: legacy.courseId || initialCourseId,
@@ -87,11 +95,21 @@ function readLegacyDraft(userId: string, initialCourseId: string): Recovery | un
   } catch { return undefined; }
 }
 
-export function QuizBuilder({ quizId, initialCourseId = '' }: { quizId?: string; initialCourseId?: string }) {
+type BuilderWorkspace = {
+  onOpenDraft: (id: string) => void;
+  onPublish: () => void;
+};
+
+export function QuizBuilder({ quizId, initialCourseId = '', workspace }: {
+  quizId?: string;
+  initialCourseId?: string;
+  workspace?: BuilderWorkspace;
+}) {
   const { user } = useAuth();
   const locale = useLocale();
   const isAr = locale === 'ar';
   const hydrated = useHydrated();
+  const [retry, setRetry] = useState<{ key: string; message: string }>();
   const permitted = user?.role === 'admin' || Boolean(user?.permissions?.includes(PERMISSIONS.QUIZZES_WRITE));
   const quiz = useQuery({
     queryKey: ['quiz-builder', user?._id, quizId],
@@ -108,21 +126,36 @@ export function QuizBuilder({ quizId, initialCourseId = '' }: { quizId?: string;
   if (!permitted || (quiz.data && (!quiz.data.canEdit || quiz.data.presentationVersion !== 2))) {
     return <p role="alert">{isAr ? 'لا يمكنك تعديل هذا الاختبار من هذا المحرر.' : 'You cannot edit this quiz in this builder.'}</p>;
   }
-  if (quiz.isError || courses.isError) {
-    return <div role="alert">{getApiErrorMessage(quiz.error ?? courses.error)} <Button variant="outline" onClick={() => {
-      if (quizId) void quiz.refetch();
-      void courses.refetch();
-    }}>{isAr ? 'إعادة المحاولة' : 'Retry'}</Button></div>;
+  const quizLoadFailed = Boolean(quizId && !quiz.data && quiz.isError);
+  const coursesLoadFailed = !courses.data && courses.isError;
+  const loadError = quizLoadFailed ? quiz.error : coursesLoadFailed ? courses.error : null;
+  const loadKey = `${user?._id ?? ''}:${quizId ?? ''}`;
+  const retrying = retry?.key === loadKey ? retry : undefined;
+  if (loadError || retrying) {
+    const message = retrying?.message ?? getApiErrorMessage(loadError);
+    const retryLoad = async () => {
+      setRetry({ key: loadKey, message });
+      try {
+        await Promise.all([
+          quizLoadFailed && quiz.refetch(),
+          coursesLoadFailed && courses.refetch(),
+        ]);
+      } finally {
+        setRetry((current) => current?.key === loadKey ? undefined : current);
+      }
+    };
+    return <QuizRetryState isAr={isAr} message={message} retrying={Boolean(retrying)} onRetry={() => void retryLoad()} />;
   }
   if ((quizId && !quiz.data) || !courses.data || !user) {
     return <p role="status">{isAr ? 'جاري تحميل المحرر…' : 'Loading builder…'}</p>;
   }
-  return <BuilderForm key={quizId ?? 'new'} quiz={quiz.data} initialCourseId={initialCourseId} courses={courses.data} userId={user._id} />;
+  return <BuilderForm key={quizId ?? 'new'} quiz={quiz.data} initialCourseId={initialCourseId} courses={courses.data} userId={user._id} workspace={workspace} />;
 }
 
-function BuilderForm({ quiz, userId, initialCourseId, courses }: {
+function BuilderForm({ quiz, userId, initialCourseId, courses, workspace }: {
   quiz?: QuizItem; userId: string; initialCourseId: string;
   courses: Awaited<ReturnType<typeof getQuizCourseOptions>>;
+  workspace?: BuilderWorkspace;
 }) {
   const locale = useLocale();
   const isAr = locale === 'ar';
@@ -130,15 +163,20 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
   const router = useRouter();
   const client = useQueryClient();
   const returnPath = `/${locale}/admin/quizzes`;
+  const Heading = workspace ? 'h2' : 'h1';
+  const openDraft = workspace?.onOpenDraft ?? ((id: string) => router.replace(`${returnPath}/${id}/edit`));
   const locked = Boolean(quiz?.publishedAt);
   const [draft, setDraft] = useState(() => makeDraft(initialCourseId, quiz));
   const storageKey = `quiz-builder-v2:${userId}:${quiz?._id ?? 'new'}`;
   const [recovery, setRecovery] = useState(() => locked ? undefined :
     readRecovery(storageKey) ?? (!quiz ? readLegacyDraft(userId, initialCourseId) : undefined));
+  const recoveryQuizId = recovery?.quizId;
   const [draftKey, setDraftKey] = useState(() => quiz?.draftKey ?? recovery?.key ?? crypto.randomUUID());
   const [server, setServer] = useState(quiz);
   const [dirty, setDirty] = useState(false);
   const [step, setStep] = useState(locked ? 3 : 0);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const summaryId = useId();
   const [source, setSource] = useState<'manual' | 'excel' | 'bank'>('manual');
   const [selectedId, setSelectedId] = useState('');
   const [removed, setRemoved] = useState<{ question: QuizQuestion; index: number }>();
@@ -146,9 +184,17 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
   const [status, setStatus] = useState<'unsaved' | 'saving' | 'saved' | 'error'>(quiz ? 'saved' : 'unsaved');
   const [error, setError] = useState('');
   const [publishOpen, setPublishOpen] = useState(false);
+  const [questionPreview, setQuestionPreview] = useState(false);
+  const [focusTarget, setFocusTarget] = useState<{ id: string }>();
   const [leave, setLeave] = useState(false);
   const [courseChange, setCourseChange] = useState('');
   const inFlight = useRef(false);
+  useEffect(() => {
+    if (!focusTarget) return;
+    const target = document.getElementById(focusTarget.id);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'center' });
+  }, [focusTarget]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -183,27 +229,55 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
   const quotaCount = (type: QuizQuestion['type'], points: number) =>
     draft.deliveryQuotas.find((quota) => quota.type === type && quota.points === points)?.count ?? 0;
   const pool = (type: QuizQuestion['type'], points: number) => draft.questions.filter((item) => item.type === type && item.points === points);
+  const marksForType = (type: QuizQuestion['type']) => [...new Set([
+    ...draft.questions.filter((item) => item.type === type && isQuizQuestionMark(item.points)).map((item) => item.points),
+    ...draft.deliveryQuotas.filter((quota) => quota.type === type && quota.count > 0).map((quota) => quota.points),
+  ])].sort((a, b) => b - a);
   const delivered = draft.randomizeQuestions
-    ? TYPES.flatMap((type) => MARKS.flatMap((points) => pool(type, points).slice(0, quotaCount(type, points))))
+    ? TYPES.flatMap((type) => marksForType(type).flatMap((points) => pool(type, points).slice(0, quotaCount(type, points))))
     : draft.questions;
   const counts = TYPES.map((type) => draft.randomizeQuestions
-    ? MARKS.reduce((count, points) => count + quotaCount(type, points), 0)
+    ? draft.deliveryQuotas.reduce((sum, quota) => quota.type === type ? sum + quota.count : sum, 0)
     : draft.questions.filter((item) => item.type === type).length);
   const totalCount = counts[0] + counts[1];
   const marks = draft.randomizeQuestions
     ? draft.deliveryQuotas.reduce((sum, quota) => sum + quota.count * quota.points, 0)
     : draft.questions.reduce((sum, item) => sum + item.points, 0);
-  const warnings = [
-    ...(!draft.title.trim() || !draft.courseId ? [{ step: 0, message: label('Choose a course and enter the quiz title.', 'اختر مقررًا وأدخل عنوان الاختبار.') }] : []),
-    ...(draft.questions.some(invalidQuestion) ? [{ step: 1, message: label('Complete every question and select its correct answer.', 'أكمل كل سؤال وحدد إجابته الصحيحة.') }] : []),
-    ...(!counts[0] || !counts[1] || totalCount > 50 ? [{ step: 2, message: label('Deliver 2–50 questions with both question types.', 'حدّد من سؤالين إلى ٥٠ سؤالًا من النوعين.') }] : []),
-    ...(draft.randomizeQuestions && draft.deliveryQuotas.some((quota) => quota.count > pool(quota.type, quota.points).length)
-      ? [{ step: 2, message: label('One or more quotas exceed the available questions.', 'عدد الأسئلة المتاح أقل من المطلوب في بعض الفئات.') }] : []),
+  const issueMessages = {
+    'question-text': label('Enter the question text.', 'اكتب نص السؤال.'),
+    'question-options': label('Enter distinct answers for each option.', 'اكتب إجابات مختلفة للاختيارات.'),
+    'question-correct': label('Select the correct answer.', 'حدد الإجابة الصحيحة.'),
+    'question-points': label(QUIZ_MARKS_ERROR, QUIZ_MARKS_ERROR_AR),
+  };
+  const questionCounts = { mcq: 0, true_false: 0 };
+  const warnings: BuilderIssue[] = [
+    ...(!draft.courseId ? [{ step: 0, target: 'builder-course', message: label('Choose a course.', 'اختر المقرر.') }] : []),
+    ...(!draft.title.trim() ? [{ step: 0, target: 'builder-title', message: label('Enter the quiz title.', 'اكتب عنوان الاختبار.') }] : []),
+    ...draft.questions.flatMap((item) => {
+      const number = `${item.type === 'mcq' ? '1' : '2'}.${++questionCounts[item.type]}`;
+      const issue = questionIssue(item);
+      return issue ? [{ step: 1, questionId: item.id, target: `${issue.field}-${item.id}${issue.field === 'question-options' ? `-${issue.index}` : ''}`,
+        message: `${label('Question', 'السؤال')} ${number} · ${issueMessages[issue.field]}` }] : [];
+    }),
+    ...(!counts[0] || !counts[1] || totalCount > 50 ? [{ step: 2, target: 'builder-delivery', message: label('Deliver 2–50 questions with both question types.', 'حدّد من سؤالين إلى ٥٠ سؤالًا من النوعين.') }] : []),
+    ...(draft.randomizeQuestions ? draft.deliveryQuotas.filter((quota) => quota.count > pool(quota.type, quota.points).length).map((quota) => ({
+      step: 2, target: `builder-quota-${quota.type}-${quota.points}`,
+      message: `${quota.type === 'mcq' ? label('Multiple choice', 'اختيار من متعدد') : label('True or false', 'صح أم خطأ')} · ${quota.points} · ${label('Not enough questions for this quota.', 'عدد الأسئلة المتاحة أقل من المطلوب.')}`,
+    })) : []),
     ...((draft.resultsReleaseMode === 'after_close' || draft.reviewReleaseMode === 'after_close') && !endsAt
-      ? [{ step: 2, message: label('Set a closing time for automatic release.', 'حدّد وقت الإغلاق للنشر التلقائي.') }] : []),
+      ? [{ step: 2, target: 'builder-close', message: label('Set a closing time for automatic release.', 'حدّد وقت الإغلاق للنشر التلقائي.') }] : []),
     ...(!draft.durationMinutes || draft.durationMinutes > 180 || (startsAt && endsAt && Date.parse(endsAt) - Date.parse(startsAt) < draft.durationMinutes * 60000)
-      ? [{ step: 2, message: label('The availability window must fit the quiz duration.', 'نافذة الإتاحة لازم تكفي مدة الاختبار.') }] : []),
+      ? [{ step: 2, target: 'builder-duration', message: label('The availability window must fit the quiz duration.', 'نافذة الإتاحة لازم تكفي مدة الاختبار.') }] : []),
   ];
+
+  function goToIssue(issue: BuilderIssue) {
+    setStep(issue.step);
+    if (issue.questionId) {
+      setSource('manual');
+      setSelectedId(issue.questionId);
+    }
+    setFocusTarget({ id: issue.target });
+  }
 
   function append(questions: QuizQuestion[], replace = false) {
     const base = replace ? [] : draft.questions;
@@ -237,9 +311,15 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
       setStep(0);
       return;
     }
+    const invalidMarks = !locked && draft.questions.find((item) => !isQuizQuestionMark(item.points));
+    if (invalidMarks) {
+      setError(issueMessages['question-points']);
+      goToIssue({ step: 1, target: `question-points-${invalidMarks.id}`, message: issueMessages['question-points'], questionId: invalidMarks.id });
+      return;
+    }
     if (publish && warnings.length) {
       setError(warnings[0].message);
-      setStep(warnings[0].step);
+      goToIssue(warnings[0]);
       return;
     }
     if (publish && !startsAt && endsAt && Date.parse(endsAt) - Date.now() < draft.durationMinutes * 60000) {
@@ -280,8 +360,10 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
       } catch { /* Server save already succeeded. */ }
       client.setQueryData(['quiz-builder', userId, saved._id], saved);
       void client.invalidateQueries({ queryKey: ['admin-quizzes'] });
-      if (publish) router.push(returnPath);
-      else if (!quiz) router.replace(`${returnPath}/${saved._id}/edit`);
+      if (publish) {
+        if (workspace) workspace.onPublish();
+        else router.push(returnPath);
+      } else if (!quiz) openDraft(saved._id);
     } catch (cause) {
       setError(getApiErrorMessage(cause));
       setStatus('error');
@@ -291,11 +373,13 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
   }
 
   return (
-    <main dir={isAr ? 'rtl' : 'ltr'} className="mx-auto max-w-7xl space-y-5 pb-8">
+    <section dir={isAr ? 'rtl' : 'ltr'} className={`mx-auto max-w-7xl space-y-5 ${summaryOpen
+      ? 'pb-[calc(5rem_+_min(18rem,45dvh)_+_env(safe-area-inset-bottom))]'
+      : 'pb-[calc(5rem_+_env(safe-area-inset-bottom))]'}`}>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <Button variant="ghost" className="mb-2 -ms-3" onClick={() => dirty ? setLeave(true) : router.push(returnPath)}>{label('Back to quizzes', 'العودة للاختبارات')}</Button>
-          <h1 className="text-2xl font-semibold tracking-tight">{label('Quiz Builder', 'محرر الاختبارات')}</h1>
+          {!workspace && <Button variant="ghost" className="mb-2 -ms-3" onClick={() => dirty ? setLeave(true) : router.push(returnPath)}>{label('Back to quizzes', 'العودة للاختبارات')}</Button>}
+          <Heading className="text-2xl font-semibold tracking-tight">{label('Quiz Builder', 'تحرير كويز')}</Heading>
           {draft.title && <p className="mt-1 text-sm text-muted-foreground">{draft.title}</p>}
         </div>
         <p role="status" className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground">
@@ -309,12 +393,19 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
           : label('A local copy and a newer server revision are available. The saved version is open.', 'فيه نسخة محلية ونسخة أحدث على الخادم. النسخة المحفوظة هي المفتوحة.')}</p>
         {recovery.revision === quiz?.revision && <Button size="sm" variant="outline" onClick={() => {
           setDraft(recovery.draft); setDraftKey(recovery.key); setDirty(true); setStatus('unsaved'); setRecovery(undefined);
-        }}>{label('Recover draft', 'استرجاع المسودة')}</Button>}
-        {recovery.quizId && !quiz && <Button size="sm" variant="outline" onClick={() => {
-          try { localStorage.setItem(`quiz-builder-v2:${userId}:${recovery.quizId}`, JSON.stringify(recovery)); } catch { /* Open the server copy. */ }
-          router.replace(`${returnPath}/${recovery.quizId}/edit`);
-        }}>{label('Open saved draft', 'فتح المسودة المحفوظة')}</Button>}
-        <Button size="sm" variant="ghost" onClick={() => { localStorage.removeItem(storageKey); setRecovery(undefined); }}>{label('Discard local copy', 'تجاهل النسخة المحلية')}</Button>
+        }}><RotateCcw className="size-4" aria-hidden="true" />{label('Recover draft', 'استرجاع المسودة')}</Button>}
+        {recoveryQuizId && !quiz && <Button size="sm" variant="outline" onClick={() => {
+          try { localStorage.setItem(`quiz-builder-v2:${userId}:${recoveryQuizId}`, JSON.stringify(recovery)); } catch { /* Open the server copy. */ }
+          openDraft(recoveryQuizId);
+        }}><FolderOpen className="size-4" aria-hidden="true" />{label('Open saved draft', 'فتح المسودة المحفوظة')}</Button>}
+        <Button size="sm" variant="destructive" onClick={() => {
+          try {
+            localStorage.removeItem(recovery.sourceStorageKey ?? storageKey);
+            setRecovery(undefined);
+          } catch {
+            setError(label('Could not discard the local copy. Try again.', 'تعذّر تجاهل النسخة المحلية. جرّب تاني.'));
+          }
+        }}><X className="size-4" aria-hidden="true" />{label('Discard local copy', 'تجاهل النسخة المحلية')}</Button>
       </div>}
       <nav aria-label={label('Builder steps', 'خطوات إعداد الاختبار')} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {steps.map(({ title, icon: Icon }, index) => (
@@ -324,8 +415,8 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
         ))}
       </nav>
       {error && <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
-      <fieldset disabled={status === 'saving'} className="min-w-0">
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]">
+      <fieldset disabled={status === 'saving'} className="min-w-0 [&_[aria-invalid=true]]:border-destructive">
+        <div className="grid">
           <section className="min-w-0 space-y-5 rounded-2xl border border-border bg-card p-4 sm:p-6">
             {step === 0 && <div className="space-y-4">
               <label className="block space-y-1.5 text-sm font-medium">
@@ -334,11 +425,11 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
                   if (draft.questions.length) setCourseChange(courseId);
                   else change({ courseId });
                 }}>
-                  <SelectTrigger aria-labelledby="quiz-builder-course"><SelectValue placeholder={label('Choose a course', 'اختر مقررًا')} /></SelectTrigger>
+                  <SelectTrigger id="builder-course" aria-invalid={Boolean(focusTarget) && !draft.courseId} aria-labelledby="quiz-builder-course"><SelectValue placeholder={label('Choose a course', 'اختر مقررًا')} /></SelectTrigger>
                   <SelectContent dir={isAr ? 'rtl' : 'ltr'}>{courses.map((item) => <SelectItem key={item._id} value={item._id}>{item.code} · {isAr ? item.nameAr || item.name : item.name}</SelectItem>)}</SelectContent>
                 </Select>
               </label>
-              <label className="block space-y-1.5 text-sm font-medium"><span>{label('Quiz title', 'عنوان الاختبار')}</span><Input value={draft.title} maxLength={250} onChange={(event) => change({ title: event.target.value })} /></label>
+              <label className="block space-y-1.5 text-sm font-medium"><span>{label('Quiz title', 'عنوان الاختبار')}</span><Input id="builder-title" aria-invalid={Boolean(focusTarget) && !draft.title.trim()} value={draft.title} maxLength={250} onChange={(event) => change({ title: event.target.value })} /></label>
               <label className="block space-y-1.5 text-sm font-medium"><span>{label('Description (optional)', 'الوصف (اختياري)')}</span><Textarea value={draft.description} onChange={(event) => change({ description: event.target.value })} /></label>
             </div>}
             {step === 1 && (!draft.courseId ? <Button variant="outline" onClick={() => setStep(0)}>{label('Choose a course first', 'اختر المقرر أولًا')}</Button> : <>
@@ -352,16 +443,27 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
                   <Icon className="size-4" aria-hidden />{text}
                 </Button>)}
               </div>
-              {source === 'excel' && <ExcelImportPreview courseId={draft.courseId} isAr={isAr} onApply={append} />}
-              {source === 'bank' && <QuestionBankPicker courseId={draft.courseId} userId={userId} isAr={isAr} onAdd={append} />}
+              {source === 'excel' && <ExcelImportPreview courseId={draft.courseId} isAr={isAr} onApply={append} onUploading={setUploading} />}
+              {source === 'bank' && <QuestionBankPicker courseId={draft.courseId} userId={userId} isAr={isAr} onAdd={append} onUploading={setUploading} />}
               {source === 'manual' && <div className="grid gap-4 xl:grid-cols-[minmax(11rem,0.65fr)_minmax(0,1fr)]">
                 <div className="space-y-3 rounded-xl border border-border p-3">
                   {TYPES.map((type, index) => (
                     <section key={type} className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <h2 className="text-sm font-semibold">{type === 'mcq' ? label('Multiple choice', 'اختيار من متعدد') : label('True or false', 'صح أم خطأ')}</h2>
-                        <Button size="icon" variant="ghost" title={label('Add question', 'إضافة سؤال')} aria-label={type === 'mcq' ? label('Add MCQ', 'إضافة اختيار من متعدد') : label('Add true or false', 'إضافة صح أو خطأ')} disabled={uploading || draft.questions.length >= 500}
-                          onClick={() => append([emptyQuestion(type, crypto.randomUUID(), isAr)])}><Plus className="size-4" aria-hidden /></Button>
+                        <Button type="button" size="icon" variant="outline"
+                          className="size-11 shrink-0 border-primary/40 bg-primary/10 text-primary hover:border-primary/60 hover:bg-primary/20 hover:text-primary [&_svg]:size-5"
+                          title={type === 'mcq' ? label('Add multiple-choice question', 'إضافة سؤال اختيار من متعدد') : label('Add true or false question', 'إضافة سؤال صح أو خطأ')}
+                          aria-label={type === 'mcq' ? label('Add MCQ', 'إضافة اختيار من متعدد') : label('Add true or false', 'إضافة صح أو خطأ')}
+                          disabled={uploading || draft.questions.length >= 500}
+                          onClick={() => append([emptyQuestion(type, crypto.randomUUID(), isAr)])}>
+                          {type === 'mcq' ? <ListPlus className="size-5" aria-hidden="true" /> : (
+                            <span className="relative me-0.5" aria-hidden="true">
+                              <ListChecks className="size-5" />
+                              <Plus className="absolute -end-1 -bottom-0.5 size-3! rounded-sm bg-card" />
+                            </span>
+                          )}
+                        </Button>
                       </div>
                       <div className="max-h-64 space-y-1 overflow-y-auto">
                         {draft.questions.filter((item) => item.type === type).map((item, i) => (
@@ -370,7 +472,9 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
                             <bdi>{index + 1}.{i + 1}</bdi>
                             <span className="min-w-0 flex-1 truncate">{item.text || label('Untitled question', 'سؤال بدون عنوان')}</span>
                             <span>{item.points}</span>
-                            {!invalidQuestion(item) && <Check className="size-3 text-primary" aria-label={label('Complete', 'مكتمل')} />}
+                            {invalidQuestion(item)
+                              ? <TriangleAlert className="size-4 text-destructive" aria-label={label('Incomplete', 'غير مكتمل')} />
+                              : <Check className="size-4 text-emerald-600 dark:text-emerald-400" aria-label={label('Complete', 'مكتمل')} />}
                           </Button>
                         ))}
                       </div>
@@ -384,15 +488,18 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
                 </div>
                 {question ? <div className="min-w-0 space-y-3">
                   <div className="flex flex-wrap items-center gap-2">
+                    <Button type="button" size="sm" variant="outline" disabled={uploading} onClick={() => setQuestionPreview(true)}>
+                      <Eye className="size-4" aria-hidden="true" />{label('Preview question', 'معاينة السؤال')}
+                    </Button>
                     <Button size="icon" variant="outline" disabled={uploading} title={label('Move up', 'تحريك لأعلى')} aria-label={label('Move up', 'تحريك لأعلى')} onClick={() => moveQuestion(-1)}><ArrowUp className="size-4" aria-hidden /></Button>
                     <Button size="icon" variant="outline" disabled={uploading} title={label('Move down', 'تحريك لأسفل')} aria-label={label('Move down', 'تحريك لأسفل')} onClick={() => moveQuestion(1)}><ArrowDown className="size-4" aria-hidden /></Button>
                     <Button size="icon" variant="outline" disabled={uploading || draft.questions.length >= 500} title={label('Duplicate', 'نسخ سؤال')} aria-label={label('Duplicate', 'نسخ سؤال')} onClick={() => append([{ ...question, id: crypto.randomUUID(), bankQuestionId: undefined, text: `${question.text} ${label('(copy)', '(نسخة)')}`.trim() }])}><Copy className="size-4" aria-hidden /></Button>
                     <Button size="sm" variant="ghost" disabled={uploading} onClick={() => {
                       setRemoved({ index: questionIndex, question });
                       change({ questions: draft.questions.filter((item) => item.id !== question.id) });
-                    }}><Trash2 className="size-4" aria-hidden />{label('Remove', 'حذف')}</Button>
+                    }}><Trash2 className="size-4" aria-hidden />{label('Remove from quiz', 'إزالة من الكويز')}</Button>
                   </div>
-                  <QuestionEditor key={question.id} question={question} courseId={draft.courseId} isAr={isAr}
+                  <QuestionEditor key={question.id} question={question} courseId={draft.courseId} isAr={isAr} showErrors={Boolean(focusTarget)}
                     onUploading={setUploading} onChange={(next) => change({ questions: draft.questions.map((item) => item.id === next.id ? next : item) })} />
                 </div> : <p className="text-sm text-muted-foreground">{label('Add a question to start editing.', 'أضف سؤالًا لبدء التعديل.')}</p>}
               </div>}
@@ -400,36 +507,65 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
             {step === 2 && <div className="space-y-5">
               {!locked && <>
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <label className="space-y-1.5 text-sm font-medium"><span>{label('Duration (minutes)', 'المدة بالدقائق')}</span><Input type="number" min={1} max={180} value={draft.durationMinutes || ''} onChange={(event) => change({ durationMinutes: Number(event.target.value) })} /></label>
+                  <label className="space-y-1.5 text-sm font-medium"><span>{label('Duration (minutes)', 'المدة بالدقائق')}</span><Input id="builder-duration" aria-invalid={Boolean(focusTarget) && warnings.some((issue) => issue.target === 'builder-duration')} type="number" min={1} max={180} value={draft.durationMinutes || ''} onChange={(event) => change({ durationMinutes: Number(event.target.value) })} /></label>
                   <div className="space-y-1.5 text-sm font-medium"><label htmlFor="builder-start">{label('Start (Cairo time)', 'الفتح بتوقيت القاهرة')}</label><DateTimePicker id="builder-start" locale={locale} timeZone="Africa/Cairo" value={draft.startsAt} onChange={(value) => change({ startsAt: value })} /></div>
                   <div className="space-y-1.5 text-sm font-medium"><label htmlFor="builder-close">{label('Close (Cairo time)', 'القفل بتوقيت القاهرة')}</label><DateTimePicker id="builder-close" locale={locale} timeZone="Africa/Cairo" value={draft.endsAt} onChange={(value) => change({ endsAt: value })} /></div>
                 </div>
-                <label className="flex items-center gap-2 text-sm">
-                  <Checkbox checked={draft.allowResume} onCheckedChange={(checked) => change({ allowResume: checked === true })} />
-                  {label('Allow students to resume', 'السماح للطلاب بالاستئناف')}
-                </label>
+                <QuizResumeSetting isAr={isAr} allowResume={draft.allowResume} onChange={(allowResume) => change({ allowResume })} />
                 <fieldset className="space-y-3 rounded-xl border border-border p-4">
                   <legend className="px-1 text-sm font-semibold">{label('Question delivery', 'توزيع الأسئلة')}</legend>
                   <div className="flex flex-wrap gap-2">
-                    <Button aria-pressed={!draft.randomizeQuestions} variant={!draft.randomizeQuestions ? 'default' : 'outline'} onClick={() => change({ randomizeQuestions: false })}>{label('Fixed', 'ثابت')}</Button>
+                    <Button id="builder-delivery" aria-pressed={!draft.randomizeQuestions} variant={!draft.randomizeQuestions ? 'default' : 'outline'} onClick={() => change({ randomizeQuestions: false })}>{label('Fixed', 'ثابت')}</Button>
                     <Button aria-pressed={draft.randomizeQuestions} variant={draft.randomizeQuestions ? 'default' : 'outline'} onClick={() => change({ randomizeQuestions: true })}>{label('Random per student', 'عشوائي لكل طالب')}</Button>
                   </div>
-                  {draft.randomizeQuestions && <div className="grid gap-4 sm:grid-cols-2">
-                    {TYPES.map((type) => <div key={type} className="space-y-2">
-                      <p className="text-sm font-semibold">{type === 'mcq' ? label('Multiple choice', 'اختيار من متعدد') : label('True or false', 'صح أم خطأ')}</p>
-                      {MARKS.map((points) => {
-                        const count = quotaCount(type, points);
-                        const available = pool(type, points).length;
-                        return <label key={points} className="flex items-center justify-between gap-2 text-sm">
-                          <span>{points} {label('marks', 'درجة')} <small className={count && available < count * 3 ? 'text-amber-500' : 'text-muted-foreground'}>· {available} {label('available', 'متاح')}{count > 0 && available >= count && available < count * 3 ? ` · ${label('limited variety', 'تنوع محدود')}` : ''}</small></span>
-                          <Input type="number" min={0} max={50} className="w-20" value={count} onChange={(event) => change({
-                            deliveryQuotas: [...draft.deliveryQuotas.filter((quota) => quota.type !== type || quota.points !== points),
-                              { type, points, count: Math.max(0, Math.min(50, Math.trunc(Number(event.target.value)))) }],
-                          })} />
-                        </label>;
+                  {draft.randomizeQuestions && <>
+                    <p className="text-sm text-muted-foreground">
+                      {label('Choose how many questions to draw from each row. Students can get different questions with the same total marks.',
+                        'حدّد عدد الأسئلة اللي يتسحب من كل صف. الأسئلة ممكن تختلف بين الطلاب، وإجمالي الدرجات ثابت.')}
+                    </p>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {TYPES.map((type) => {
+                        const typeLabel = type === 'mcq' ? label('Multiple choice', 'اختيار من متعدد') : label('True or false', 'صح أم خطأ');
+                        const countLabel = label('Questions to draw', 'عدد الأسئلة المطلوبة');
+                        const typeMarks = marksForType(type);
+                        return <div key={type} className="space-y-2">
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                            <p className="text-sm font-semibold">{typeLabel}</p>
+                            <p className="text-xs text-muted-foreground">{countLabel}</p>
+                          </div>
+                          {!typeMarks.length && <p className="text-xs text-muted-foreground">{label('Add questions of this type to set their count.', 'أضف أسئلة من النوع ده عشان تحدد عددها.')}</p>}
+                          {typeMarks.map((points) => {
+                            const count = quotaCount(type, points);
+                            const available = pool(type, points).length;
+                            const overLimit = count > available;
+                            const limited = count > 0 && !overLimit && available < count * 3;
+                            const inputId = `builder-quota-${type}-${points}`;
+                            const pointsLabel = points === 1 ? label('1 mark per question', 'درجة لكل سؤال')
+                              : points === 0.5 ? label('Half a mark per question', 'نصف درجة لكل سؤال')
+                                : points === 0.25 ? label('Quarter of a mark per question', 'ربع درجة لكل سؤال')
+                                  : label(`${points} marks per question`, `${points} درجة لكل سؤال`);
+                            return <label key={points} className="flex items-center justify-between gap-2 text-sm">
+                              <span className="min-w-0">
+                                <span className="block">{pointsLabel}</span>
+                                <small id={`${inputId}-available`} className="block text-muted-foreground">
+                                  {label(`${available} available in this quiz`, `المتاح في الكويز ${available}`)}
+                                  {limited && <span className="text-amber-600 dark:text-amber-400"> · {label('Limited variety', 'تنوع محدود')}</span>}
+                                  {overLimit && <span className="block text-destructive">{label('The requested count exceeds availability.', 'العدد المطلوب أكبر من المتاح.')}</span>}
+                                </small>
+                              </span>
+                              <Input id={inputId} aria-label={`${countLabel} · ${typeLabel} · ${pointsLabel}`} aria-describedby={`${inputId}-available`}
+                                aria-invalid={overLimit} type="number" min={0} max={50} className="w-20 shrink-0" value={count} onChange={(event) => {
+                                  const nextCount = Math.max(0, Math.min(50, Math.trunc(Number(event.target.value))));
+                                  const deliveryQuotas = draft.deliveryQuotas.filter((quota) => quota.type !== type || quota.points !== points);
+                                  if (nextCount) deliveryQuotas.push({ type, points, count: nextCount });
+                                  change({ deliveryQuotas });
+                                }} />
+                            </label>;
+                          })}
+                        </div>;
                       })}
-                    </div>)}
-                  </div>}
+                    </div>
+                  </>}
                 </fieldset>
               </>}
               <QuizReleaseControls resultsReleaseMode={draft.resultsReleaseMode} reviewReleaseMode={draft.reviewReleaseMode}
@@ -444,28 +580,14 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
                 <p className="text-sm text-muted-foreground">{course?.code ?? quiz?.courseCode} · {draft.durationMinutes} {label('minutes', 'دقيقة')}</p>
                 {draft.description && <p className="mt-2 text-sm">{draft.description}</p>}
               </div>
-              {!locked && warnings.length > 0 && <ul className="space-y-1 rounded-xl border border-amber-500/30 p-3 text-sm">
-                {warnings.map((warning) => <li key={warning.message}><Button className="h-auto whitespace-normal p-1 text-start" variant="link" onClick={() => setStep(warning.step)}>{warning.message}</Button></li>)}
+              {!locked && warnings.length > 0 && <ul className="space-y-1 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm">
+                {warnings.map((warning) => <li key={warning.target}><Button className="h-auto whitespace-normal p-1 text-start text-destructive" variant="link" onClick={() => goToIssue(warning)}><TriangleAlert className="size-4 shrink-0" aria-hidden="true" />{warning.message}</Button></li>)}
               </ul>}
               {draft.randomizeQuestions && <p className="text-sm text-muted-foreground">{label('Sample paper with the selected quotas.', 'نموذج معاينة حسب التوزيع المحدد.')}</p>}
-              <QuizSections questions={delivered} version={2} isAr={isAr} renderQuestion={(item, _index, number) => <div key={item.id} className="space-y-2 rounded-lg border border-border p-3 text-sm">
-                <p className="font-semibold"><bdi>{number}</bdi> {item.text} <span className="text-xs text-muted-foreground">· {item.points} {label('marks', 'درجة')}</span></p>
-                {item.imageId && <ProtectedQuestionImage path={bankImagePath(draft.courseId, item.imageId)} isAr={isAr} />}
-                <ul className="grid gap-2 sm:grid-cols-2">{item.options.map((option, index) => <li key={index} className="rounded border border-border p-2">{option || '—'}</li>)}</ul>
-              </div>} />
+              <QuizSections questions={delivered} version={2} isAr={isAr} renderQuestion={(item, _index, number) =>
+                <AuthorQuizQuestionCard key={item.id} question={item} courseId={draft.courseId} number={number} isAr={isAr} />} />
             </div>}
           </section>
-          <aside className="space-y-3 rounded-2xl border border-border bg-card p-4 lg:sticky lg:top-20">
-            <h2 className="text-sm font-semibold">{label('Delivery summary', 'ملخص الاختبار')}</h2>
-            <dl className="grid grid-cols-[1fr_auto] gap-2 text-sm">
-              <dt>{label('Course', 'المقرر')}</dt><dd>{course?.code ?? quiz?.courseCode ?? '—'}</dd>
-              <dt>{label('Multiple choice', 'اختيار من متعدد')}</dt><dd>{counts[0]}</dd>
-              <dt>{label('True or false', 'صح أم خطأ')}</dt><dd>{counts[1]}</dd>
-              <dt>{label('Total questions', 'إجمالي الأسئلة')}</dt><dd>{totalCount}</dd>
-              <dt>{label('Total marks', 'إجمالي الدرجات')}</dt><dd className="font-semibold tabular-nums">{marks}</dd>
-              <dt>{label('Delivery', 'التوزيع')}</dt><dd>{draft.randomizeQuestions ? label('Random', 'عشوائي') : label('Fixed', 'ثابت')}</dd>
-            </dl>
-          </aside>
         </div>
       </fieldset>
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
@@ -473,11 +595,43 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
           <Save className="size-4" aria-hidden />{locked ? label('Save release settings', 'حفظ إعدادات الإعلان') : label('Save draft', 'حفظ المسودة')}
         </Button>
         {step < 3 ? <Button disabled={uploading || status === 'saving'} onClick={() => setStep(step + 1)}>{label('Next step', 'الخطوة التالية')}</Button> : !locked && <>
-          <Button disabled={warnings.length > 0 || Boolean(recovery) || status === 'saving'} onClick={() => setPublishOpen(true)}>
+          <Button disabled={uploading || Boolean(recovery) || status === 'saving'} onClick={() => {
+            if (warnings[0]) goToIssue(warnings[0]);
+            else setPublishOpen(true);
+          }}>
             <Send className="size-4" aria-hidden />{label('Publish quiz', 'نشر الاختبار')}
           </Button>
         </>}
       </footer>
+      <div className="fixed end-4 bottom-[calc(1rem_+_env(safe-area-inset-bottom))] z-30 flex max-w-[calc(100vw_-_2rem)] flex-col-reverse items-end gap-2">
+        <Button type="button" id={`${summaryId}-toggle`} aria-expanded={summaryOpen} aria-controls={summaryId}
+          variant="outline" className="min-h-11 max-w-full border-primary/40 bg-card text-foreground shadow-lg hover:border-primary/60 hover:bg-card"
+          onClick={() => setSummaryOpen((open) => !open)}>
+          <ClipboardList className="size-5! text-primary" aria-hidden="true" />
+          {label('Quiz summary', 'ملخص الاختبار')}
+          {summaryOpen ? <ChevronDown className="size-4 text-primary" aria-hidden="true" /> : <ChevronUp className="size-4 text-primary" aria-hidden="true" />}
+        </Button>
+        <aside id={summaryId} aria-labelledby={`${summaryId}-toggle`} hidden={!summaryOpen} tabIndex={0}
+          className="max-h-[min(18rem,45dvh)] w-[min(21rem,calc(100vw_-_2rem))] overflow-y-auto rounded-2xl border border-border bg-card p-4 shadow-lg focus-visible:outline-2 focus-visible:outline-primary">
+          <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 text-sm [&_dd]:text-end [&_dd]:tabular-nums">
+            <dt>{label('Course', 'المقرر')}</dt><dd><bdi>{course?.code ?? quiz?.courseCode ?? '—'}</bdi></dd>
+            <dt>{label('Multiple choice', 'اختيار من متعدد')}</dt><dd>{counts[0]}</dd>
+            <dt>{label('True or false', 'صح أم خطأ')}</dt><dd>{counts[1]}</dd>
+            <dt>{label('Total questions', 'إجمالي الأسئلة')}</dt><dd>{totalCount}</dd>
+            <dt>{label('Total marks', 'إجمالي الدرجات')}</dt><dd className="font-semibold">{marks}</dd>
+            <dt>{label('Delivery', 'التوزيع')}</dt><dd>{draft.randomizeQuestions ? label('Random', 'عشوائي') : label('Fixed', 'ثابت')}</dd>
+          </dl>
+        </aside>
+      </div>
+      <Dialog open={questionPreview} onOpenChange={setQuestionPreview}>
+        <DialogContent flush dir={isAr ? 'rtl' : 'ltr'} className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{label('Preview question', 'معاينة السؤال')}</DialogTitle>
+            <DialogDescription className="sr-only">{label('Question and answer layout', 'عرض السؤال والاختيارات')}</DialogDescription>
+          </DialogHeader>
+          <DialogBody>{question && <AuthorQuizQuestionCard question={question} courseId={draft.courseId} isAr={isAr} />}</DialogBody>
+        </DialogContent>
+      </Dialog>
       <ConfirmDialog dir={isAr ? 'rtl' : 'ltr'} open={publishOpen} onOpenChange={setPublishOpen}
         title={label('Publish this quiz?', 'نشر الاختبار؟')}
         description={label('Publishing locks the questions, delivery and timing.', 'النشر بيثبّت الأسئلة وطريقة التوزيع والمواعيد.')}
@@ -491,6 +645,6 @@ function BuilderForm({ quiz, userId, initialCourseId, courses }: {
         description={label('The current question selection belongs to the previous course.', 'الأسئلة الحالية مرتبطة بالمقرر السابق.')}
         confirmLabel={label('Change course', 'تغيير المقرر')} cancelLabel={label('Cancel', 'إلغاء')}
         onConfirm={() => { change({ courseId: courseChange, questions: [] }); setRemoved(undefined); setSelectedId(''); }} />
-    </main>
+    </section>
   );
 }

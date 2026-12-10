@@ -80,7 +80,12 @@ describe('Durable quiz finalization', () => {
         },
         {
           provide: QuizImageService,
-          useValue: { retain: jest.fn().mockResolvedValue(undefined) },
+          useValue: {
+            retain: jest.fn().mockResolvedValue(undefined),
+            open: jest.fn((_courseId: string, imageId: string) =>
+              Promise.resolve({ contentType: 'image/png', imageId }),
+            ),
+          },
         },
         { provide: getModelToken(Quiz.name), useValue: quizzes },
         { provide: getModelToken(QuizSubmission.name), useValue: submissions },
@@ -214,7 +219,10 @@ describe('Durable quiz finalization', () => {
         id: 'v2-mcq',
         type: 'mcq' as const,
         text: 'Choose a value',
-        options: ['one', 'two', 'three', 'four'],
+        options: ['one', 'two'],
+        optionImages: [
+          { optionIndex: 1, imageId: String(new Types.ObjectId()) },
+        ],
         correctOptionIndex: 1,
         points: 0.5,
       };
@@ -252,7 +260,25 @@ describe('Durable quiz finalization', () => {
       await bank.update(String(isolatedCourseId), bankQuestionId!, actor, {
         ...multipleChoice,
         text: 'Updated bank question',
+        optionImages: [],
       });
+      await bank.archive(String(isolatedCourseId), bankQuestionId!, actor);
+      const archived = await bank.list(String(isolatedCourseId), actor, {
+        status: 'archived',
+      });
+      expect(archived.items.map((item) => String(item._id))).toContain(
+        bankQuestionId,
+      );
+      const active = await bank.list(String(isolatedCourseId), actor, {});
+      expect(active.items.map((item) => String(item._id))).not.toContain(
+        bankQuestionId,
+      );
+      await bank.restore(String(isolatedCourseId), bankQuestionId!, actor);
+      const restored = await bank.list(String(isolatedCourseId), actor, {});
+      expect(restored.items.map((item) => String(item._id))).toContain(
+        bankQuestionId,
+      );
+      await bank.archive(String(isolatedCourseId), bankQuestionId!, actor);
       await expect(
         service.update(draftId, actor, { title: 'Edit after publication' }),
       ).rejects.toThrow('locked after publishing');
@@ -271,10 +297,32 @@ describe('Durable quiz finalization', () => {
       ]);
       expect(assigned[0].text).toBe(multipleChoice.text);
       expect(assigned[0]).not.toHaveProperty('correctOptionIndex');
+      expect(assigned[0]).not.toHaveProperty('optionImages');
+      expect(assigned[0].imageOptionIndices).toEqual([1]);
+      await expect(
+        service.getStudentQuestionImage(
+          draftId,
+          String(studentId),
+          multipleChoice.id,
+          false,
+          1,
+        ),
+      ).resolves.toMatchObject({
+        imageId: multipleChoice.optionImages[0].imageId,
+      });
       const submitted = await service.submitQuiz(draftId, String(studentId), {
         answers: [{ questionId: multipleChoice.id, selectedOptionIndex: 1 }],
       });
       expect(submitted.score).toBeUndefined();
+      await expect(
+        service.getStudentQuestionImage(
+          draftId,
+          String(studentId),
+          multipleChoice.id,
+          true,
+          1,
+        ),
+      ).rejects.toThrow('review is unavailable');
       await service.update(draftId, actor, { publishResults: true });
       const review = await service.getQuizReview(draftId, String(studentId));
       expect(review.submission).toMatchObject({
@@ -284,6 +332,18 @@ describe('Durable quiz finalization', () => {
         isPassed: true,
       });
       expect(review.questions[0].text).toBe(multipleChoice.text);
+      expect(review.questions[0].imageOptionIndices).toEqual([1]);
+      await expect(
+        service.getStudentQuestionImage(
+          draftId,
+          String(studentId),
+          multipleChoice.id,
+          true,
+          1,
+        ),
+      ).resolves.toMatchObject({
+        imageId: multipleChoice.optionImages[0].imageId,
+      });
     } finally {
       await Promise.all([
         attempts.deleteMany({ courseId: isolatedCourseId }),

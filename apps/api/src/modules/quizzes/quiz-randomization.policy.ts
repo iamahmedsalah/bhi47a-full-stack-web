@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { randomInt } from 'node:crypto';
+import { isQuizQuestionMark } from '@student-portal/shared';
 import type { Quiz, QuizQuestion } from './schemas/quiz.schema';
 import {
   questionContentHash,
@@ -131,7 +132,7 @@ function validateV2Paper(quiz: Settings): number {
       used.has(key) ||
       !Number.isInteger(quota.count) ||
       quota.count < 0 ||
-      ![1, 0.5, 0.25].includes(quota.points) ||
+      !isQuizQuestionMark(quota.points) ||
       !['mcq', 'true_false'].includes(quota.type)
     )
       throw new BadRequestException('Invalid delivery quota');

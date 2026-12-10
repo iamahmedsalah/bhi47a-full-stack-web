@@ -8,7 +8,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
 import type { ClientSession, FilterQuery, Model } from 'mongoose';
-import { PERMISSIONS } from '@student-portal/shared';
+import { formatStaffDisplayName, PERMISSIONS } from '@student-portal/shared';
 import {
   buildPaginationOptions,
   createPaginatedResult,
@@ -16,6 +16,7 @@ import {
 import { normalizeSearchTerm } from '../../../common/utils/search.util';
 import type { AuthenticatedUser } from '../../auth/types/authenticated-request';
 import { Course } from '../../courses/schemas/course.schema';
+import { User } from '../../users/schemas/user.schema';
 import {
   canManageCourseContent,
   canReadCourseContent,
@@ -26,6 +27,8 @@ import type {
 } from '../dto/question-bank.dto';
 import {
   questionContentHash,
+  questionImageIds,
+  questionImagePlacementError,
   questionValidationError,
 } from '../quiz-question.policy';
 import { QuestionBankQuestion } from '../schemas/question-bank.schema';
@@ -45,12 +48,16 @@ export class QuestionBankService {
     @InjectModel(Course.name) private readonly courses: Model<Course>,
     private readonly excel: QuizQuestionExcelService,
     private readonly images: QuizImageService,
+    @InjectModel(User.name) private readonly users: Model<User>,
   ) {}
 
   async authorize(courseId: string, user: AuthenticatedUser, write: boolean) {
     if (!Types.ObjectId.isValid(courseId))
       throw new BadRequestException('Invalid course ID');
-    const course = await this.courses.findById(courseId).lean();
+    const course = await this.courses
+      .findById(courseId)
+      .select('+contentSupervisorId')
+      .lean();
     if (!course) throw new NotFoundException('Course not found');
     const permission = write
       ? PERMISSIONS.QUIZZES_WRITE
@@ -81,6 +88,7 @@ export class QuestionBankService {
       explanation,
       source,
       imageId,
+      optionImages,
     } = question;
     const now = new Date();
     return {
@@ -91,6 +99,7 @@ export class QuestionBankService {
       points,
       explanation: explanation?.trim(),
       imageId,
+      optionImages,
       source: source ?? 'manual',
       createdBy: new Types.ObjectId(actorId),
       isArchived: false,
@@ -104,13 +113,23 @@ export class QuestionBankService {
     user: AuthenticatedUser,
     query: QueryQuestionBankDto,
   ) {
-    const course = await this.authorize(courseId, user, false);
+    const archived = query.status === 'archived';
+    const course = await this.authorize(courseId, user, archived);
+    const ownArchiveOnly =
+      archived &&
+      !canManageCourseContent(
+        course,
+        user,
+        undefined,
+        PERMISSIONS.QUIZZES_WRITE,
+      );
     const { page, limit, skip } = buildPaginationOptions(query);
     const filter: FilterQuery<QuestionBankQuestion> = {
       courseId: course._id,
-      isArchived: false,
+      isArchived: archived,
       ...(query.type ? { type: query.type } : {}),
       ...(query.createdBy ? { createdBy: query.createdBy } : {}),
+      ...(ownArchiveOnly ? { $and: [{ createdBy: user._id }] } : {}),
       ...(query.search?.trim()
         ? { text: { $regex: normalizeSearchTerm(query.search), $options: 'i' } }
         : {}),
@@ -125,16 +144,37 @@ export class QuestionBankService {
         .lean(),
       this.bank.countDocuments(filter),
     ]);
+    const creatorIds = [
+      ...new Set(items.map((item) => String(item.createdBy))),
+    ].filter((id) => Types.ObjectId.isValid(id));
+    const creators = creatorIds.length
+      ? await this.users
+          .find({ _id: { $in: creatorIds } })
+          .select('name nameAr titlePrefix staffType role')
+          .lean()
+      : [];
+    const creatorById = new Map(
+      creators.map((creator) => [String(creator._id), creator]),
+    );
     return createPaginatedResult(
-      items.map(({ contentHash: _hash, ...item }) => ({
-        ...item,
-        canEdit: canManageCourseContent(
-          course,
-          user,
-          item.createdBy,
-          PERMISSIONS.QUIZZES_WRITE,
-        ),
-      })),
+      items.map(({ contentHash: _hash, ...item }) => {
+        const creator = creatorById.get(String(item.createdBy));
+        return {
+          ...item,
+          ...(creator
+            ? {
+                creatorNameAr: formatStaffDisplayName(creator, 'ar'),
+                creatorNameEn: formatStaffDisplayName(creator, 'en'),
+              }
+            : {}),
+          canEdit: canManageCourseContent(
+            course,
+            user,
+            item.createdBy,
+            PERMISSIONS.QUIZZES_WRITE,
+          ),
+        };
+      }),
       total,
       page,
       limit,
@@ -148,8 +188,8 @@ export class QuestionBankService {
   ) {
     const course = await this.authorize(courseId, user, true);
     this.validate(question);
-    if (question.imageId)
-      await this.images.retain(courseId, [question.imageId]);
+    const images = questionImageIds(question);
+    if (images.length) await this.images.retain(courseId, images);
     return this.upsert(course._id, user._id, question);
   }
 
@@ -191,11 +231,16 @@ export class QuestionBankService {
     courseId: string,
     id: string,
     user: AuthenticatedUser,
+    archived?: boolean,
   ) {
     const course = await this.authorize(courseId, user, true);
     if (!Types.ObjectId.isValid(id))
       throw new BadRequestException('Invalid question ID');
-    const filter = { courseId: course._id, _id: id, isArchived: false };
+    const filter = {
+      courseId: course._id,
+      _id: id,
+      ...(archived === undefined ? {} : { isArchived: archived }),
+    };
     const question = await this.bank.findOne(filter).lean();
     if (!question) throw new NotFoundException('Question not found');
     if (
@@ -219,10 +264,10 @@ export class QuestionBankService {
     user: AuthenticatedUser,
     question: SaveBankQuestionDto,
   ) {
-    const filter = await this.editable(courseId, id, user);
+    const filter = await this.editable(courseId, id, user, false);
     this.validate(question);
-    if (question.imageId)
-      await this.images.retain(courseId, [question.imageId]);
+    const images = questionImageIds(question);
+    if (images.length) await this.images.retain(courseId, images);
     const {
       type,
       text,
@@ -231,6 +276,7 @@ export class QuestionBankService {
       points,
       explanation,
       imageId,
+      optionImages,
     } = question;
     try {
       const updated = await this.bank
@@ -247,6 +293,7 @@ export class QuestionBankService {
               contentHash: questionContentHash(question),
               updatedBy: user._id,
               ...(imageId ? { imageId } : {}),
+              optionImages: optionImages ?? [],
             },
             ...(!imageId ? { $unset: { imageId: 1 } } : {}),
           },
@@ -265,12 +312,23 @@ export class QuestionBankService {
   }
 
   async archive(courseId: string, id: string, user: AuthenticatedUser) {
-    const filter = await this.editable(courseId, id, user);
+    const filter = await this.editable(courseId, id, user, false);
     const result = await this.bank.updateOne(filter, {
       $set: { isArchived: true, updatedBy: user._id },
     });
     if (!result.matchedCount) throw new NotFoundException('Question not found');
     return { archived: true };
+  }
+
+  async restore(courseId: string, id: string, user: AuthenticatedUser) {
+    const filter = await this.editable(courseId, id, user);
+    await this.bank.updateOne(
+      { ...filter, isArchived: true },
+      {
+        $set: { isArchived: false, updatedBy: user._id },
+      },
+    );
+    return { archived: false };
   }
 
   async previewImport(
@@ -293,6 +351,7 @@ export class QuestionBankService {
       .lean();
     const seen = new Set(existing.map(({ contentHash }) => contentHash));
     const rows = parsed.rows.map((row, index) => {
+      if (row.images?.length) return { ...row, duplicate: false };
       const duplicate = seen.has(hashes[index]);
       seen.add(hashes[index]);
       return { ...row, duplicate };
@@ -311,10 +370,6 @@ export class QuestionBankService {
   ) {
     const course = await this.authorize(courseId, user, true);
     for (const question of questions) {
-      if (question.imageId)
-        throw new BadRequestException(
-          'Spreadsheet import does not accept image references',
-        );
       this.validate(question);
     }
     const results: Array<{
@@ -325,6 +380,8 @@ export class QuestionBankService {
     }> = [];
     for (const question of questions) {
       try {
+        const images = questionImageIds(question);
+        if (images.length) await this.images.retain(String(course._id), images);
         const result = await this.upsert(course._id, user._id, {
           ...question,
           source: 'excel',
@@ -350,16 +407,11 @@ export class QuestionBankService {
     questions: QuizQuestion[],
     session: ClientSession,
   ) {
-    if (
-      questions.some((question) => question.imageId && question.type !== 'mcq')
-    ) {
-      throw new BadRequestException(
-        'Images are only allowed for multiple-choice questions',
-      );
-    }
+    const imageError = questions.map(questionImagePlacementError).find(Boolean);
+    if (imageError) throw new BadRequestException(imageError);
     await this.images.retain(
       String(courseId),
-      questions.flatMap((q) => (q.imageId ? [q.imageId] : [])),
+      questions.flatMap(questionImageIds),
       session,
     );
     const refs = questions.flatMap((q) =>

@@ -8,6 +8,7 @@ import {
 import { QuizzesService } from './quizzes.service';
 import { PERMISSIONS } from '@student-portal/shared';
 import type { AuthenticatedUser } from '../auth/types/authenticated-request';
+import type { QuizImageService } from './services/quiz-image.service';
 
 describe('QuizzesService Unit Tests', () => {
   let service: QuizzesService;
@@ -27,6 +28,7 @@ describe('QuizzesService Unit Tests', () => {
     generateQuestionsTemplate: jest.fn(),
     generateQuizAnalysisExcel: jest.fn(),
   };
+  const openQuizImage = jest.fn();
 
   const adminUser: AuthenticatedUser = {
     _id: new Types.ObjectId().toString(),
@@ -135,7 +137,110 @@ describe('QuizzesService Unit Tests', () => {
       mockUserModel as never,
       mockNotificationsService,
       mockExcelService,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { open: openQuizImage } as unknown as QuizImageService,
     );
+  });
+
+  it('serves option images from the student snapshot only during take or eligible review', async () => {
+    const imageId = String(new Types.ObjectId());
+    const changedImageId = String(new Types.ObjectId());
+    const quiz = {
+      _id: new Types.ObjectId(quizId),
+      courseId: new Types.ObjectId(courseId),
+      presentationVersion: 2,
+      isPublished: true,
+      publishResults: false,
+      allowReview: true,
+      questions: [
+        {
+          id: 'assigned',
+          optionImages: [{ optionIndex: 1, imageId: changedImageId }],
+        },
+      ],
+    };
+    mockQuizModel.findById.mockResolvedValue(quiz);
+    const attempt = {
+      status: 'in_progress',
+      expiresAt: new Date(Date.now() + 30_000),
+      assignedQuestions: [
+        { id: 'assigned', optionImages: [{ optionIndex: 1, imageId }] },
+      ],
+    };
+    const lean = jest.fn().mockResolvedValue(attempt);
+    mockAttemptModel.findOne.mockReturnValue({ select: () => ({ lean }) });
+    openQuizImage.mockResolvedValue({ contentType: 'image/png' });
+
+    await expect(
+      service.getStudentQuestionImage(
+        quizId,
+        studentUserId,
+        'assigned',
+        false,
+        1,
+      ),
+    ).resolves.toEqual({ contentType: 'image/png' });
+    expect(mockAttemptModel.findOne).toHaveBeenCalledWith({
+      quizId: quiz._id,
+      studentId: new Types.ObjectId(studentUserId),
+    });
+    await expect(
+      service.getStudentQuestionImage(
+        quizId,
+        studentUserId,
+        'assigned',
+        false,
+        0,
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(
+      service.getStudentQuestionImage(
+        quizId,
+        studentUserId,
+        'other-question',
+        false,
+        1,
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(
+      service.getStudentQuestionImage(
+        quizId,
+        studentUserId,
+        'assigned',
+        true,
+        1,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    lean.mockResolvedValue({ ...attempt, status: 'submitted' });
+    await expect(
+      service.getStudentQuestionImage(
+        quizId,
+        studentUserId,
+        'assigned',
+        false,
+        1,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    quiz.publishResults = true;
+    mockSubmissionModel.exists = jest
+      .fn()
+      .mockResolvedValue({ _id: new Types.ObjectId() });
+    await expect(
+      service.getStudentQuestionImage(
+        quizId,
+        studentUserId,
+        'assigned',
+        true,
+        1,
+      ),
+    ).resolves.toEqual({ contentType: 'image/png' });
+    expect(openQuizImage.mock.calls).toEqual([
+      [courseId, imageId],
+      [courseId, imageId],
+    ]);
   });
 
   describe('randomized attempts', () => {

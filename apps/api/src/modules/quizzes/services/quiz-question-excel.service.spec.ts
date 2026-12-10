@@ -50,6 +50,112 @@ describe('Quiz question spreadsheets', () => {
     },
   );
 
+  it('imports the V2 Excel samples without errors and explains how to attach images', async () => {
+    const template = await service.generateSampleTemplate('xlsx', true);
+    const parsed = await service.parseQuestionsFile(
+      template.buffer,
+      template.filename,
+      true,
+    );
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.validCount).toBe(3);
+    expect(parsed.questions.map((question) => question.points)).toEqual([
+      0.5, 1, 0.25,
+    ]);
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(
+      template.buffer as unknown as Parameters<typeof workbook.xlsx.load>[0],
+    );
+    const help = workbook.getWorksheet('Instructions');
+    expect(help?.getColumn(2).values).toContainEqual(
+      expect.stringContaining('select Add image'),
+    );
+  });
+
+  it('maps embedded images and the correct answer through optional blank columns', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Quiz Questions Template');
+    sheet.addRow([
+      'question_text',
+      'type',
+      'option_a',
+      'option_b',
+      'option_c',
+      'option_d',
+      'correct_answer',
+      'question_image',
+      'option_c_image',
+      'option_d_image',
+    ]);
+    sheet.addRow([
+      'Pick the image',
+      'MCQ',
+      'First',
+      'Second',
+      '',
+      'Fourth',
+      '4',
+    ]);
+    sheet.addRow([
+      'Invalid image target',
+      'MCQ',
+      'First',
+      'Second',
+      '',
+      '',
+      '1',
+    ]);
+    sheet.addRow([
+      'Invalid image column',
+      'MCQ',
+      'First',
+      'Second',
+      '',
+      '',
+      '1',
+    ]);
+    const imageId = workbook.addImage({
+      extension: 'png',
+      base64:
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    });
+    for (const [row, col] of [
+      [1, 7],
+      [1, 9],
+      [2, 8],
+      [3, 2],
+    ]) {
+      sheet.addImage(imageId, {
+        tl: { row, col },
+        ext: { width: 15, height: 15 },
+      });
+    }
+    const parsed = await service.parseQuestionsFile(
+      Buffer.from(await workbook.xlsx.writeBuffer()),
+      'images.xlsx',
+      true,
+    );
+    expect(parsed.totalRows).toBe(3);
+    expect(parsed.questions).toEqual([
+      expect.objectContaining({
+        options: ['First', 'Second', 'Fourth'],
+        correctOptionIndex: 2,
+      }),
+    ]);
+    expect(parsed.rows[0].images).toEqual([
+      expect.objectContaining({
+        optionIndex: undefined,
+        contentType: 'image/png',
+      }),
+      expect.objectContaining({ optionIndex: 2, contentType: 'image/png' }),
+    ]);
+    expect(parsed.errors).toEqual([
+      expect.stringMatching(/3: .*empty option/),
+      expect.stringMatching(/4: .*image column/),
+    ]);
+  });
+
   it('supports quoted commas, escaped quotes, multiline questions and semicolon CSV files', async () => {
     const header =
       'question_text,type,option_a,option_b,option_c,option_d,correct_answer,points';

@@ -7,13 +7,16 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
+import {
+  MAX_QUIZ_IMAGE_BYTES,
+  QUIZ_IMAGE_MIME_TYPES,
+} from '@student-portal/shared';
 import { createHash } from 'node:crypto';
 import { Types } from 'mongoose';
 import type { ClientSession, Model } from 'mongoose';
 import { QuizImage } from '../schemas/quiz-image.schema';
 
 const DERIVATIVE = 'c_limit,w_1280,q_auto,f_webp';
-export const MAX_QUIZ_IMAGE_BYTES = 10 * 1024 * 1024;
 
 export function quizImageFormat(buffer: Buffer) {
   if (buffer.length < 12) return undefined;
@@ -28,6 +31,27 @@ export function quizImageFormat(buffer: Buffer) {
     buffer.toString('ascii', 8, 12) === 'WEBP'
   )
     return 'webp';
+  if (
+    buffer.toString('ascii', 0, 6) === 'GIF87a' ||
+    buffer.toString('ascii', 0, 6) === 'GIF89a'
+  )
+    return 'gif';
+  if (
+    buffer.length >= 26 &&
+    buffer.toString('ascii', 0, 2) === 'BM' &&
+    buffer.readUInt32LE(10) >= 26
+  )
+    return 'bmp';
+  if (buffer.length >= 16 && buffer.toString('ascii', 4, 8) === 'ftyp') {
+    const boxSize = buffer.readUInt32BE(0);
+    if (boxSize >= 16 && boxSize <= buffer.length) {
+      if (buffer.toString('ascii', 8, 12) === 'avif') return 'avif';
+      for (let offset = 16; offset + 4 <= boxSize; offset += 4) {
+        if (buffer.toString('ascii', offset, offset + 4) === 'avif')
+          return 'avif';
+      }
+    }
+  }
 }
 
 interface CloudinaryImage {
@@ -83,18 +107,15 @@ export class QuizImageService {
   }
 
   async upload(courseId: string, userId: string, buffer: Buffer) {
-    const configured = Number(this.config.get<string>('QUIZ_IMAGE_MAX_BYTES'));
-    const limit =
-      configured > 0
-        ? Math.min(configured, MAX_QUIZ_IMAGE_BYTES)
-        : 5 * 1024 * 1024;
-    if (buffer.length > limit)
+    if (buffer.length > MAX_QUIZ_IMAGE_BYTES)
       throw new PayloadTooLargeException(
-        'Quiz image exceeds the configured size limit',
+        'Each quiz image must be 5 MB or smaller',
       );
     const format = quizImageFormat(buffer);
     if (!format)
-      throw new BadRequestException('Select a JPEG, PNG, or WebP image');
+      throw new BadRequestException(
+        'Select a JPG, PNG, WebP, GIF, BMP or AVIF image',
+      );
 
     const { cloud, key, secret } = this.credentials();
     const id = new Types.ObjectId();
@@ -132,11 +153,14 @@ export class QuizImageService {
     }
     try {
       const asset = (await response.json()) as CloudinaryImage;
+      const originalContentType = `image/${asset.format === 'jpg' ? 'jpeg' : asset.format}`;
       if (
         asset.public_id !== publicId ||
         asset.type !== 'authenticated' ||
         asset.resource_type !== 'image' ||
-        !['jpg', 'png', 'webp'].includes(asset.format) ||
+        !QUIZ_IMAGE_MIME_TYPES.some(
+          (contentType) => contentType === originalContentType,
+        ) ||
         !asset.width ||
         !asset.height ||
         !asset.bytes ||
@@ -151,7 +175,7 @@ export class QuizImageService {
         secret,
         `v${asset.version}/${publicId}.${asset.format}`,
       );
-      let contentType = `image/${asset.format === 'jpg' ? 'jpeg' : asset.format}`;
+      let contentType = originalContentType;
       if (eager?.secure_url) {
         const url = new URL(eager.secure_url);
         const prefix = `/${cloud}/image/authenticated/`;

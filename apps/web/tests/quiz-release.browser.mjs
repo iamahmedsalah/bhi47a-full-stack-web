@@ -15,6 +15,15 @@ const { chromium } = requireApi('playwright');
 const fixtureId = '100000000000000000000001';
 const quizOnly = process.argv.includes('--quiz-only');
 const courseId = '200000000000000000000001';
+const questionPng = 'iVBORw0KGgoAAAANSUhEUgAAAJIAAABMCAIAAAAJLXmGAAAAzUlEQVR42u3cMQ2AMBRF0Qph7syOChQgBwkkDGzoYGRCTQ2ABdIwlH+Sq+Cd/aUu92quZAJswiZs2IRN2LAJm7AJWxi2edmfDIdN2LAFZ5vOrTJs2LBhw4YNGzZs2LBhw4YNGzZs2LBhw4YN25vGtVSGDRs2bNiwYcOGDRs2bNiwYcOGDRu2f7ANx1UZNmzYsGHDhg0bNmzYsGHDhg0bNmzYsGHDhg0bNmzYsGHDhg0bttbY9EXYsCm7uBY2bMImbMKGTdiEDZuwCVtothusimy7LCj8wQAAAABJRU5ErkJggg==';
+const optionPng = 'iVBORw0KGgoAAAANSUhEUgAAAJIAAABMCAIAAAAJLXmGAAAAy0lEQVR42u3csQ1AYBSF0X8QtVpvChMYxwgShc4cSpVpLMAMXiR4J/kmuKe/paobfa5iAmzCJmzYhE3YsAmbsAlbGrZhXK4Mh03YsN1ga9c9GBJs2LBhw4YNGzZs2LAJGzZs2LBhw5aTrd/mYNiwYcOGDRs2bNiwYcOGDRs2bNiwYcOGDRs2bL9n66YjGDZs2LBhw4YNGzZs2LBhw4YNGzZs2LBhw4YNGzZs2LBhw4btpWx6ImzY5OJa2LAJm7AJGzZhEzZswiZsudlOOplzbzqw2DIAAAAASUVORK5CYII=';
+let imageUploads = 0;
+let failSecondUpload = false;
+let failFirstImageDecode = false;
+let bankFixtureArchived = false;
+let studentImageAttempt = false;
+let studentImageExits = 0;
+const bankFixtureId = '300000000000000000000001';
 const base = {
   _id: fixtureId, title: 'Release fixture', courseId, courseCode: 'QR101', courseName: 'Course', courseNameAr: 'المقرر',
   isPublished: true, durationMinutes: 1, totalMarks: 2, passingMarks: 1,
@@ -45,9 +54,9 @@ await fs.writeFile(path.join(output, 'loader.cjs'), `const ts=require(${JSON.str
 await fs.writeFile(path.join(output, 'auth.ts'), `export const useAuth=()=>({user:{_id:'fixture-admin',role:new URLSearchParams(location.search).get('as')==='staff'?'staff':location.pathname.includes('/admin/')?'admin':'student',staffType:new URLSearchParams(location.search).get('staffType')||undefined,permissions:['quizzes.read','quizzes.write',...(new URLSearchParams(location.search).has('readOnly')?['staff.read']:['staff.create_academic'])],mustChangePassword:false}});`);
 await fs.writeFile(path.join(output, 'navigation.ts'), `export const useParams=()=>({locale:location.pathname.split('/')[1]});export const usePathname=()=>location.pathname;export const useSearchParams=()=>new URLSearchParams(location.search);const router={push:(url)=>location.assign(url),replace:(url)=>location.replace(url)};export const useRouter=()=>router;`);
 await fs.writeFile(path.join(output, 'api.ts'), `
-  const call=async(method,url,body)=>{const response=await fetch(url,{method,headers:{'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const result=await response.json();if(!response.ok)throw result;return {data:result,timestamp:new Date().toISOString()};};
+  const call=async(method,url,body,config)=>{const multipart=body instanceof FormData;const response=await fetch(url,{method,signal:config?.signal,...(!multipart?{headers:{'content-type':'application/json'}}:{}),...(body?{body:multipart?body:JSON.stringify(body)}:{})});if(response.ok&&config?.responseType==='blob')return response.blob();const result=await response.json();if(!response.ok)throw result;return {data:result,timestamp:new Date().toISOString()};};
   export const getApiErrorMessage=(error,fallback)=>error.message||fallback;export const getApiErrorDetails=error=>error;export const apiBaseUrl='';
-  export default {get:(url,config)=>call('GET',url+(config?.params?'?'+new URLSearchParams(config.params):'')),post:(url,body)=>call('POST',url,body),patch:(url,body)=>call('PATCH',url,body),delete:url=>call('DELETE',url)};
+  export default {get:(url,config)=>call('GET',url+(config?.params?'?'+new URLSearchParams(config.params):''),undefined,config),post:(url,body,config)=>{if(body instanceof FormData)config?.onUploadProgress?.({loaded:1,total:1});return call('POST',url,body,config);},patch:(url,body)=>call('PATCH',url,body),delete:url=>call('DELETE',url)};
 `);
 await fs.writeFile(path.join(output, 'entry.tsx'), `
   import React from 'react';import {createRoot} from 'react-dom/client';import {NextIntlClientProvider} from 'next-intl';
@@ -138,6 +147,68 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/admin/quizzes/parse-questions-file') {
         res.end(JSON.stringify(importResult)); return;
       }
+      if (pathname === `/admin/courses/${courseId}/question-bank`) {
+        const showArchived = url.searchParams.get('status') === 'archived';
+        const items = bankFixtureArchived === showArchived ? [{ ...base.questions[0], _id: bankFixtureId,
+          text: 'Question from the bank', creatorNameEn: 'Original author', creatorNameAr: 'صاحب السؤال', source: 'excel', canEdit: true }] : [];
+        res.end(JSON.stringify({ items, total: items.length, totalPages: 1 })); return;
+      }
+      if (pathname === `/admin/courses/${courseId}/question-bank/${bankFixtureId}` && req.method === 'DELETE') {
+        bankFixtureArchived = true;
+        res.end(JSON.stringify({ archived: true })); return;
+      }
+      if (pathname === `/admin/courses/${courseId}/question-bank/${bankFixtureId}/restore` && req.method === 'PATCH') {
+        bankFixtureArchived = false;
+        res.end(JSON.stringify({ archived: false })); return;
+      }
+      if (pathname === `/admin/courses/${courseId}/question-bank/import/preview`) {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        assert.match(Buffer.concat(chunks).toString(), /name="file"; filename="questions\.xlsx"/);
+        const question = { ...base.questions[0], id: 'imported-question', text: 'Imported question', points: 0.5 };
+        const images = [{ contentType: 'image/png', base64: questionPng }, { optionIndex: 1, contentType: 'image/png', base64: optionPng }];
+        res.end(JSON.stringify({ totalRows: 2, validCount: 1, duplicates: 0, questions: [question],
+          rows: [{ rowNum: 3, question, duplicate: false, images }], errors: ['Row / السطر 2: Question marks must be between 0.25 and 5 in steps of 0.25'] }));
+        return;
+      }
+      if (pathname === `/admin/courses/${courseId}/question-bank/images` && req.method === 'POST') {
+        imageUploads++;
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        assert.match(Buffer.concat(chunks).toString('latin1'), /name="file"; filename="[^"]+"/);
+        if (failSecondUpload && imageUploads === 2) {
+          res.statusCode = 503;
+          res.end(JSON.stringify({ message: 'Image upload failed' }));
+          return;
+        }
+        res.end(JSON.stringify({ imageId: imageUploads.toString(16).padStart(24, '0') }));
+        return;
+      }
+      if (pathname.startsWith(`/admin/courses/${courseId}/question-bank/images/`)) {
+        res.setHeader('Content-Type', 'image/png');
+        if (failFirstImageDecode) {
+          failFirstImageDecode = false;
+          res.end('invalid image data');
+          return;
+        }
+        res.end(Buffer.from(pathname.endsWith('1') ? questionPng : optionPng, 'base64'));
+        return;
+      }
+      if (studentImageAttempt && pathname === `/students/me/quizzes/${fixtureId}/start`) {
+        const expiresAt = new Date(Date.now() + 120_000).toISOString();
+        const quiz = { ...state(), presentationVersion: 2, allowResume: false,
+          questions: [{ ...base.questions[0], hasImage: true, imageOptionIndices: [1] }] };
+        res.end(JSON.stringify({ quiz, attemptId: fixtureId, startedAt: new Date().toISOString(), expiresAt,
+          remainingSeconds: 120, draftAnswers: [], allowResume: false, isResumed: false })); return;
+      }
+      if (studentImageAttempt && pathname === `/students/me/quizzes/${fixtureId}/take/images/q1`) {
+        res.setHeader('Content-Type', 'image/png');
+        res.end(Buffer.from(url.searchParams.has('optionIndex') ? optionPng : questionPng, 'base64')); return;
+      }
+      if (studentImageAttempt && pathname === `/students/me/quizzes/${fixtureId}/exit`) {
+        studentImageExits++;
+        res.end(JSON.stringify({ status: 'in_progress' })); return;
+      }
       if (req.method === 'PATCH' || req.method === 'POST') {
         const chunks = [];for await (const chunk of req) chunks.push(chunk);
         const body = JSON.parse(Buffer.concat(chunks).toString());mutations.push(body);settings = { ...settings, ...body };
@@ -154,14 +225,17 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/admin/courses' || pathname === '/courses') data = { items: [{ _id: courseId, code: 'QR101', level: '1', name: 'Course', nameAr: 'المقرر' }], totalPages: 1 };
       else if (pathname === '/admin/quizzes') data = req.method === 'GET' ? { items: [current], total: 1, page: 1, limit: 15, totalPages: 1 } : current;
       else if (pathname.startsWith('/admin/quizzes/')) data = current;
-      else if (pathname === '/students/me/quizzes') { studentCalls++; data = [student]; }
+      else if (pathname === '/students/me/quizzes') {
+        studentCalls++;
+        data = [studentImageAttempt ? { ...student, isSubmitted: false, submission: undefined, allowResume: false } : student];
+      }
       res.end(JSON.stringify(data));return;
     }
     if (pathname.endsWith('.js') || pathname === '/styles.css') {
       res.setHeader('Content-Type', pathname.endsWith('.js') ? 'text/javascript' : 'text/css');
       res.end(await fs.readFile(path.join(output, pathname.slice(1))));return;
     }
-    res.setHeader('Content-Type', 'text/html');res.end('<!doctype html><html class="dark"><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"><body><div id="root"></div><script src="/app.js"></script></body></html>');
+    res.setHeader('Content-Type', 'text/html');res.end('<!doctype html><html class="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/styles.css"><body><div id="root"></div><script src="/app.js"></script></body></html>');
   } catch (error) { res.statusCode = 500;res.end(JSON.stringify({ message: error.message })); }
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -178,6 +252,9 @@ try {
   browser = await chromium.launch({ headless: true });
   page = await browser.newPage({ viewport: { width: 1280, height: 900 }, timezoneId: 'UTC' });
   const errors = [];page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.text().includes('forwardRef render functions accept exactly two parameters')) errors.push(message.text());
+  });
   if (!quizOnly && !process.argv.includes('--prefix-only')) {
   for (const locale of ['en', 'ar']) {
     for (const staffType of ['doctor', 'teaching_assistant', 'assistant_lecturer']) {
@@ -391,9 +468,187 @@ try {
   if (!process.argv.includes('--staff-only')) {
   for (const locale of ['en', 'ar']) {
     reset();
+    imageUploads = 0;
+    failSecondUpload = true;
+    failFirstImageDecode = true;
+    const text = (en, ar) => locale === 'ar' ? ar : en;
+    const list = page.getByRole('tab', { name: text('Quiz List', 'جدول الكويزات') });
+    const builder = page.getByRole('tab', { name: text('Quiz Builder', 'تحرير كويز') });
+    const search = page.getByPlaceholder(text('Search by quiz title or course code...', 'بحث بعنوان الاختبار أو كود المقرر...'));
+    const panel = page.getByRole('tabpanel', { name: text('Quiz Builder', 'تحرير كويز') });
+    await page.setViewportSize({ width: locale === 'ar' ? 390 : 1280, height: 900 });
+    await page.goto(`${address}/${locale}/admin/quizzes?courseId=${courseId}`);
+    await search.fill('Release fixture');
+    await page.getByRole('button', { name: text('Create Quiz', 'إنشاء كويز جديد'), exact: true }).click();
+    const summaryToggle = panel.getByRole('button', { name: text('Quiz summary', 'ملخص الاختبار'), exact: true });
+    const summary = panel.getByRole('complementary', { name: text('Quiz summary', 'ملخص الاختبار'), exact: true });
+    await panel.getByLabel(text('Quiz title', 'عنوان الاختبار'), { exact: true }).fill('Draft in this tab');
+    assert.equal(await summaryToggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await summary.isVisible(), false);
+    await summaryToggle.press('Enter');
+    await summary.waitFor();
+    assert.equal(await summaryToggle.getAttribute('aria-expanded'), 'true');
+    const toggleBox = await summaryToggle.boundingBox();
+    const summaryBox = await summary.boundingBox();
+    const { width, height } = page.viewportSize();
+    const endDistance = locale === 'ar' ? toggleBox.x : width - toggleBox.x - toggleBox.width;
+    assert.ok(endDistance > 0 && endDistance <= 32, 'the summary stays at the logical end of the viewport');
+    assert.ok(height - toggleBox.y - toggleBox.height <= 32, 'the summary stays at the bottom of the viewport');
+    assert.ok(summaryBox.y + summaryBox.height <= toggleBox.y, 'expanded details appear above the toggle');
+    await list.click();
+    assert.equal(await search.inputValue(), 'Release fixture');
+    assert.equal(await panel.isVisible(), false);
+    assert.equal(await summaryToggle.isVisible(), false);
+    await builder.click();
+    await summary.waitFor();
+    await summaryToggle.press('Space');
+    await summary.waitFor({ state: 'hidden' });
+    assert.equal(await panel.getByLabel(text('Quiz title', 'عنوان الاختبار'), { exact: true }).inputValue(), 'Draft in this tab');
+    assert.equal(new URL(page.url()).pathname, `/${locale}/admin/quizzes`);
+    await panel.getByRole('button', { name: text('Questions', 'الأسئلة'), exact: true }).click();
+    await panel.getByRole('button', { name: 'Excel / CSV', exact: true }).click();
+    if (locale === 'ar') {
+      const dataTransfer = await page.evaluateHandle(() => {
+        const files = new DataTransfer();
+        files.items.add(new File(['fixture'], 'questions.xlsx'));
+        return files;
+      });
+      await panel.getByRole('button', { name: 'اختار أو اسحب ملف الأسئلة' }).dispatchEvent('drop', { dataTransfer });
+      await dataTransfer.dispose();
+    } else {
+      const picker = page.waitForEvent('filechooser');
+      await panel.getByRole('button', { name: 'Choose or drop a question file' }).click();
+      await (await picker).setFiles({ name: 'questions.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('fixture') });
+    }
+    await panel.getByText(text('Row 2', 'السطر 2'), { exact: true }).waitFor();
+    await panel.getByText(text('Question marks must be between 0.25 and 5 in steps of 0.25', 'درجة السؤال لازم تكون من ٠٫٢٥ إلى ٥ بزيادة ربع درجة.'), { exact: true }).waitFor();
+    await panel.getByRole('row').filter({ hasText: 'Imported question' }).waitFor();
+    await panel.getByRole('img', { name: text('Option 2', 'الاختيار 2'), exact: true }).waitFor();
+    assert.equal(await panel.getByRole('button', { name: /قالب CSV|Template CSV/ }).count(), 0);
+    await page.screenshot({ path: path.join(output, `inline-import-${locale}.png`), fullPage: true });
+    await panel.getByRole('button', { name: text('Replace selection', 'استبدال الأسئلة'), exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: text('Cancel', 'إلغاء'), exact: true }).click();
+    const addToQuiz = panel.getByRole('button', { name: text('Add to quiz', 'إضافة للكويز'), exact: true });
+    await addToQuiz.click();
+    const uploadError = panel.getByRole('alert').filter({ hasText: 'Image upload failed' });
+    await uploadError.waitFor();
+    const retryUpload = panel.getByRole('button', { name: text('Retry', 'إعادة المحاولة'), exact: true });
+    const uploadErrorBox = await uploadError.boundingBox();
+    const retryUploadBox = await retryUpload.boundingBox();
+    assert.ok(retryUploadBox.y >= uploadErrorBox.y + uploadErrorBox.height, 'the retry action sits on its own row below the error');
+    assert.ok(Math.abs(retryUploadBox.x + retryUploadBox.width / 2 - (uploadErrorBox.x + uploadErrorBox.width / 2)) < 2, 'the retry action and message share a center');
+    await retryUpload.click();
+    assert.equal(await panel.getByLabel(text('Question text', 'نص السؤال'), { exact: true }).inputValue(), 'Imported question');
+    assert.equal(imageUploads, 3, 'retry reuses the first successful upload');
+    await panel.getByRole('button', { name: text('Retry', 'إعادة المحاولة'), exact: true }).click();
+    await panel.getByRole('img', { name: text('Option 2 image', 'صورة الاختيار 2'), exact: true }).waitFor();
+    const replaceOptionImage = panel.getByRole('button', { name: text('Replace image · Option 2 image', 'استبدال الصورة · صورة الاختيار 2') });
+    const removeOptionImage = panel.getByRole('button', { name: text('Remove image · Option 2 image', 'إزالة الصورة · صورة الاختيار 2') });
+    assert.match(await removeOptionImage.getAttribute('class'), /text-destructive/);
+    const oversizedPicker = page.waitForEvent('filechooser');
+    await replaceOptionImage.click();
+    await (await oversizedPicker).setFiles({
+      name: 'oversized.png', mimeType: 'image/png', buffer: Buffer.alloc(5 * 1024 * 1024 + 1),
+    });
+    await panel.getByRole('alert').getByText(text('This image is larger than 5 MB. Choose a smaller image.', 'الصورة أكبر من ٥ ميجابايت. اختار صورة أصغر.')).waitFor();
+    assert.equal(imageUploads, 3, 'an oversized image never reaches the upload endpoint');
+    const replacementGif = 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    const uploadPath = '**/question-bank/images';
+    const uploadGate = Promise.withResolvers();
+    const holdUpload = async (route) => { await uploadGate.promise; await route.continue(); };
+    await page.route(uploadPath, holdUpload);
+    const replacing = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/question-bank/images'));
+    if (locale === 'ar') {
+      const droppedImage = await page.evaluateHandle((base64) => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([Uint8Array.from(atob(base64), (character) => character.charCodeAt(0))], 'option.GIF', { type: 'image/gif' }));
+        return transfer;
+      }, replacementGif);
+      await replaceOptionImage.dispatchEvent('drop', { dataTransfer: droppedImage });
+      await droppedImage.dispose();
+    } else {
+      const picker = page.waitForEvent('filechooser');
+      await replaceOptionImage.click();
+      await (await picker).setFiles({ name: 'option.GIF', mimeType: 'image/gif', buffer: Buffer.from(replacementGif, 'base64') });
+    }
+    try {
+      const imageProgress = panel.getByRole('progressbar', { name: text('Uploading image', 'رفع الصورة'), exact: true });
+      await imageProgress.waitFor();
+      assert.equal(await imageProgress.getAttribute('aria-valuenow'), '100');
+      await panel.getByText(text('Processing image…', 'جاري تجهيز الصورة…'), { exact: true }).waitFor();
+    } finally {
+      uploadGate.resolve();
+    }
+    assert.equal((await replacing).status(), 200);
+    await page.unroute(uploadPath, holdUpload);
+    await panel.getByRole('button', { name: text('Preview image · Option 2 image', 'معاينة الصورة · صورة الاختيار 2'), exact: true }).click();
+    const imageDialog = page.getByRole('dialog', { name: text('Preview image', 'معاينة الصورة') });
+    const dialogImage = imageDialog.getByRole('img', { name: text('Option 2 image', 'صورة الاختيار 2') });
+    await dialogImage.waitFor();
+    const zoomIn = imageDialog.getByRole('button', { name: text('Zoom in', 'تكبير الصورة'), exact: true });
+    await zoomIn.click();
+    await imageDialog.getByText('150%', { exact: true }).waitFor();
+    await imageDialog.getByRole('button', { name: text('Zoom out', 'تصغير الصورة'), exact: true }).click();
+    await imageDialog.getByText('100%', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await panel.getByRole('button', { name: text('Preview question', 'معاينة السؤال'), exact: true }).click();
+    const questionPreview = page.getByRole('dialog', { name: text('Preview question', 'معاينة السؤال') });
+    await questionPreview.getByText(text('Correct answer', 'الإجابة الصحيحة'), { exact: true }).waitFor();
+    await page.waitForFunction(() => {
+      const images = [...document.querySelectorAll('[role="dialog"] img')];
+      return images.length === 2 && images.every((image) => image.naturalWidth === 146);
+    });
+    await questionPreview.screenshot({ path: path.join(output, `image-question-${locale}.png`) });
+    await page.keyboard.press('Escape');
+    await panel.getByRole('button', { name: text('Add option', 'إضافة اختيار'), exact: true }).click();
+    const missingOption = panel.getByRole('textbox', { name: text('Option 3', 'الاختيار 3'), exact: true });
+    await panel.getByRole('button', { name: text('Preview & publish', 'المعاينة والنشر'), exact: true }).click();
+    await panel.getByRole('button', { name: new RegExp(text('Enter distinct answers', 'اكتب إجابات مختلفة')) }).click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-invalid') === 'true');
+    assert.equal(await missingOption.evaluate((element) => element === document.activeElement), true);
+    await panel.getByRole('button', { name: text('Remove option 3', 'إزالة الاختيار 3'), exact: true }).click();
+    const bankRequest = new RegExp(`/admin/courses/${courseId}/question-bank\\?`);
+    const bankUnavailable = (route) => route.fulfill({ status: 503, json: { message: 'Bank temporarily unavailable' } });
+    await page.route(bankRequest, bankUnavailable);
+    await panel.getByRole('button', { name: text('Question bank', 'بنك الأسئلة'), exact: true }).click();
+    await panel.getByRole('alert').filter({ hasText: 'Bank temporarily unavailable' }).waitFor();
+    await page.unroute(bankRequest, bankUnavailable);
+    await panel.getByRole('button', { name: text('Retry', 'إعادة المحاولة'), exact: true }).click();
+    const bankRow = panel.getByRole('listitem').filter({ hasText: 'Question from the bank' });
+    await bankRow.getByText(text('Original author', 'صاحب السؤال'), { exact: true }).waitFor();
+    await bankRow.getByText(/Excel/).waitFor();
+    await bankRow.getByRole('button', { name: text('Archive question', 'أرشفة السؤال'), exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: text('Archive', 'أرشفة'), exact: true }).click();
+    await bankRow.waitFor({ state: 'hidden' });
+    await panel.getByRole('button', { name: text('Archived questions', 'الأسئلة المؤرشفة'), exact: true }).click();
+    await bankRow.waitFor();
+    assert.equal(await bankRow.getByRole('checkbox').count(), 0);
+    await bankRow.getByRole('button', { name: text('Restore question', 'استرداد السؤال'), exact: true }).click();
+    await bankRow.waitFor({ state: 'hidden' });
+    await panel.getByRole('button', { name: text('Active questions', 'الأسئلة النشطة'), exact: true }).click();
+    await bankRow.waitFor();
+    await panel.getByRole('button', { name: text('Settings', 'الإعدادات'), exact: true }).click();
+    const resume = panel.getByRole('switch', { name: text('Allow students to resume', 'السماح للطلاب بالاستئناف') });
+    await resume.click();
+    assert.equal(await resume.getAttribute('aria-checked'), 'false');
+    await panel.getByText(text('Strict mode', 'الوضع المشدد'), { exact: true }).waitFor();
+    await panel.getByRole('button', { name: text('Save draft', 'حفظ المسودة'), exact: true }).click();
+    await panel.getByText(text('Draft saved', 'تم حفظ المسودة'), { exact: true }).waitFor();
+    assert.equal(mutations.at(-1).questions[0].text, 'Imported question');
+    assert.equal(mutations.at(-1).allowResume, false);
+    assert.equal(mutations.at(-1).questions[0].optionImages[0].optionIndex, 1);
+    assert.ok(mutations.at(-1).questions[0].optionImages[0].imageId.endsWith('4'));
+    assert.equal(new URL(page.url()).pathname, `/${locale}/admin/quizzes`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.evaluate(() => localStorage.removeItem('quiz-builder-v2:fixture-admin:new'));
+  }
+  for (const locale of ['en', 'ar']) {
+    reset();
     const arabic = locale === 'ar';
     const text = (en, ar) => arabic ? ar : en;
     const step = (en, ar) => page.getByRole('button', { name: text(en, ar), exact: true });
+    const summary = page.getByRole('complementary', { name: text('Quiz summary', 'ملخص الاختبار'), exact: true });
+    const summaryToggle = step('Quiz summary', 'ملخص الاختبار');
     await page.setViewportSize(arabic ? { width: 390, height: 844 } : { width: 1280, height: 900 });
     await page.goto(`${address}/${locale}/admin/quizzes?create=true&courseId=${courseId}`);
     await page.waitForURL('**/quizzes/new?courseId=*');
@@ -408,13 +663,7 @@ try {
     assert.equal(await randomToggle.getAttribute('aria-pressed'), 'false');
     await randomToggle.click();
     const inputs = page.getByRole('group', { name: text('Question delivery', 'توزيع الأسئلة') }).getByRole('spinbutton');
-    assert.equal(await inputs.count(), 6);
-    await inputs.nth(0).fill('5');
-    await inputs.nth(1).fill('5');
-    await inputs.nth(5).fill('10');
-    await page.locator('aside').getByText('20', { exact: true }).waitFor();
-    await page.locator('aside').getByText('10', { exact: true }).first().waitFor();
-    await page.screenshot({path:path.join(output, `randomization-${locale}.png`), fullPage:true});
+    assert.equal(await inputs.count(), 0, 'empty pools have no editable mark rows');
     await step('Fixed', 'ثابت').click();
     await marks.click();
     await page.getByRole('menuitemradio', { name: locale === 'ar' ? 'إتاحة تلقائية بعد إغلاق الاختبار' : 'Release automatically after closing', exact: true }).click();
@@ -424,9 +673,73 @@ try {
     await step('Questions', 'الأسئلة').click();
     await step('Add MCQ', 'إضافة اختيار من متعدد').click();
     const question = page.getByLabel(text('Question text', 'نص السؤال'), { exact: true });
+    const questionMarks = page.getByLabel(text('Question marks', 'درجة السؤال'), { exact: true });
+    const marksLabelBox = await page.getByText(text('Question marks', 'درجة السؤال'), { exact: true }).boundingBox();
+    const marksInputBox = await questionMarks.boundingBox();
+    assert.ok(Math.abs(marksLabelBox.y + marksLabelBox.height / 2 - (marksInputBox.y + marksInputBox.height / 2)) < 2, 'mark label and input share a row');
     const option = page.getByLabel(text('Option 1', 'الاختيار 1'), { exact: true });
+    const firstAnswer = page.getByRole('radio', { name: text('Correct option 1', 'الاختيار الصحيح 1'), exact: true });
+    const secondAnswer = page.getByRole('radio', { name: text('Correct option 2', 'الاختيار الصحيح 2'), exact: true });
     const draftKey = 'quiz-builder-v2:fixture-admin:new';
     await question.fill('Question in progress');
+    for (const invalid of ['0', '-0.25', '0.3', '5.25']) {
+      await questionMarks.fill(invalid);
+      assert.equal(await questionMarks.getAttribute('aria-invalid'), 'true');
+    }
+    await questionMarks.fill('1.25');
+    assert.equal(await questionMarks.getAttribute('aria-invalid'), 'false');
+    await firstAnswer.click();
+    assert.equal(await firstAnswer.isChecked(), true);
+    await firstAnswer.press('ArrowDown');
+    assert.equal(await firstAnswer.isChecked(), false);
+    assert.equal(await secondAnswer.isChecked(), true);
+    assert.equal(await secondAnswer.evaluate((radio) => getComputedStyle(radio).opacity), '0');
+    await secondAnswer.locator('xpath=following-sibling::span').locator('svg').waitFor();
+    await step('Add true or false', 'إضافة صح أو خطأ').click();
+    assert.equal(await question.inputValue(), '', 'the newly added true-or-false question opens for editing');
+    await questionMarks.fill('5');
+    await firstAnswer.click();
+    assert.equal(await firstAnswer.isChecked(), true);
+    await summaryToggle.click();
+    const summaryValues = await summary.locator('dd').allTextContents();
+    assert.deepEqual(summaryValues, ['QR101', '1', '1', '2', '6.25', text('Fixed', 'ثابت')]);
+    await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+    for (const footerButton of [step('Save draft', 'حفظ المسودة'), step('Next step', 'الخطوة التالية')]) {
+      assert.equal(await footerButton.evaluate((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      }), true, 'footer actions stay reachable below an expanded summary');
+    }
+    await summaryToggle.click();
+    await step('Settings', 'الإعدادات').click();
+    await randomToggle.click();
+    assert.equal(await inputs.count(), 2, 'only represented marks are counted');
+    const oldQuota = page.locator('[id="builder-quota-mcq-1.25"]');
+    await oldQuota.fill('1');
+    await page.locator('[id="builder-quota-true_false-5"]').fill('1');
+    await summaryToggle.click();
+    await summary.getByText('6.25', { exact: true }).waitFor();
+    await page.screenshot({path:path.join(output, `randomization-${locale}.png`), fullPage:true});
+    await summaryToggle.click();
+    await step('Questions', 'الأسئلة').click();
+    await page.getByRole('button', { name: /Question in progress/ }).click();
+    await questionMarks.fill('1.5');
+    await step('Settings', 'الإعدادات').click();
+    assert.equal(await oldQuota.getAttribute('aria-invalid'), 'true');
+    await page.getByText(text('The requested count exceeds availability.', 'العدد المطلوب أكبر من المتاح.'), { exact: true }).waitFor();
+    await page.locator('[id="builder-quota-mcq-1.5"]').fill('1');
+    await oldQuota.fill('0');
+    await oldQuota.waitFor({ state: 'hidden' });
+    await step('Fixed', 'ثابت').click();
+    await step('Questions', 'الأسئلة').click();
+
+    const courseRequest = /\/admin\/courses(?:\?|$)/;
+    const failRefresh = (route) => route.fulfill({ status: 503, json: { message: 'Course refresh failed' } });
+    await page.route(courseRequest, failRefresh);
+    await page.evaluate(() => window.quizQueryClient.refetchQueries({ queryKey: ['quiz-course-options'] }));
+    await page.unroute(courseRequest, failRefresh);
+    assert.equal(await question.inputValue(), 'Question in progress', 'a failed background refresh leaves the draft open');
+
     const coursesRefetched = page.waitForResponse((response) => new URL(response.url()).pathname === '/admin/courses');
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
     await coursesRefetched;
@@ -444,9 +757,24 @@ try {
     await page.waitForURL('**/quizzes/*/edit');
     assert.equal(mutations.at(-1).isPublished, false);
     assert.equal(mutations.at(-1).questions[0].options[0], 'Unfinished answer');
+    assert.equal(mutations.at(-1).questions[0].correctOptionIndex, 1);
+    assert.equal(mutations.at(-1).questions[1].correctOptionIndex, 0);
+    assert.equal(mutations.at(-1).questions[0].points, 1.5);
+    assert.equal(mutations.at(-1).questions[1].points, 5);
     assert.equal(mutations.at(-1).presentationVersion, 2);
     assert.equal(await page.evaluate((key) => localStorage.getItem(key), draftKey), null);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    const oldDraftKey = 'portal_quiz_creator_draft_fixture-admin';
+    await page.evaluate((key) => localStorage.setItem(key, JSON.stringify({ questions: [] })), oldDraftKey);
+    await page.goto(`${address}/${locale}/admin/quizzes/new?courseId=${courseId}`);
+    const discard = step('Discard local copy', 'تجاهل النسخة المحلية');
+    await discard.locator('svg').waitFor();
+    assert.match(await discard.getAttribute('class'), /bg-destructive/);
+    await discard.click();
+    assert.equal(await page.evaluate((key) => localStorage.getItem(key), oldDraftKey), null);
+    await page.reload();
+    await step('Questions', 'الأسئلة').waitFor();
+    assert.equal(await discard.isVisible(), false);
   }
   await page.setViewportSize({ width: 1280, height: 900 });
   staffOnly = true;
@@ -461,19 +789,45 @@ try {
     await page.getByRole('button', { name: 'Choose a course', exact: true }).click();
     await page.getByRole('option', { name: /QR101/ }).waitFor();
   }
-  denyAssignedCourses = true;
-  await page.goto(`${address}/en/admin/quizzes/new?as=staff&staffType=doctor`);
-  await page.getByText('Course request failed', { exact: false }).waitFor();
-  denyAssignedCourses = false;
-  await page.getByRole('button', { name: 'Retry', exact: true }).click();
-  await page.getByRole('button', { name: 'Choose a course', exact: true }).click();
-  await page.getByRole('option', { name: /QR101/ }).waitFor();
+  for (const locale of ['en', 'ar']) {
+    const text = (en, ar) => locale === 'ar' ? ar : en;
+    await page.setViewportSize({ width: locale === 'ar' ? 390 : 1280, height: 900 });
+    denyAssignedCourses = true;
+    await page.goto(`${address}/${locale}/admin/quizzes/new?as=staff&staffType=doctor`);
+    await page.getByRole('alert').filter({ hasText: 'Course request failed' }).waitFor();
+    denyAssignedCourses = false;
+    const retry = page.getByRole('button', { name: text('Retry', 'إعادة المحاولة'), exact: true });
+    const retryBox = await retry.boundingBox();
+    const rootBox = await page.locator('#root').boundingBox();
+    assert.ok(Math.abs(retryBox.x + retryBox.width / 2 - (rootBox.x + rootBox.width / 2)) < 2, 'retry is centered within the builder layout');
+    const retryResponse = Promise.withResolvers();
+    const assignedCourses = '**/staff/me/assigned-courses**';
+    const waitToRespond = async (route) => { await retryResponse.promise; await route.continue(); };
+    await page.route(assignedCourses, waitToRespond);
+    try {
+      await retry.click();
+      const retrying = page.getByRole('button', { name: text('Retrying…', 'جاري إعادة المحاولة…'), exact: true });
+      await retrying.waitFor();
+      assert.equal(await retrying.isDisabled(), true);
+    } finally {
+      retryResponse.resolve();
+    }
+    await page.locator('#builder-course').click();
+    await page.getByRole('option', { name: /QR101/ }).waitFor();
+    await page.unroute(assignedCourses, waitToRespond);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
   staffOnly = false;
   // Edit a closed quiz without altering its original timestamp; both settings round-trip.
   reset(-60000);settings.resultsReleaseMode = 'manual';settings.reviewReleaseMode = 'manual';
   const oldDeadline = settings.endsAt;
   await page.goto(`${address}/en/admin/quizzes`);
   await openQuizEditor(page);
+  const legacyFirst = page.getByRole('radio', { name: 'Correct option 1', exact: true });
+  await page.getByRole('radio', { name: 'Correct option 2', exact: true }).click();
+  assert.equal(await legacyFirst.isChecked(), false);
+  await legacyFirst.click();
+  await legacyFirst.locator('xpath=following-sibling::span').locator('svg').waitFor();
   for (const name of ['Marks release', 'Answer review']) {
     await page.getByRole('button', { name, exact: true }).click();
     await page.getByRole('menuitemradio', { name: 'Release automatically after closing', exact: true }).click();
@@ -566,8 +920,44 @@ try {
   await page.waitForFunction(() => navigator.onLine === true);
   await page.waitForFunction(() => !Array.from(document.querySelectorAll('[role="dialog"]')).some((el) => el.textContent.includes('100%')));
   assert.ok(studentCalls > reconnectCalls, 'reconnecting refreshes release policy');
-  assert.deepEqual(errors, []);
   await page.screenshot({ path: path.join(output, 'student-result-updated.png'), fullPage: true });
+  for (const locale of ['ar', 'en']) {
+    const text = (en, ar) => locale === 'ar' ? ar : en;
+    const mobile = await browser.newPage({ viewport: { width: 390, height: 740 }, isMobile: true, hasTouch: true });
+    mobile.on('pageerror', (error) => errors.push(error.message));
+    studentImageAttempt = true;
+    studentImageExits = 0;
+    reset();
+    try {
+      await mobile.goto(`${address}/${locale}/dashboard/quizzes`);
+      await mobile.getByRole('button', { name: text('Start Quiz Now', 'ابدأ الاختبار الآن'), exact: true }).tap();
+      await mobile.getByRole('button', { name: text('I Understand & Start Quiz', 'أوافق وأبدأ الاختبار الآن'), exact: true }).tap();
+      const answer = mobile.getByRole('button', { name: '5', exact: true });
+      await answer.tap();
+      const optionImage = mobile.getByRole('button', { name: text('Preview image · Option 2 image', 'معاينة الصورة · صورة الاختيار 2'), exact: true });
+      await optionImage.tap();
+      const viewer = mobile.getByRole('dialog', { name: text('Preview image', 'معاينة الصورة') });
+      const bigger = viewer.getByRole('button', { name: text('Zoom in', 'تكبير الصورة'), exact: true });
+      await bigger.waitFor();
+      assert.ok((await bigger.boundingBox()).height >= 44, 'zoom controls have a mobile touch target');
+      for (let step = 0; step < 4; step++) await bigger.tap();
+      await viewer.getByText('300%', { exact: true }).waitFor();
+      assert.equal(await bigger.isDisabled(), true);
+      assert.ok(await viewer.getByRole('region').evaluate((element) => element.scrollWidth > element.clientWidth), 'zoomed content can be panned');
+      await viewer.getByRole('button', { name: text('Fit image', 'ملاءمة الصورة'), exact: true }).tap();
+      await viewer.getByText('100%', { exact: true }).waitFor();
+      await viewer.screenshot({ path: path.join(output, `student-image-preview-${locale}.png`) });
+      if (locale === 'ar') await viewer.getByRole('button', { name: 'Close', exact: true }).tap();
+      else await mobile.keyboard.press('Escape');
+      await viewer.waitFor({ state: 'hidden' });
+      assert.equal(await answer.getAttribute('aria-pressed'), 'true');
+      assert.equal(studentImageExits, 0, 'image preview does not register as leaving a strict attempt');
+      assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    } finally {
+      await mobile.close();
+      studentImageAttempt = false;
+    }
+  }
   console.log('Quiz release browser acceptance passed: Arabic/English controls, automatic marks/manual review defaults, staff assignment selectors/error recovery, closing validation, closed-quiz editing, Cairo inputs in foreign timezones, atomic sheet replacement, deadline refresh and open result updates.');
   }
   assert.deepEqual(errors, []);

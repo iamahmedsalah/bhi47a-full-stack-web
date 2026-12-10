@@ -6,11 +6,13 @@ import { useTranslations, useLocale } from 'next-intl';
 import api, { getApiErrorMessage } from '@/lib/api';
 import { useQuizReleaseRefresh } from '@/features/quizzes/use-quiz-release-refresh';
 import { ProtectedQuestionImage } from '@/features/quizzes/components/protected-question-image';
+import { QuizQuestionCard } from '@/features/quizzes/components/quiz-question-card';
+import { QuizRetryState } from '@/features/quizzes/components/quiz-retry-state';
 import { QuizSections } from '@/features/quizzes/components/quiz-sections';
 import { cn } from '@/lib/cn';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { LoadingState, ErrorState, EmptyState } from '@/components/ui/feedback';
+import { LoadingState, EmptyState } from '@/components/ui/feedback';
 import { FileText, ChevronDown, ChevronUp, CheckCircle2, XCircle, Award, Calendar, Clock, Play, HelpCircle, AlertTriangle, RotateCcw, Check, Loader2, ShieldAlert, Eye, Lightbulb, AlertCircle, ListChecks } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
@@ -142,7 +144,13 @@ const QuizQuestionsList = React.memo(function QuizQuestionsList({
 }: QuizQuestionsListProps) {
   return (
     <div className="space-y-4 max-h-[55vh] overflow-y-auto pe-1 text-start">
-      <QuizSections questions={questions} version={version} isAr={isAr} renderQuestion={(q, _index, displayNumber) => (
+      <QuizSections questions={questions} version={version} isAr={isAr} renderQuestion={(q, _index, displayNumber) => version === 2 ? (
+        <QuizQuestionCard key={q.id} question={q} number={displayNumber} isAr={isAr}
+          selectedOptionIndex={selectedAnswers[q.id]} onSelectOption={(index) => onSelectOption(q.id, index)}
+          imagePath={q.hasImage && quizId ? studentImagePath(quizId, 'take', q.id) : undefined}
+          optionImagePath={(index) => quizId && q.imageOptionIndices?.includes(index)
+            ? studentImagePath(quizId, 'take', q.id, index) : undefined} />
+      ) : (
         <QuizQuestionItem
           key={q.id}
           question={q}
@@ -1336,7 +1344,7 @@ function QuizReviewModal({
                           <div
                             key={optIdx}
                             className={cn(
-                              'flex items-center justify-between p-3 rounded-xl border text-xs sm:text-sm transition-all',
+                              'flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border text-xs sm:text-sm transition-all',
                               borderBgClasses,
                             )}
                           >
@@ -1351,9 +1359,11 @@ function QuizReviewModal({
                                       : 'border-border text-muted-foreground',
                                 )}
                               >
-                                {String.fromCharCode(65 + optIdx)}
+                                {review.quiz.presentationVersion === 2
+                                  ? isCorrectOption && <Check className="size-3" aria-hidden="true" />
+                                  : String.fromCharCode(65 + optIdx)}
                               </span>
-                              <span className="truncate">{opt}</span>
+                              <span className="break-words">{opt}</span>
                             </div>
 
                             <div className="flex items-center gap-1.5 shrink-0">
@@ -1376,6 +1386,10 @@ function QuizReviewModal({
                                 </span>
                               )}
                             </div>
+                            {q.imageOptionIndices?.includes(optIdx) && <div className="basis-full">
+                              <ProtectedQuestionImage path={studentImagePath(review.quiz.id, 'review', q.id, optIdx)} isAr={isAr}
+                                alt={isAr ? `صورة الاختيار ${optIdx + 1}` : `Option ${optIdx + 1} image`} compact />
+                            </div>}
                           </div>
                         );
                       })}
@@ -1748,11 +1762,8 @@ export default function StudentQuizzesPage() {
           {onlineQuizzesQuery.isLoading ? (
             <LoadingState title={tCommon('loading')} />
           ) : onlineQuizzesQuery.isError ? (
-            <ErrorState
-              description={getApiErrorMessage(onlineQuizzesQuery.error)}
-              error={onlineQuizzesQuery.error}
-              onRetry={() => onlineQuizzesQuery.refetch()}
-            />
+            <QuizRetryState isAr={isAr} message={getApiErrorMessage(onlineQuizzesQuery.error)}
+              retrying={onlineQuizzesQuery.isFetching} onRetry={() => void onlineQuizzesQuery.refetch()} />
           ) : onlineQuizzes.length === 0 ? (
             <Card className="p-8 text-center bg-card/45 backdrop-blur-sm border-border/70 shadow-[var(--shadow-glow)]">
               <EmptyState
@@ -2037,11 +2048,8 @@ export default function StudentQuizzesPage() {
           {historyQuery.isLoading || onlineQuizzesQuery.isLoading ? (
             <LoadingState title={tCommon('loading')} />
           ) : historyQuery.isError ? (
-            <ErrorState
-              description={getApiErrorMessage(historyQuery.error)}
-              error={historyQuery.error}
-              onRetry={() => historyQuery.refetch()}
-            />
+            <QuizRetryState isAr={isAr} message={getApiErrorMessage(historyQuery.error)}
+              retrying={historyQuery.isFetching} onRetry={() => void historyQuery.refetch()} />
           ) : combinedCourses.length === 0 ? (
             <Card className="p-6 bg-card/45 backdrop-blur-sm border-border/70 shadow-[var(--shadow-glow)]">
               <EmptyState

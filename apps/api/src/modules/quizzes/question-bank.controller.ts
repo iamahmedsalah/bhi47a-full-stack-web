@@ -16,7 +16,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
-import { PERMISSIONS } from '@student-portal/shared';
+import { MAX_QUIZ_IMAGE_BYTES, PERMISSIONS } from '@student-portal/shared';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -30,10 +30,7 @@ import {
   SaveBankQuestionDto,
 } from './dto/question-bank.dto';
 import { QuestionBankService } from './services/question-bank.service';
-import {
-  MAX_QUIZ_IMAGE_BYTES,
-  QuizImageService,
-} from './services/quiz-image.service';
+import { QuizImageService } from './services/quiz-image.service';
 import { Readable } from 'node:stream';
 
 @ApiTags('Question bank')
@@ -119,6 +116,16 @@ export class QuestionBankController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.bank.archive(course, id, user);
+  }
+
+  @Patch(':id/restore')
+  @RequirePermissions(PERMISSIONS.QUIZZES_WRITE)
+  restore(
+    @Param('courseId') course: string,
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.bank.restore(course, id, user);
   }
 
   @Post('import/preview')

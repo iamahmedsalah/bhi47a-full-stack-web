@@ -8,9 +8,13 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { toCairoDateTimeLocal as toDateTimeLocal, cairoDateTimeToIso } from '@/lib/cairo-time';
 import { replaceImportedQuestions } from '@/features/quizzes/import-utils';
 import { getQuizAnalytics, getQuizCourseOptions } from '@/features/quizzes/api';
+import { QuizBuilder } from '@/features/quizzes/components/builder/quiz-builder';
+import { CorrectAnswerRadio } from '@/features/quizzes/components/correct-answer-radio';
 import { QuizSectionAnalytics } from '@/features/quizzes/components/quiz-section-analytics';
 import { QuizRandomizationControls } from '@/features/quizzes/components/quiz-randomization-controls';
 import { QuizReleaseControls } from '@/features/quizzes/components/quiz-release-controls';
+import { QuizResumeSetting } from '@/features/quizzes/components/quiz-resume-setting';
+import { QuizRetryState } from '@/features/quizzes/components/quiz-retry-state';
 import { releaseStatus } from '@/features/quizzes/release-utils';
 import { useQuizReleaseRefresh } from '@/features/quizzes/use-quiz-release-refresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -63,7 +67,6 @@ import { getApiErrorMessage } from '@/lib/api';
 import { exportElementToPng } from '@/lib/export-utils';
 
 // UI Primitives
-import { AdminActionGroup } from '@/components/admin/action-group';
 import { PageTitleBanner } from '@/components/ui/page-title-banner';
 import { DataTableShell, type ColumnDef } from '@/components/ui/data-table-shell';
 import { FilterBar } from '@/components/ui/filter-bar';
@@ -74,6 +77,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { TableCell } from '@/components/ui/table';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { DateTimePicker } from '@/components/ui/date-time-picker';
 import {
   Dialog,
@@ -117,6 +121,7 @@ interface QuizFormDialogProps {
   courses: Array<{ _id: string; code: string; name: string; nameAr?: string }>;
   coursesLoading?: boolean;
   coursesError?: boolean;
+  coursesFetching?: boolean;
   onRetryCourses?: () => void;
   isAr: boolean;
   onSuccess: (savedQuiz?: QuizItem) => void;
@@ -149,6 +154,7 @@ function QuizFormDialog({
   initialValues = EMPTY_QUIZ_VALUES,
   courses,
   coursesLoading = false,
+  coursesFetching = false,
   coursesError = false,
   onRetryCourses,
   isAr,
@@ -646,12 +652,8 @@ function QuizFormDialog({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-5 pt-3">
-          {coursesError && (
-            <div role="alert" className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm">
-              <p>{isAr ? 'تعذر تحميل المقررات المسندة. أعد المحاولة.' : 'Could not load assigned courses. Please retry.'}</p>
-              <Button type="button" variant="outline" onClick={onRetryCourses}>{isAr ? 'إعادة المحاولة' : 'Retry'}</Button>
-            </div>
-          )}
+          {coursesError && onRetryCourses && <QuizRetryState isAr={isAr} compact retrying={coursesFetching}
+            message={isAr ? 'تعذر تحميل المقررات المسندة.' : 'Could not load assigned courses.'} onRetry={onRetryCourses} />}
           {/* Top Metadata */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1">
@@ -834,54 +836,7 @@ function QuizFormDialog({
             onPublishResults={setPublishResults} onAllowReview={setAllowReview}
           />
 
-          {/* Anti-Cheat Session Control Toggle */}
-          <div className="rounded-xl border border-border/80 bg-secondary/20 p-4 space-y-2">
-            <div className="flex items-center justify-between gap-4">
-              <div className="space-y-0.5 min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <ShieldAlert className={`h-4 w-4 shrink-0 ${allowResume ? 'text-teal-400' : 'text-amber-400'}`} />
-                  <span className="text-xs font-bold text-foreground">
-                    {isAr
-                      ? 'سماح للطالب باستئناف الاختبار عند الانقطاع أو الخروج (Anti-Cheat / Resume)'
-                      : 'Allow Student to Resume on Disconnect / Exit'}
-                  </span>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                    allowResume
-                      ? 'border-teal-500/30 bg-teal-500/10 text-teal-400'
-                      : 'border-amber-500/30 bg-amber-500/10 text-amber-400'
-                  }`}>
-                    {allowResume
-                      ? (isAr ? 'الوضع المرن (افتراضي)' : 'Flexible Resume (Default)')
-                      : (isAr ? 'الوضع المشدد ضد الغش' : 'Strict Anti-Cheat')}
-                  </span>
-                </div>
-                <p className="text-[11px] text-muted-foreground leading-relaxed mt-1">
-                  {allowResume
-                    ? (isAr
-                        ? 'الوضع المرن (موصى به): في حالة انقطاع الاتصال أو تحديث الصفحة أو الخروج المؤقت، يحتفظ النظام بإجابات الطالب ويستأنف العداد التنازلي من الوقت المتبقي المحسوب خادمياً دون حظر الطالب أو إنهاء محاولته.'
-                        : 'Flexible Mode (Recommended): If disconnected, refreshed, or closed temporarily, answers are autosaved and countdown resumes from server-calculated time remaining without locking the student.')
-                    : (isAr
-                        ? 'الوضع المشدد (محاولة واحدة ضد الغش): يُمنع خروج الطالب أو تبديل التبويب أو تصغير النافذة؛ يؤدي الخروج فوراً إلى تسليم الإجابات وإنهاء المحاولة نهائياً.'
-                        : 'Strict Anti-Cheat Mode: Single entry. Switching tabs, minimizing, or exiting immediately finalizes and locks the attempt.')}
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={allowResume}
-                onClick={() => setAllowResume(!allowResume)}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary ${
-                  allowResume ? 'bg-primary' : 'bg-muted-foreground/30'
-                }`}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                    allowResume ? 'translate-x-5 rtl:-translate-x-5' : 'translate-x-0'
-                  }`}
-                />
-              </button>
-            </div>
-          </div>
+          <QuizResumeSetting allowResume={allowResume} onChange={setAllowResume} isAr={isAr} />
 
           {/* Bulk Excel / CSV Upload Area */}
           <div className="rounded-xl border border-border/80 bg-secondary/15 p-3.5 space-y-2.5">
@@ -1055,8 +1010,8 @@ function QuizFormDialog({
                   <div className="space-y-2 pt-1">
                     <p className="text-[11px] font-semibold text-muted-foreground">
                       {isAr
-                        ? 'الخيارات (حدد الدائرة أمام الإجابة الصحيحة):'
-                        : 'Options (check radio for correct answer):'}
+                        ? 'الاختيارات — حدّد الإجابة الصحيحة'
+                        : 'Options — select the correct answer'}
                     </p>
                     {q.type === 'mcq' ? (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1065,16 +1020,15 @@ function QuizFormDialog({
                             key={optIndex}
                             className="flex items-center gap-2 rounded-squircle border border-border/60 bg-background/50 px-2.5 py-1.5"
                           >
-                            <input
-                              type="radio"
+                            <CorrectAnswerRadio
                               name={`correct_${qIndex}`}
+                              label={isAr ? `الاختيار الصحيح ${optIndex + 1}` : `Correct option ${optIndex + 1}`}
                               checked={q.correctOptionIndex === optIndex}
                               onChange={() =>
                                 handleQuestionChange(qIndex, {
                                    correctOptionIndex: optIndex,
                                 })
                               }
-                              className="h-4 w-4 text-primary focus:ring-primary cursor-pointer"
                             />
                             <Input
                               type="text"
@@ -1098,16 +1052,15 @@ function QuizFormDialog({
                             key={optIndex}
                             className="flex items-center gap-2 rounded-squircle border border-border/60 bg-background/50 px-3 py-1.5 cursor-pointer text-xs"
                           >
-                            <input
-                              type="radio"
+                            <CorrectAnswerRadio
                               name={`correct_${qIndex}`}
+                              label={isAr ? `الإجابة الصحيحة: ${opt}` : `Correct answer: ${opt}`}
                               checked={q.correctOptionIndex === optIndex}
                               onChange={() =>
                                 handleQuestionChange(qIndex, {
                                   correctOptionIndex: optIndex,
                                 })
                               }
-                              className="h-4 w-4 text-primary focus:ring-primary"
                             />
                             <span className="font-semibold">{opt}</span>
                           </label>
@@ -1753,7 +1706,8 @@ function SubmissionsModal({
           <div className="space-y-6 pt-3">
             {quiz?.presentationVersion === 2 && (
               analytics.data ? <QuizSectionAnalytics analytics={analytics.data} isAr={isAr} /> :
-              analytics.isError ? <p role="alert" className="text-sm">{getApiErrorMessage(analytics.error)}</p> :
+              analytics.isError ? <QuizRetryState isAr={isAr} compact message={getApiErrorMessage(analytics.error)}
+                retrying={analytics.isFetching} onRetry={() => void analytics.refetch()} /> :
               <p role="status" className="text-sm">{isAr ? 'جاري تحميل تحليل الأقسام…' : 'Loading section analysis…'}</p>
             )}
             {/* KPI Summary Cards */}
@@ -2151,6 +2105,8 @@ function AdminQuizzesContent() {
   const [page] = useState(1);
   const [search, setSearch] = useState('');
   const [courseFilter, setCourseFilter] = useState(urlCourseId);
+  const [activeTab, setActiveTab] = useState('list');
+  const [builder, setBuilder] = useState<{ courseId: string; quizId?: string }>();
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [selectedQuiz, setSelectedQuiz] = useState<QuizItem | null>(null);
   const [submissionsQuiz, setSubmissionsQuiz] = useState<QuizItem | null>(null);
@@ -2568,16 +2524,25 @@ function AdminQuizzesContent() {
         }
         icon={<HelpCircle className="h-6 w-6 text-primary" />}
       />
-      <AdminActionGroup rtl={isAr} actions={[canWrite && {
-        id: 'add',
-        label: isAr ? 'إنشاء كويز جديد' : 'Create Quiz',
-        icon: <Plus />,
-        size: 'default',
-        variant: 'default',
-        className: 'font-semibold text-white hover:bg-primary-hover',
-         onSelect: () => router.push(courseFilter === 'ALL' ? builderPath : `${builderPath}?courseId=${encodeURIComponent(courseFilter)}`),
-      }]} />
+      <Tabs dir={isAr ? 'rtl' : 'ltr'} value={canWrite ? activeTab : 'list'} onValueChange={setActiveTab} activationMode="manual" className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {canWrite && <Button className="font-semibold" onClick={() => {
+            if (!builder || builder.quizId) setBuilder({ courseId: courseFilter === 'ALL' ? '' : courseFilter });
+            setActiveTab('builder');
+          }}>
+            <Plus aria-hidden="true" />{isAr ? 'إنشاء كويز جديد' : 'Create Quiz'}
+          </Button>}
+          <TabsList aria-label={isAr ? 'إدارة الكويزات' : 'Quiz management'} className="rounded-xl border border-border bg-card">
+            <TabsTrigger value="list" className="gap-2 rounded-squircle data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
+              <ListChecks className="size-4" aria-hidden="true" />{isAr ? 'جدول الكويزات' : 'Quiz List'}
+            </TabsTrigger>
+            {canWrite && builder && <TabsTrigger value="builder" className="gap-2 rounded-squircle data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
+              <Edit2 className="size-4" aria-hidden="true" />{isAr ? 'تحرير كويز' : 'Quiz Builder'}
+            </TabsTrigger>}
+          </TabsList>
+        </div>
 
+      <TabsContent value="list" forceMount className="space-y-6 data-[state=inactive]:hidden">
       {/* Filter Bar */}
       <FilterBar
         search={search}
@@ -2602,7 +2567,9 @@ function AdminQuizzesContent() {
       </FilterBar>
 
       {/* Quizzes Data Table */}
-      <DataTableShell<QuizItem>
+      {quizzesQuery.isError && !quizzesQuery.data ? <QuizRetryState isAr={isAr}
+        message={getApiErrorMessage(quizzesQuery.error)} retrying={quizzesQuery.isFetching}
+        onRetry={() => void quizzesQuery.refetch()} /> : <DataTableShell<QuizItem>
         mobileCards={{ identity: 'title', summary: ['title', 'course', 'schedule', 'status'] }}
         columns={columns}
         data={quizzesQuery.data?.items || []}
@@ -2613,7 +2580,16 @@ function AdminQuizzesContent() {
             ? 'لم يتم إنشاء أي كويزات للمقررات بعد. يمكنك إنشاء كويز جديد بالضغط على الزر أعلاه.'
             : 'No course quizzes created yet. Start by clicking Create Quiz above.'
         }
-      />
+      />}
+      </TabsContent>
+
+      {canWrite && builder && <TabsContent value="builder" forceMount className="data-[state=inactive]:hidden">
+        <QuizBuilder initialCourseId={builder.courseId} quizId={builder.quizId} workspace={{
+          onOpenDraft: (quizId) => setBuilder((current) => current && { ...current, quizId }),
+          onPublish: () => { setBuilder(undefined); setActiveTab('list'); },
+        }} />
+      </TabsContent>}
+      </Tabs>
 
       {/* Create / Edit Dialog */}
       <QuizFormDialog
@@ -2628,6 +2604,7 @@ function AdminQuizzesContent() {
         initialValues={selectedQuiz || EMPTY_QUIZ_VALUES}
         courses={coursesList}
         coursesLoading={coursesQuery.isLoading}
+        coursesFetching={coursesQuery.isFetching}
         coursesError={coursesQuery.isError}
         onRetryCourses={() => { void coursesQuery.refetch(); }}
         isAr={isAr}

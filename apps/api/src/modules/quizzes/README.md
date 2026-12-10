@@ -23,7 +23,7 @@ The existing Quizzes module owns authoring, attempts, scoring, release and revie
 - `quiz_attempts.assignedQuestions` stores fixed and randomized V2 deliveries. The existing unique quiz/student index still governs races between simultaneous starts. Bank edits and archives leave the quiz snapshot, active assignment and submission intact.
 - `quiz_question_images` stores Cloudinary metadata. It indexes retention and creation time for bounded cleanup. Any image linked to a bank question or assessment is retained for history. The worker removes unattached uploads after seven days.
 
-V2 permits 1, 0.5 and 0.25 marks. The grade is earned quarter units divided by four. Passing compares twice the earned units with the available units. Section totals use the questions actually delivered. Fixed delivery preserves order within each section. Random delivery samples without replacement in each type-and-marks bucket and independently shuffles both sections. Every published paper contains both sections and has at most 50 delivered questions. Exact minimum coverage is enforced per bucket. The editor flags limited variation.
+V2 permits 0.25–5 marks in quarter-mark increments. The grade is earned quarter units divided by four. Passing compares twice the earned units with the available units. Section totals use the questions actually delivered. Fixed delivery preserves order within each section. Random delivery samples without replacement in each type-and-marks bucket and independently shuffles both sections. Every published paper contains both sections and has at most 50 delivered questions. Exact minimum coverage is enforced per bucket. The editor flags limited variation.
 
 ## API and screens
 
@@ -31,6 +31,7 @@ V2 permits 1, 0.5 and 0.25 marks. The grade is earned quarter units divided by f
 | --- | --- |
 | `GET/POST /api/admin/courses/:courseId/question-bank` | Read a course bank or insert/reuse a question |
 | `PATCH/DELETE /api/admin/courses/:courseId/question-bank/:id` | Edit or archive with owner or course supervisor scope |
+| `PATCH /api/admin/courses/:courseId/question-bank/:id/restore` | Restore the original question with the same scope as archiving |
 | `POST /api/admin/courses/:courseId/question-bank/import/preview` | Parse an uploaded workbook or CSV and return valid rows, duplicates and errors |
 | `POST /api/admin/courses/:courseId/question-bank/import/commit` | Save valid questions and return a result for each row |
 | `POST /api/admin/courses/:courseId/question-bank/images` | Verify and upload an MCQ image |
@@ -46,7 +47,7 @@ The list page opens the builder at `/[locale]/admin/quizzes/new` or `/[locale]/a
 
 1. Back up the quiz, attempt and submission collections. Run staging on a MongoDB replica set with transactions and an isolated database.
 2. Confirm the declared unique and query indexes exist before enabling teacher access. If `MONGODB_AUTO_INDEX=false`, provision them through the environment's normal index-management workflow before rollout. The schema is additive and historical rows need no backfill.
-3. Configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` on the API and worker. Set `QUIZ_IMAGE_MAX_BYTES` as needed. The default is 5 MiB, capped at 10 MiB for request parsing. Verify an authenticated WebP derivative and an original fallback in Cloudinary, and verify that an anonymous request cannot fetch either via the portal. Cloudinary signatures are used only inside the server-side delivery proxy.
+3. Configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` on the API and worker. Quiz images have a fixed 5 MiB limit and accept JPG, PNG, WebP, GIF, BMP and AVIF. Verify an authenticated WebP derivative and an original fallback in Cloudinary, and verify that an anonymous request cannot fetch either via the portal. Cloudinary signatures are used only inside the server-side delivery proxy.
 4. In staging, exercise course isolation, mixed import, concurrent starts, hard refresh, strict-mode exit, timeout, release, review and report export. Retain the browser screenshots and E2E results before promoting the release.
 5. Coordinate API, web and worker rollout so the same scoring contract applies throughout. For rollback before V2 publication, keep the additive collections and indexes. Once a V2 quiz is published, keep the V2-capable API and worker for its full attempt and review lifecycle. Use a forward fix or roll back the UI alone while that lifecycle is active. Older workers lack the V2 grading rules.
 

@@ -1,6 +1,6 @@
 import api from '@/lib/api';
 import type { ApiEnvelope } from '@/lib/api';
-import type { QuizReleaseMode } from '@student-portal/shared';
+import type { QuizImageMimeType, QuizReleaseMode } from '@student-portal/shared';
 import {
   downloadFileBlob,
   EXCEL_MIME_TYPE,
@@ -9,6 +9,7 @@ import {
 
 export type QuestionType = 'mcq' | 'true_false';
 export type QuizDeliveryQuota = { type: QuestionType; points: number; count: number };
+export type QuizOptionImage = { optionIndex: number; imageId: string };
 
 export interface QuizQuestion {
   _id?: string;
@@ -22,6 +23,7 @@ export interface QuizQuestion {
   bankQuestionId?: string;
   source?: 'manual' | 'excel';
   imageId?: string;
+  optionImages?: QuizOptionImage[];
 }
 
 export interface QuizItem {
@@ -159,6 +161,7 @@ export interface TakeQuizResponse {
     options: string[];
     points: number;
     hasImage?: boolean;
+    imageOptionIndices?: number[];
   }>;
 }
 
@@ -379,6 +382,7 @@ export async function submitQuiz(quizId: string, payload: SubmitQuizPayload) {
 
 export interface QuizReviewQuestion {
   hasImage?: boolean;
+  imageOptionIndices?: number[];
   id: string;
   index: number;
   text: string;
@@ -458,31 +462,47 @@ export async function saveBuilderDraft(payload: QuizDraftPayload, id?: string) {
   return response.data;
 }
 
-export type BankQuestion = Omit<QuizQuestion, 'id'> & { _id: string; canEdit: boolean };
+export type BankQuestion = Omit<QuizQuestion, 'id'> & {
+  _id: string;
+  canEdit: boolean;
+  creatorNameAr?: string;
+  creatorNameEn?: string;
+  isArchived?: boolean;
+};
+export type BankQuestionStatus = 'active' | 'archived';
+export type SpreadsheetQuestionImage = {
+  optionIndex?: number;
+  contentType: QuizImageMimeType;
+  base64: string;
+};
 export type BankImportPreview = ParseQuestionsResult & {
   duplicates: number;
-  rows: Array<{ rowNum: number; question: QuizQuestion; duplicate: boolean }>;
+  rows: Array<{ rowNum: number; question: QuizQuestion; duplicate: boolean; images?: SpreadsheetQuestionImage[] }>;
 };
 
 const bankPath = (courseId: string) => `/admin/courses/${courseId}/question-bank`;
 export const bankImagePath = (courseId: string, id: string) => `${bankPath(courseId)}/images/${id}`;
-export const studentImagePath = (quizId: string, stage: 'take' | 'review', questionId: string) =>
-  `/students/me/quizzes/${quizId}/${stage}/images/${encodeURIComponent(questionId)}`;
+export const studentImagePath = (quizId: string, stage: 'take' | 'review', questionId: string, optionIndex?: number) =>
+  `/students/me/quizzes/${quizId}/${stage}/images/${encodeURIComponent(questionId)}${optionIndex === undefined ? '' : `?optionIndex=${optionIndex}`}`;
 
-export async function listBankQuestions(courseId: string, params: { search?: string; type?: QuestionType; createdBy?: string; sort?: 'newest' | 'oldest'; page: number }) {
+export async function listBankQuestions(courseId: string, params: { search?: string; type?: QuestionType; createdBy?: string; sort?: 'newest' | 'oldest'; status?: BankQuestionStatus; page: number }) {
   const response = await api.get<{ items: BankQuestion[]; total: number; totalPages: number }>(bankPath(courseId), { params });
   return response.data;
 }
 
 export async function saveBankQuestion(courseId: string, question: QuizQuestion, id?: string) {
-  const { type, text, options, correctOptionIndex, points, explanation, source, imageId } = question;
-  const body = { type, text, options, correctOptionIndex, points, explanation, source, imageId };
+  const { type, text, options, correctOptionIndex, points, explanation, source, imageId, optionImages } = question;
+  const body = { type, text, options, correctOptionIndex, points, explanation, source, imageId, optionImages };
   if (id) return (await api.patch<BankQuestion>(`${bankPath(courseId)}/${id}`, body)).data;
   return (await api.post<{ question: BankQuestion; duplicate: boolean }>(bankPath(courseId), body)).data;
 }
 
 export async function archiveBankQuestion(courseId: string, id: string) {
   await api.delete(`${bankPath(courseId)}/${id}`);
+}
+
+export async function restoreBankQuestion(courseId: string, id: string) {
+  await api.patch(`${bankPath(courseId)}/${id}/restore`);
 }
 
 export async function previewBankImport(courseId: string, file: File) {

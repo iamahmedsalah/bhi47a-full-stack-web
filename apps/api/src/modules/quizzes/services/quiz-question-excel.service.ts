@@ -2,13 +2,34 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import * as ExcelJS from 'exceljs';
 import { Readable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
+import {
+  isQuizQuestionMark,
+  MAX_QUIZ_IMAGE_BYTES,
+  QUIZ_MARKS_ERROR,
+  type QuizImageMimeType,
+} from '@student-portal/shared';
 import { QuizQuestion, QuestionType } from '../schemas/quiz.schema';
 import { questionValidationError } from '../quiz-question.policy';
 import type { QuizAnalytics } from '../quiz-analytics';
+import { quizImageFormat } from './quiz-image.service';
+
+const IMAGE_COLUMNS = [
+  'question_image',
+  'option_a_image',
+  'option_b_image',
+  'option_c_image',
+  'option_d_image',
+];
+export interface SpreadsheetQuestionImage {
+  optionIndex?: number;
+  contentType: QuizImageMimeType;
+  base64: string;
+}
 
 export interface ParsedQuestionRow {
   rowNum: number;
   question: QuizQuestion;
+  images?: SpreadsheetQuestionImage[];
 }
 
 export interface ParseQuestionsResult {
@@ -19,7 +40,12 @@ export interface ParseQuestionsResult {
   rows: ParsedQuestionRow[];
 }
 
-type SpreadsheetRow = { number: number; fields: Record<string, unknown> };
+type SpreadsheetRow = {
+  number: number;
+  fields: Record<string, unknown>;
+  images?: SpreadsheetQuestionImage[];
+  imageError?: string;
+};
 
 @Injectable()
 export class QuizQuestionExcelService {
@@ -43,8 +69,9 @@ export class QuizQuestionExcelService {
       rows = await this.parseCsv(fileBuffer);
     } else {
       try {
-        rows = await this.parseExcel(fileBuffer);
-      } catch {
+        rows = await this.parseExcel(fileBuffer, v2);
+      } catch (error) {
+        if (error instanceof BadRequestException) throw error;
         throw new BadRequestException(
           'Use a valid XLSX workbook or CSV / استخدم ملف XLSX أو CSV صالح',
         );
@@ -62,13 +89,26 @@ export class QuizQuestionExcelService {
       throw new BadRequestException('Import at most 500 questions per file');
     }
     const parsedRows: ParsedQuestionRow[] = [];
-    const addQuestion = (rowNum: number, question: QuizQuestion) => {
+    const addQuestion = (
+      rowNum: number,
+      question: QuizQuestion,
+      images?: SpreadsheetQuestionImage[],
+    ) => {
       const error = v2 ? questionValidationError(question) : undefined;
       if (error) errors.push(`Row / السطر ${rowNum}: ${error}`);
-      else parsedRows.push({ rowNum, question });
+      else
+        parsedRows.push({
+          rowNum,
+          question,
+          ...(images?.length ? { images } : {}),
+        });
     };
 
-    rows.forEach(({ fields: row, number: rowNum }) => {
+    rows.forEach(({ fields: row, number: rowNum, images, imageError }) => {
+      if (imageError) {
+        errors.push(`Row / السطر ${rowNum}: ${imageError}`);
+        return;
+      }
       const questionText = this.cleanString(
         row.question_text || row['نص السؤال'] || row.question || row.text,
       );
@@ -123,14 +163,24 @@ export class QuizQuestionExcelService {
         row.points ?? row['الدرجات'] ?? row['الدرجة'],
       );
       const points = pointsRaw === '' ? 1 : Number(pointsRaw);
-      if (!Number.isFinite(points) || points < (v2 ? 0.25 : 0.5)) {
+      if (
+        v2
+          ? !isQuizQuestionMark(points)
+          : !Number.isFinite(points) || points < 0.5
+      ) {
         errors.push(
-          `Row / السطر ${rowNum}: points must be at least ${v2 ? 0.25 : 0.5}.`,
+          `Row / السطر ${rowNum}: ${v2 ? QUIZ_MARKS_ERROR : 'points must be at least 0.5.'}`,
         );
         return;
       }
 
       if (questionType === 'true_false') {
+        if (images?.length) {
+          errors.push(
+            `Row / السطر ${rowNum}: Images are only allowed for multiple-choice questions`,
+          );
+          return;
+        }
         const optionA = optA || 'صح';
         const optionB = optB || 'خطأ';
         const options = [optionA, optionB];
@@ -174,10 +224,11 @@ export class QuizQuestionExcelService {
           ...(v2 ? { source: 'excel' } : {}),
         });
       } else {
-        // MCQ: 4 options required
-        if (!optA || !optB || !optC || !optD) {
+        if (!optA || !optB || (!v2 && (!optC || !optD))) {
           errors.push(
-            `السطر ${rowNum}: أسئلة الاختيار من متعدد (MCQ) تتطلب إدخال جميع الخيارات الأربعة (option_a, option_b, option_c, option_d).`,
+            v2
+              ? `Row / السطر ${rowNum}: Enter the first two options (option_a and option_b)`
+              : `السطر ${rowNum}: أسئلة الاختيار من متعدد (MCQ) تتطلب إدخال جميع الخيارات الأربعة (option_a, option_b, option_c, option_d).`,
           );
           return;
         }
@@ -200,24 +251,45 @@ export class QuizQuestionExcelService {
           }
         }
 
-        if (correctIndex === -1) {
+        if (correctIndex === -1 || !options[correctIndex]) {
           errors.push(
             `السطر ${rowNum}: الإجابة الصحيحة "${rawAnswer}" لا تطابق أياً من الخيارات (A, B, C, D) ولا تطابق نص أحد الخيارات.`,
           );
           return;
         }
 
-        addQuestion(rowNum, {
-          id: randomUUID(),
-          text: questionText,
-          type: 'mcq',
-          options,
-          correctOptionIndex: correctIndex,
-          points,
-          explanation:
-            this.cleanString(row.explanation ?? row['الشرح']) || undefined,
-          ...(v2 ? { source: 'excel' } : {}),
-        });
+        const remappedImages: SpreadsheetQuestionImage[] = [];
+        for (const image of images ?? []) {
+          const index = image.optionIndex;
+          if (index === undefined) remappedImages.push(image);
+          else if (options[index])
+            remappedImages.push({
+              ...image,
+              optionIndex: options.slice(0, index).filter(Boolean).length,
+            });
+          else {
+            errors.push(
+              `Row / السطر ${rowNum}: An option image is attached to an empty option`,
+            );
+            return;
+          }
+        }
+        addQuestion(
+          rowNum,
+          {
+            id: randomUUID(),
+            text: questionText,
+            type: 'mcq',
+            options: options.filter(Boolean),
+            correctOptionIndex: options.slice(0, correctIndex).filter(Boolean)
+              .length,
+            points,
+            explanation:
+              this.cleanString(row.explanation ?? row['الشرح']) || undefined,
+            ...(v2 ? { source: 'excel' } : {}),
+          },
+          remappedImages,
+        );
       }
     });
 
@@ -256,8 +328,12 @@ export class QuizQuestionExcelService {
       ],
       [
         'MCQ',
-        'Set type=MCQ. Fill all four options. correct_answer is A/B/C/D. B means option_b (the second option).',
-        'اكتب MCQ في type وأدخل الخيارات الأربعة. الإجابة A/B/C/D؛ الحرف B يعني option_b أي الخيار الثاني.',
+        v2
+          ? 'Set type=MCQ. Fill option_a and option_b. The next two options are optional. In correct_answer, enter the option number in the sheet or its text. B means option_b (the second option).'
+          : 'Set type=MCQ. Fill all four options. correct_answer is A/B/C/D. B means option_b (the second option).',
+        v2
+          ? 'اكتب MCQ واملأ أول اختيارين. الثالث والرابع اختياريان. اكتب رقم عمود الاختيار من ١ إلى ٤ بالأرقام 1–4 أو نص الإجابة، وB يعني الخيار الثاني.'
+          : 'اكتب MCQ في type وأدخل الخيارات الأربعة. الإجابة A/B/C/D؛ الحرف B يعني option_b أي الخيار الثاني.',
       ],
       [
         'TF: T',
@@ -272,10 +348,10 @@ export class QuizQuestionExcelService {
       [
         'Points / الدرجات',
         v2
-          ? 'Use 1, 0.5 or 0.25. A blank points cell defaults to 1.'
+          ? 'Use 0.25 to 5 marks in steps of 0.25. A blank points cell defaults to 1.'
           : 'Use a positive points value (at least 0.5). A blank points cell defaults to 1.',
         v2
-          ? 'استخدم 1 أو 0.5 أو 0.25. الخانة الفارغة درجتها 1.'
+          ? 'أدخل من ٠٫٢٥ إلى ٥ درجة بزيادة ربع درجة. الخانة الفارغة درجتها ١.'
           : 'أدخل درجة موجبة لا تقل عن 0.5؛ الخانة الفارغة درجتها 1.',
       ],
       [
@@ -293,16 +369,28 @@ export class QuizQuestionExcelService {
         'احتفظ بالعناوين في الصف الأول. عمود instructions للإرشاد ولا يتم استيراده. يمكن استخدام الفواصل والنص متعدد الأسطر داخل علامات الاقتباس.',
       ],
     ];
+    if (v2) {
+      instructions.push([
+        'Images / الصور',
+        'For an MCQ row, insert one image over cells with its top-left corner inside question_image or an option image cell. Keep answer text in the option columns. You can also open the question after import and select Add image.',
+        'لسؤال اختيار من متعدد، أدرج صورة واحدة فوق الخلايا وخلّي ركنها العلوي الأيسر داخل عمود صورة السؤال أو الاختيار. اكتب نص الإجابة في عمود الاختيار. تقدر كمان تضيف الصورة من المحرر بعد الاستيراد.',
+      ]);
+      instructions.push([
+        'File size / حجم الملف',
+        'The workbook and the combined embedded images each have a 5 MB limit. The editor accepts JPG, PNG, WebP, GIF, BMP and AVIF images up to 5 MB each.',
+        'الحد الأقصى ٥ ميجابايت للملف و٥ ميجابايت لإجمالي الصور المضمّنة. المحرر يقبل صور JPG وPNG وWebP وGIF وBMP وAVIF لحد ٥ ميجابايت لكل صورة.',
+      ]);
+    }
     const rows = [
       [
         'ما هو بروتوكول تصفح الويب الآمن؟',
         'MCQ',
         'HTTP',
         'HTTPS',
-        'FTP',
-        'SMTP',
+        v2 ? '' : 'FTP',
+        v2 ? '' : 'SMTP',
         'B',
-        2,
+        v2 ? 0.5 : 2,
         instructions[1].slice(1).join(' / '),
       ],
       [
@@ -324,7 +412,7 @@ export class QuizQuestionExcelService {
         '',
         '',
         'F',
-        1,
+        v2 ? 0.25 : 1,
         instructions[3].slice(1).join(' / '),
       ],
     ];
@@ -346,6 +434,7 @@ export class QuizQuestionExcelService {
     }
 
     const workbook = new ExcelJS.Workbook();
+    if (v2) headers.push(...IMAGE_COLUMNS);
     const sheet = workbook.addWorksheet('Quiz Questions Template', {
       views: [{ state: 'frozen', ySplit: 1 }],
     });
@@ -359,6 +448,12 @@ export class QuizQuestionExcelService {
       'MCQ = multiple choice / اختيار متعدد. TF = true or false / صح أو خطأ.';
     sheet.getCell('G1').note =
       'MCQ: A/B/C/D (B = option_b). TF: T=True=option_a; F=False=option_b.';
+    if (v2) {
+      for (const header of IMAGE_COLUMNS) {
+        sheet.getRow(1).getCell(sheet.getColumn(header).number).note =
+          'Optional image over cells / صورة اختيارية فوق الخلايا';
+      }
+    }
     const help = workbook.addWorksheet('Instructions');
     help.columns = [
       { header: 'Topic / الموضوع', width: 25 },
@@ -395,13 +490,16 @@ export class QuizQuestionExcelService {
     return String(val).trim();
   }
 
-  private async parseExcel(buffer: Buffer): Promise<SpreadsheetRow[]> {
+  private async parseExcel(
+    buffer: Buffer,
+    includeImages: boolean,
+  ): Promise<SpreadsheetRow[]> {
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as any);
     const sheet =
       workbook.getWorksheet('Quiz Questions Template') ||
       workbook.worksheets.find((tab) => tab.name !== 'Instructions');
-    if (!sheet || sheet.rowCount <= 1) return [];
+    if (!sheet) return [];
 
     const rows: SpreadsheetRow[] = [];
     let headers: string[] = [];
@@ -434,7 +532,48 @@ export class QuizQuestionExcelService {
       }
     });
 
-    return rows;
+    if (!includeImages) return rows;
+
+    const rowsByNumber = new Map(rows.map((row) => [row.number, row]));
+    let mediaBytes = 0;
+    for (const image of sheet.getImages()) {
+      const { nativeRow, nativeCol } = image.range.tl;
+      const number = nativeRow + 1;
+      const row = rowsByNumber.get(number) ?? { number, fields: {} };
+      rowsByNumber.set(number, row);
+      const column = IMAGE_COLUMNS.indexOf(headers[nativeCol]);
+      if (number < 2 || column < 0) {
+        row.imageError ??=
+          'Place each image in a question_image or option image column';
+        continue;
+      }
+      const media = workbook.getImage(Number(image.imageId))?.buffer;
+      const bytes = media ? Buffer.from(media) : undefined;
+      const format = bytes && quizImageFormat(bytes);
+      const optionIndex = column === 0 ? undefined : column - 1;
+      if (!bytes || !format) {
+        row.imageError ??= 'Use JPG, PNG, WebP, GIF, BMP or AVIF images';
+        continue;
+      }
+      if (row.images?.some((entry) => entry.optionIndex === optionIndex)) {
+        row.imageError ??= 'Use one image per question or option cell';
+        continue;
+      }
+      mediaBytes += bytes.length;
+      if (mediaBytes > MAX_QUIZ_IMAGE_BYTES) {
+        throw new BadRequestException(
+          'Embedded question images exceed 5 MB in total',
+        );
+      }
+      (row.images ??= []).push({
+        optionIndex,
+        contentType: `image/${format}`,
+        base64: bytes.toString('base64'),
+      });
+    }
+    return [...rowsByNumber.values()].sort(
+      (left, right) => left.number - right.number,
+    );
   }
 
   private async parseCsv(buffer: Buffer): Promise<SpreadsheetRow[]> {

@@ -210,15 +210,10 @@ const SelectContent = React.forwardRef<
 >(() => null);
 SelectContent.displayName = 'SelectContent';
 
-const SelectLabel = React.forwardRef<
-  HTMLDivElement,
-  React.ComponentPropsWithoutRef<'div'>
->(({ children }) => <>{children}</>);
+const SelectLabel = ({ children }: React.ComponentPropsWithRef<'div'>) => <>{children}</>;
 SelectLabel.displayName = 'SelectLabel';
 
-const SelectItem = React.forwardRef<HTMLButtonElement, SelectItemMarkerProps>(
-  ({ children }) => <>{children}</>,
-);
+const SelectItem = ({ children }: SelectItemMarkerProps & { ref?: React.Ref<HTMLButtonElement> }) => <>{children}</>;
 SelectItem.displayName = 'SelectItem';
 
 const SelectSeparator = React.forwardRef<

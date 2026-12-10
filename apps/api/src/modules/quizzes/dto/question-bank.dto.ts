@@ -30,6 +30,10 @@ export class CommitBankImportDto {
 
 export class QueryQuestionBankDto {
   @IsOptional()
+  @IsIn(['active', 'archived'])
+  status?: 'active' | 'archived';
+
+  @IsOptional()
   @IsString()
   @MaxLength(100)
   search?: string;

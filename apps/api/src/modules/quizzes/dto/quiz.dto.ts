@@ -21,6 +21,7 @@ import {
 import { Type } from 'class-transformer';
 import {
   QUIZ_RELEASE_MODES,
+  QUIZ_QUESTION_MARKS,
   type QuizReleaseMode,
 } from '@student-portal/shared';
 
@@ -28,13 +29,23 @@ export class QuizDeliveryQuotaDto {
   @IsIn(['mcq', 'true_false'])
   type!: 'mcq' | 'true_false';
 
-  @IsIn([1, 0.5, 0.25])
+  @IsIn(QUIZ_QUESTION_MARKS)
   points!: number;
 
   @IsInt()
   @Min(0)
   @Max(50)
   count!: number;
+}
+
+export class QuizOptionImageDto {
+  @IsInt()
+  @Min(0)
+  @Max(3)
+  optionIndex!: number;
+
+  @IsMongoId()
+  imageId!: string;
 }
 
 export class QuizQuestionDto {
@@ -91,6 +102,13 @@ export class QuizQuestionDto {
   @IsOptional()
   @IsMongoId()
   imageId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(4)
+  @ValidateNested({ each: true })
+  @Type(() => QuizOptionImageDto)
+  optionImages?: QuizOptionImageDto[];
 }
 
 export class CreateQuizDto {
@@ -104,7 +122,7 @@ export class CreateQuizDto {
 
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(6)
+  @ArrayMaxSize(QUIZ_QUESTION_MARKS.length * 2)
   @ValidateNested({ each: true })
   @Type(() => QuizDeliveryQuotaDto)
   deliveryQuotas?: QuizDeliveryQuotaDto[];
@@ -229,7 +247,7 @@ export class UpdateQuizDto {
 
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(6)
+  @ArrayMaxSize(QUIZ_QUESTION_MARKS.length * 2)
   @ValidateNested({ each: true })
   @Type(() => QuizDeliveryQuotaDto)
   deliveryQuotas?: QuizDeliveryQuotaDto[];

@@ -52,7 +52,9 @@ import {
 import { normalizeSearchTerm } from '../../common/utils/search.util';
 import {
   formatStaffDisplayName,
+  isQuizQuestionMark,
   PERMISSIONS,
+  QUIZ_MARKS_ERROR,
   type QuizReleaseMode,
   type StaffDisplayLike,
 } from '@student-portal/shared';
@@ -331,6 +333,7 @@ export class QuizzesService {
           q.points < 0.5 ||
           q.correctOptionIndex < 0 ||
           q.imageId ||
+          q.optionImages?.length ||
           q.bankQuestionId,
       )
     ) {
@@ -345,6 +348,9 @@ export class QuizzesService {
   }
 
   private checkDraftQuestions(questions: QuizQuestion[]) {
+    if (questions.some((question) => !isQuizQuestionMark(question.points))) {
+      throw new BadRequestException(QUIZ_MARKS_ERROR);
+    }
     if (
       questions.length > 500 ||
       new Set(questions.map((question) => question.id)).size !==
@@ -850,7 +856,12 @@ export class QuizzesService {
       dto.questions !== undefined &&
       comparableQuestions(dto.questions) !==
         comparableQuestions(quiz.questions ?? []);
-    if (questionsChanged) this.validateLegacyQuestions(dto.questions);
+    if (
+      questionsChanged ||
+      dto.questions?.some((q) => q.optionImages?.length)
+    ) {
+      this.validateLegacyQuestions(dto.questions);
+    }
     const updatePayload: Record<string, any> = { ...dto };
     delete updatePayload.courseId;
     delete updatePayload.revision;
@@ -2073,6 +2084,13 @@ export class QuizzesService {
       options: q.options,
       points: q.points,
       ...(q.imageId ? { hasImage: true } : {}),
+      ...(q.optionImages?.length
+        ? {
+            imageOptionIndices: q.optionImages.map(
+              ({ optionIndex }) => optionIndex,
+            ),
+          }
+        : {}),
     }));
 
     return {
@@ -2222,6 +2240,13 @@ export class QuizzesService {
           points: q.points,
           explanation: q.explanation || null,
           ...(q.imageId ? { hasImage: true } : {}),
+          ...(q.optionImages?.length
+            ? {
+                imageOptionIndices: q.optionImages.map(
+                  ({ optionIndex }) => optionIndex,
+                ),
+              }
+            : {}),
           studentSelectedOptionIndex:
             studentAnswer !== undefined
               ? studentAnswer.selectedOptionIndex
@@ -2263,6 +2288,7 @@ export class QuizzesService {
     studentId: string,
     questionId: string,
     review: boolean,
+    optionIndex?: number,
   ) {
     const quiz = await this.findOne(quizId);
     if (
@@ -2279,12 +2305,18 @@ export class QuizzesService {
     const attempt = await this.attemptModel
       .findOne(identity)
       .select(
-        'status expiresAt finalization.status assignedQuestions.id assignedQuestions.imageId',
+        'status expiresAt finalization.status assignedQuestions.id assignedQuestions.imageId assignedQuestions.optionImages',
       )
       .lean();
-    const imageId = attempt?.assignedQuestions?.find(
+    const question = attempt?.assignedQuestions?.find(
       (question) => question.id === questionId,
-    )?.imageId;
+    );
+    const imageId =
+      optionIndex === undefined
+        ? question?.imageId
+        : question?.optionImages?.find(
+            (image) => image.optionIndex === optionIndex,
+          )?.imageId;
     if (!attempt || !imageId) throw new NotFoundException('Image not found');
     const profile = await this.submissionProfile(studentId);
     const now = Date.now();

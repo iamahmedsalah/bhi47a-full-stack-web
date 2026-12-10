@@ -15,6 +15,16 @@ export interface QuizDeliveryQuota {
   count: number;
 }
 
+export interface QuizOptionImage {
+  optionIndex: number;
+  imageId: string;
+}
+
+export const quizOptionImages = {
+  type: [{ _id: false, optionIndex: Number, imageId: String }],
+  default: undefined,
+};
+
 export class QuizQuestion {
   @Prop({ required: true })
   id!: string;
@@ -45,6 +55,9 @@ export class QuizQuestion {
 
   @Prop({ type: String })
   imageId?: string;
+
+  @Prop(quizOptionImages)
+  optionImages?: QuizOptionImage[];
 }
 
 @Schema({

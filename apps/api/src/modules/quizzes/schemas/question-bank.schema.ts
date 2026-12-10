@@ -1,6 +1,11 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
-import type { QuestionType } from './quiz.schema';
+import { QUIZ_QUESTION_MARKS } from '@student-portal/shared';
+import {
+  quizOptionImages,
+  type QuestionType,
+  type QuizOptionImage,
+} from './quiz.schema';
 
 @Schema({ collection: 'question_bank_questions', timestamps: true })
 export class QuestionBankQuestion {
@@ -19,7 +24,7 @@ export class QuestionBankQuestion {
   @Prop({ required: true })
   correctOptionIndex!: number;
 
-  @Prop({ required: true, enum: [1, 0.5, 0.25] })
+  @Prop({ required: true, enum: QUIZ_QUESTION_MARKS })
   points!: number;
 
   @Prop()
@@ -27,6 +32,9 @@ export class QuestionBankQuestion {
 
   @Prop()
   imageId?: string;
+
+  @Prop(quizOptionImages)
+  optionImages?: QuizOptionImage[];
 
   @Prop({ type: String, enum: ['manual', 'excel'], required: true })
   source!: 'manual' | 'excel';
