@@ -402,7 +402,8 @@ jobs:
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deployment_target == 'vps')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Cold API and web image builds run sequentially on the VPS.
+    timeout-minutes: 60
     environment:
       name: production-vps
       url: https://bhi47.app
