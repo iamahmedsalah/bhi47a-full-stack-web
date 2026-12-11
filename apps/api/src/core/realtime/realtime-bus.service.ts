@@ -6,7 +6,7 @@ import { Subject } from 'rxjs';
 
 export type RealtimeTopic =
   | 'presence'
-  | `${'attendance' | 'quiz' | 'course-quizzes' | 'student-quiz'}:${string}`;
+  | `${'attendance' | 'quiz' | 'course-quizzes' | 'student-quiz' | 'control-sheet'}:${string}`;
 
 @Injectable()
 export class RealtimeBus implements OnModuleDestroy {
@@ -40,7 +40,7 @@ export class RealtimeBus implements OnModuleDestroy {
           if (
             event.origin !== this.origin &&
             typeof event.topic === 'string' &&
-            /^(resync|presence|(attendance|quiz|course-quizzes|student-quiz):[a-f\d]{24})$/.test(
+            /^(resync|presence|(attendance|quiz|course-quizzes|student-quiz|control-sheet):[a-f\d]{24})$/.test(
               event.topic,
             )
           ) {

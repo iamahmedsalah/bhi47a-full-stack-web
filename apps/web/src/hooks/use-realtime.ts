@@ -4,7 +4,9 @@ import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 import { apiBaseUrl } from "@/lib/api";
 
 type Scope =
-  "presence" | "student-quizzes" | `${"attendance" | "quiz"}:${string}`;
+  | "presence"
+  | "student-quizzes"
+  | `${"attendance" | "quiz" | "control-sheet"}:${string}`;
 type Listener = () => void;
 
 const listeners = new Map<Scope, Set<Listener>>();

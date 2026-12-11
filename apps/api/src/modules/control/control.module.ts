@@ -101,6 +101,6 @@ import { GradingSchemeService } from './services/grading-scheme.service';
     ControlPetitionNotificationsService,
     GradingSchemeService,
   ],
-  exports: [ControlGradesService],
+  exports: [ControlGradesService, ControlSheetsService],
 })
 export class ControlModule {}

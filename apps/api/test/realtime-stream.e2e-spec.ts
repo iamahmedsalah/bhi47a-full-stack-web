@@ -6,6 +6,7 @@ import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import { randomBytes } from 'node:crypto';
 import { Types, type Model } from 'mongoose';
+import { PERMISSIONS } from '@student-portal/shared';
 import { AppModule } from '../src/app.module';
 import { RealtimeBus } from '../src/core/realtime/realtime-bus.service';
 import { TransformInterceptor } from '../src/common/interceptors/transform.interceptor';
@@ -46,7 +47,10 @@ describe('portal SSE (isolated localhost)', () => {
     users = app.get(getModelToken(User.name));
   });
 
-  async function signIn(role: 'admin' | 'student') {
+  async function signIn(
+    role: 'admin' | 'student' | 'staff',
+    permissions: string[] = [],
+  ) {
     const id = new Types.ObjectId();
     const csrf = randomBytes(16).toString('hex');
     ids.push(id);
@@ -54,11 +58,12 @@ describe('portal SSE (isolated localhost)', () => {
       _id: id,
       name: 'Realtime fixture',
       role,
+      ...(role === 'staff' && { staffType: 'doctor' }),
       passwordHash: 'unused',
       isActive: true,
       mustChangePassword: false,
       tokenVersion: 0,
-      permissions: [],
+      permissions,
       email: `realtime-${randomBytes(8).toString('hex')}@example.test`,
     });
     const token = app
@@ -68,6 +73,7 @@ describe('portal SSE (isolated localhost)', () => {
     const sessions = app.get(AuthSessionStore);
     await sessions.register(claims);
     return {
+      id,
       cookie: `access_token=${token}; csrf_token=${csrf}`,
       csrf,
       revoke: () => sessions.revoke(claims, token),
@@ -131,4 +137,62 @@ describe('portal SSE (isolated localhost)', () => {
       connection.abort();
     }
   }, 38_000);
+
+  it('streams sheet changes only to staff with read permission and course scope', async () => {
+    const permissions = [
+      PERMISSIONS.CONTROL_ACCESS,
+      PERMISSIONS.CONTROL_SHEETS_VIEW,
+    ];
+    const doctor = await signIn('staff', permissions);
+    const outOfScope = await signIn('staff', permissions);
+    const noView = await signIn('staff', [PERMISSIONS.CONTROL_ACCESS]);
+    const courseId = new Types.ObjectId();
+    const sheetId = new Types.ObjectId();
+    const courses = users.db.collection('courses');
+    const sheets = users.db.collection('control_sheets');
+    const scope = `control-sheet:${sheetId.toHexString()}` as const;
+    const url = new URL(`/api/realtime/events?scopes=${scope}`, root);
+    const connection = new AbortController();
+    try {
+      await courses.insertOne({
+        _id: courseId,
+        code: `RT-${courseId.toHexString()}`,
+        doctorId: doctor.id,
+        doctorIds: [noView.id],
+      });
+      await sheets.insertOne({
+        _id: sheetId,
+        courseId,
+        component: 'midterm',
+        academicYear: '2026-2027',
+        semester: 'first',
+        workflowState: 'DRAFT',
+      });
+      for (const viewer of [outOfScope, noView]) {
+        const forbidden = await fetch(url, {
+          headers: { cookie: viewer.cookie },
+        });
+        expect(forbidden.status).toBe(403);
+        await forbidden.body?.cancel();
+      }
+
+      const response = await fetch(url, {
+        headers: { cookie: doctor.cookie },
+        signal: AbortSignal.any([connection.signal, AbortSignal.timeout(8000)]),
+      });
+      expect(response.status).toBe(200);
+      const reader = response
+        .body!.pipeThrough(new TextDecoderStream())
+        .getReader();
+      expect((await reader.read()).value).toContain('event: ready');
+      app.get(RealtimeBus).publish(scope);
+      expect((await reader.read()).value).toContain(
+        `event: change\ndata: ${JSON.stringify({ scopes: [scope] })}`,
+      );
+    } finally {
+      connection.abort();
+      await sheets.deleteOne({ _id: sheetId });
+      await courses.deleteOne({ _id: courseId });
+    }
+  });
 });

@@ -11,6 +11,7 @@ import React, {
   useDeferredValue,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRealtime } from "@/hooks/use-realtime";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import {
@@ -301,6 +302,9 @@ export function ControlWorkbookGrid({
   );
   const liveErrorStatus = live.error ? getApiErrorDetails(live.error).statusCode : undefined;
   const accessLost = liveErrorStatus === 401 || liveErrorStatus === 403 || liveErrorStatus === 404;
+  useRealtime(principalId && !accessLost ? `control-sheet:${sheet.id}` : null, () => {
+    void live.refetch({ cancelRefetch: false });
+  });
   const workflowChanged = Boolean(currentStatus && (
     currentStatus.workflowState !== sheet.workflowState ||
     currentStatus.locked !== sheet.locked ||
@@ -494,34 +498,15 @@ export function ControlWorkbookGrid({
     detail.sheet.passThreshold,
     key,
   ]);
-  const canManagePassThreshold = Boolean(caps.canManagePassThreshold);
+  const canManagePassThreshold = Boolean(caps.canManagePassThreshold && !sheet.locked);
   const deferredDrafts = useDeferredValue(drafts);
   const getEffectiveComponentMark = useCallback(
     (row: WorkbookRow, draftMap: Record<string, Draft> = deferredDrafts) => {
-      const saved = row.components[key];
       const draft = draftMap[row.studentId];
-      if (!draft) {
-        return {
-          status: saved?.status ?? null,
-          score: saved?.score ?? null,
-        };
-      }
-      const effectiveStatus = draft.status ?? saved?.status ?? null;
-      if (effectiveStatus !== "present") {
-        return {
-          status: effectiveStatus,
-          score: null,
-        };
-      }
-      if (!draft.error) {
-        return {
-          status: effectiveStatus,
-          score: draft.score ?? null,
-        };
-      }
+      const mark = draft && !draft.error ? draft : row.components[key];
       return {
-        status: effectiveStatus,
-        score: saved?.status === "present" ? (saved.score ?? null) : null,
+        status: mark?.status ?? null,
+        score: mark?.status === "present" ? (mark.score ?? null) : null,
       };
     },
     [deferredDrafts, key],
@@ -1902,7 +1887,7 @@ export function ControlWorkbookGrid({
           }}
         />
       )}
-      {!sheet.locked && passThresholdOpen && passRate && (
+      {canManagePassThreshold && passThresholdOpen && passRate && (
         <Dialog
           open
           onOpenChange={(open) => {
@@ -2843,7 +2828,7 @@ export function ControlWorkbookGrid({
           workbook.data &&
           !workbook.isError && (
             <div className="mr-auto flex max-w-full flex-wrap items-center gap-2 ltr:order-first">
-              {passRate && showExamStates && (
+              {passRate && (
                 <div
                   role="group"
                   aria-label={t("passRate", {
@@ -2937,7 +2922,7 @@ export function ControlWorkbookGrid({
                 </span>
               )}
 
-              {passRate && showExamStates && (
+              {passRate && (
                 <div
                   aria-label={
                     rtl

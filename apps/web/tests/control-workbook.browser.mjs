@@ -18,6 +18,7 @@ const write = (name, source) => fs.writeFile(path.join(output, name), source);
 await write('loader.cjs', `const ts=require(${JSON.stringify(requireWeb.resolve('typescript'))});module.exports=source=>ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,esModuleInterop:true}}).outputText;`);
 await write('navigation.ts', `import {useSyncExternalStore} from 'react';const subscribe=fn=>{window.addEventListener('popstate',fn);return()=>window.removeEventListener('popstate',fn);};const nativeReplace=history.replaceState.bind(history);history.replaceState=(...args)=>{nativeReplace(...args);window.dispatchEvent(new PopStateEvent('popstate'));};const router={push:url=>{location.href=url;},replace:url=>{window.__serverNavigations=(window.__serverNavigations||0)+1;history.replaceState(null,'',url);window.dispatchEvent(new PopStateEvent('popstate'));}};export const useRouter=()=>router;export const usePathname=()=>location.pathname;export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(subscribe,()=>location.search));`);
 await write('api.ts', `const call=async(method,url,body,config)=>{const target=new URL(url,location.origin);for(const [k,v] of Object.entries(config?.params??{}))target.searchParams.set(k,String(v));const r=await fetch(target,{method,...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});if(!r.ok){const error=await r.json();throw Object.assign(new Error(error.message),error);}return config?.responseType==='blob'?r.blob():{success:true,data:await r.json(),timestamp:new Date().toISOString()};};export const getApiErrorDetails=e=>({code:e.code,message:e.message,statusCode:e.statusCode,details:e.details});export const getApiErrorMessage=e=>e.message;export default {get:(u,c)=>call('GET',u,null,c),post:(u,b)=>call('POST',u,b),patch:(u,b)=>call('PATCH',u,b),put:(u,b)=>call('PUT',u,b)};`);
+await fs.appendFile(path.join(output, 'api.ts'), '\nexport const apiBaseUrl = "";\n');
 const bulkCourses = [
   ['one', '111', 'Innovative Thinking', 'التفكير الابتكاري', 'APPROVED'],
   ['two', '112', 'Economics', 'الاقتصاد', 'IN_REVIEW'],
@@ -51,7 +52,7 @@ const detail = key => {
     course: {id:'300000000000000000000001',code:'CS101',name:'Synthetic course'},
     rules: components.find(c=>c.key===key),
     capabilities: {
-      canGrace:graceAllowed,canManagePassThreshold:true,canSubmitApproval:true,canReturn:true,
+      canGrace:graceAllowed,canManagePassThreshold:!numericFaculty,canSubmitApproval:true,canReturn:true,
       canEdit:!state.locked&&(state.workflowState==='DRAFT'||(state.workflowState==='IN_REVIEW'&&reviewEditor)||partialPhase==='EDITING'),
       canEditReview:reviewEditor,canApprove:true,canSubmit:true,canReview:true,canImport:true,canExport:true,
       canManageSchemes:true,canViewAudit:true,canManageStates:bulkSpecialStatesAllowed,canLock:true,canUnlock:true,numericOnly:numericFaculty,
@@ -76,9 +77,21 @@ const checkpoints=new Map();
 const bulkStates = new Map();
 const bulkPosts = [];
 const bulkSummary = { rosterSize: 10, enteredCount: 6, missingCount: 4, deferredCount: 0, invalidCount: 0, excludedCount: 2 };
+const liveStreams = new Map();
 const server = http.createServer(async (req,res)=>{
   try {
     const url=new URL(req.url,'http://localhost');
+    if (url.pathname === '/realtime/events') {
+      if (!req.headers.cookie?.includes('control-live-fixture=1')) {
+        res.statusCode = 204;
+        return res.end();
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      liveStreams.set(res, url.searchParams.get('scopes'));
+      res.on('close', () => liveStreams.delete(res));
+      res.write('event: ready\ndata: {}\n\n');
+      return;
+    }
     const bulkSheet = url.pathname.match(/^\/admin\/control\/sheets\/(bulk-\w+)(?:\/review)?$/)?.[1];
     if (bulkSheet) {
       res.setHeader('Content-Type', 'application/json');
@@ -185,7 +198,14 @@ const server = http.createServer(async (req,res)=>{
         });
         const ok = results.filter((result) => result.result === 'ok').length;
         const previousRevision = states[key].revision;
-        if(ok) states[key].revision++;
+        if (ok) {
+          states[key].revision++;
+          const scope = `control-sheet:${ids[key]}`;
+          for (const [stream, subscribed] of liveStreams) {
+            if (subscribed === scope)
+              stream.write(`event: change\ndata: ${JSON.stringify({ scopes: [scope] })}\n\n`);
+          }
+        }
         return res.end(JSON.stringify({results,summary:{ok,invalid:0,conflict:results.length-ok,forbidden:0},previousRevision,revision:states[key].revision}));
       }
       if(url.pathname.endsWith('/review')) {
@@ -397,6 +417,14 @@ async function assertPartialWorkflow(browser) {
     assert.equal(await selection.locator('dd[aria-live=polite]').innerText(),'3');
     await selection.getByRole('button',{name:'Open partial entry',exact:true}).click();
     await selection.waitFor({state:'hidden'});
+    numericFaculty = true;
+    await page.reload();
+    const partialRate = page.getByRole('group',{name:'Midterm pass rate',exact:true});
+    await partialRate.waitFor();
+    await page.getByText('Absent:',{exact:true}).waitFor();
+    assert.equal(await partialRate.getByRole('button').count(),0);
+    numericFaculty = false;
+    await page.reload();
     const absentStatus = page.getByRole('button',{name:'260002 Component status',exact:true});
     await absentStatus.waitFor();
     assert.equal(await absentStatus.isEnabled(),true);
@@ -422,6 +450,7 @@ async function assertPartialWorkflow(browser) {
     else delete rows[1].components.midterm;
     partialFixture = false;
     onlyHeldCandidates = false;
+    numericFaculty = false;
   }
 }
 
@@ -465,6 +494,17 @@ async function assertLiveWorkbook(browser) {
   const url = `${base}/en/admin/control/${ids.midterm}`;
   const savedStates = structuredClone(states);
   const originals = rows.slice(1, 5).map((row) => structuredClone(row.components));
+  await editor.context().addCookies([{ name: 'control-live-fixture', value: '1', url: base }]);
+  await editor.addInitScript(() => {
+    window.controlSheetEvents = [];
+    const BrowserEventSource = window.EventSource;
+    window.EventSource = class extends BrowserEventSource {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener('change', (event) => window.controlSheetEvents.push(JSON.parse(event.data)));
+      }
+    };
+  });
   const editorMark = (page, code, component = 'Midterm') =>
     page.getByRole('textbox', { name: `${code} ${component}`, exact: true });
   const updateStage = (page, workflowState) => page.evaluate(
@@ -506,8 +546,13 @@ async function assertLiveWorkbook(browser) {
 
     await other.goto(url);
     await editorMark(editor, '260002').fill('11');
+    await editor.getByRole('status').getByText(/All changes saved/).waitFor();
+    const receivedCount = await editor.evaluate(() => window.controlSheetEvents.length);
     await editorMark(other, '260003').fill('13');
     await editor.bringToFront();
+    await editor.waitForFunction(({ count, sheet }) =>
+      window.controlSheetEvents.slice(count).some(({ scopes }) => scopes.includes(`control-sheet:${sheet}`)),
+    { count: receivedCount, sheet: ids.midterm });
     await editor.waitForFunction(() => document.querySelector('[aria-label="260003 Midterm"]')?.value === '13', undefined, { timeout: 10_000 });
     assert.equal(rows[1].components.midterm.score, 11);
     assert.equal(rows[2].components.midterm.score, 13);
@@ -752,6 +797,12 @@ try {
     await page.goto(base + '/en/admin/control/' + ids[component]);
     const facultyMark = page.getByRole('textbox',{name:'260001 ' + (component === 'midterm' ? 'Midterm' : 'Final'),exact:true});
     await facultyMark.waitFor();
+    const rate = component === 'midterm' ? midtermRate : finalRate;
+    await rate.waitFor();
+    await page.getByText('Present:',{exact:true}).waitFor();
+    await page.getByText('Banned:',{exact:true}).waitFor();
+    await page.getByText('Absent:',{exact:true}).waitFor();
+    assert.equal(await rate.getByRole('button',{name:'Edit pass mark threshold',exact:true}).count(),0);
     await page.getByRole('columnheader',{name:/Component status/}).waitFor();
     assert.equal(await status.count(),0);
     const facultyRow = page.getByRole('row').filter({hasText:'260001'});
@@ -759,11 +810,16 @@ try {
     await page.getByRole('row').filter({hasText:'260002'}).getByRole('cell',{name:'Blocked',exact:true}).waitFor();
     await page.getByRole('row').filter({hasText:'260003'}).getByRole('cell',{name:'Absent',exact:true}).waitFor();
     assert.equal(await page.getByRole('textbox',{name:'260003 ' + (component === 'midterm' ? 'Midterm' : 'Final'),exact:true}).inputValue(),'');
+    const enteredMarks = rows.map((row) => row.components[component]);
+    const total = enteredMarks.filter((mark) => mark?.status === 'present' || mark?.status === 'banned').length;
+    const passed = enteredMarks.filter((mark) => mark?.status === 'present' && mark.score > (component === 'midterm' ? 18 : 30)).length;
     await facultyMark.fill('0');
+    await rate.getByText(`(${passed}/${total + 1})`,{exact:true}).waitFor();
     await facultyRow.getByRole('cell',{name:'Present',exact:true}).waitFor();
     await page.getByRole('status').getByText(/All changes saved/).waitFor();
     assert.equal(rows[0].components[component].score,0);
     await facultyMark.fill('');
+    await rate.getByText(`(${passed}/${total})`,{exact:true}).waitFor();
     await facultyRow.getByRole('cell',{name:'Not entered',exact:true}).waitFor();
     await page.getByRole('status').getByText(/All changes saved/).waitFor();
     assert.equal(rows[0].components[component].score,null);

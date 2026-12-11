@@ -66,8 +66,9 @@ function build(options: {
     ...d,
   }));
 
+  const publish = jest.fn();
   const session = {
-    withTransaction: (fn: () => Promise<unknown>) => fn(),
+    withTransaction: jest.fn((fn: () => Promise<unknown>) => fn()),
     endSession: jest.fn(),
   };
   const gradeModel = {
@@ -142,6 +143,7 @@ function build(options: {
     {
       find: () => chain(options.tuitionBlocked ? [{ userId: studentId }] : []),
     } as never,
+    { publish } as never,
   );
 
   const user = { _id: new Types.ObjectId().toString(), role: 'staff' } as never;
@@ -162,10 +164,28 @@ function build(options: {
     schemes,
     gradesService,
     access,
+    session,
+    publish,
   };
 }
 
 describe('ControlGradesService.applyChanges', () => {
+  it('notifies sheet viewers only after a draft grade transaction commits', async () => {
+    const ctx = build({});
+    ctx.session.withTransaction.mockImplementationOnce(async (save) => {
+      const result = await save();
+      expect(ctx.publish).not.toHaveBeenCalled();
+      return result;
+    });
+
+    await ctx.service.applyChanges(ctx.user, ctx.sheetId, {
+      changes: [ctx.change()],
+    });
+
+    expect(ctx.publish).toHaveBeenCalledTimes(1);
+    expect(ctx.publish).toHaveBeenCalledWith(`control-sheet:${ctx.sheetId}`);
+  });
+
   it.each(['GRID', 'XLSX'] as const)(
     'rejects %s writes for tuition-held students without changing existing grades',
     async (source) => {
@@ -184,6 +204,7 @@ describe('ControlGradesService.applyChanges', () => {
       expect(ctx.gradeModel.findOneAndUpdate).not.toHaveBeenCalled();
       expect(ctx.gradeModel.findOneAndDelete).not.toHaveBeenCalled();
       expect(ctx.auditModel.insertMany).not.toHaveBeenCalled();
+      expect(ctx.publish).not.toHaveBeenCalled();
     },
   );
   it('requires the separate correction permission during review and freezes pending approval', async () => {

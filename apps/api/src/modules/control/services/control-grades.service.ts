@@ -8,11 +8,13 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import type { ClientSession } from 'mongoose';
 import { createHash } from 'node:crypto';
+import { RealtimeBus } from '../../../core/realtime/realtime-bus.service';
 import {
   CONTROL_RESTRICTED_STATES,
   CONTROL_MIDTERM_STATES,
@@ -125,6 +127,7 @@ export class ControlGradesService {
     private readonly schemes: GradingSchemeService,
     @InjectModel(StudentProfile.name)
     private readonly profiles: Model<StudentProfileDocument>,
+    @Optional() private readonly realtime?: RealtimeBus,
   ) {}
 
   /**
@@ -154,7 +157,7 @@ export class ControlGradesService {
     }
     const session = await this.gradeModel.db.startSession();
     try {
-      return await session.withTransaction(async () => {
+      const committed = await session.withTransaction(async () => {
         if (importContext) {
           const completed = await this.gradeModel.db
             .collection<{ result?: ImportReceipt }>('control_import_batches')
@@ -167,7 +170,8 @@ export class ControlGradesService {
               },
               { session, projection: { result: 1 } },
             );
-          if (completed?.result) return completed.result;
+          if (completed?.result)
+            return { result: completed.result, changed: false };
           const sheet = await this.sheetModel
             .findById(sheetId)
             .session(session)
@@ -197,6 +201,7 @@ export class ControlGradesService {
           session,
           importContext,
         );
+        const changed = result.revision !== result.previousRevision;
         if (importContext) {
           const receipt = {
             ...result,
@@ -210,10 +215,12 @@ export class ControlGradesService {
               { $set: { result: receipt } },
               { session },
             );
-          return receipt;
+          return { result: receipt, changed };
         }
-        return result;
+        return { result, changed };
       });
+      if (committed.changed) this.realtime?.publish(`control-sheet:${sheetId}`);
+      return committed.result;
     } finally {
       await session.endSession();
     }

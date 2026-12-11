@@ -20,13 +20,14 @@ import type {
   AuthenticatedRequest,
   AuthenticatedUser,
 } from '../../modules/auth/types/authenticated-request';
+import { ControlSheetsService } from '../../modules/control/services/control-sheets.service';
 import { QuizzesService } from '../../modules/quizzes/quizzes.service';
 import { MetricsService } from '../metrics/metrics.service';
 import { invalidateRequestRead } from '../metrics/request-query-context';
 import { RealtimeBus, type RealtimeTopic } from './realtime-bus.service';
 
 const scopePattern =
-  /^(presence|student-quizzes|(attendance|quiz):[a-f\d]{24})$/;
+  /^(presence|student-quizzes|(attendance|quiz|control-sheet):[a-f\d]{24})$/;
 
 @Controller('realtime')
 export class RealtimeController {
@@ -39,6 +40,7 @@ export class RealtimeController {
     private readonly auth: JwtStrategy,
     private readonly attendance: AttendanceSessionAccessGuard,
     private readonly quizzes: QuizzesService,
+    private readonly controlSheets: ControlSheetsService,
     metrics: MetricsService,
   ) {
     const registry = metrics.getRegistry();
@@ -151,6 +153,10 @@ export class RealtimeController {
           ];
         }
         const [type, id] = scope.split(':');
+        if (type === 'control-sheet') {
+          await this.controlSheets.getSheetStatus(user, id);
+          return [[`control-sheet:${id}`, scope]];
+        }
         if (
           type === 'attendance' &&
           (await this.attendance.canSeeSession(id, user))
