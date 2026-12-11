@@ -20,6 +20,8 @@ const IMAGE_COLUMNS = [
   'option_c_image',
   'option_d_image',
 ];
+const UNREADABLE_CELL =
+  'Use plain text or a value in cells with Excel errors or unsaved formula results.';
 export interface SpreadsheetQuestionImage {
   optionIndex?: number;
   contentType: QuizImageMimeType;
@@ -45,6 +47,7 @@ type SpreadsheetRow = {
   fields: Record<string, unknown>;
   images?: SpreadsheetQuestionImage[];
   imageError?: string;
+  cellError?: string;
 };
 
 @Injectable()
@@ -104,9 +107,17 @@ export class QuizQuestionExcelService {
         });
     };
 
-    rows.forEach(({ fields: row, number: rowNum, images, imageError }) => {
-      if (imageError) {
-        errors.push(`Row / السطر ${rowNum}: ${imageError}`);
+    rows.forEach((entry) => {
+      const {
+        fields: row,
+        number: rowNum,
+        images,
+        imageError,
+        cellError,
+      } = entry;
+      const rowError = cellError ?? imageError;
+      if (rowError) {
+        errors.push(`Row / السطر ${rowNum}: ${rowError}`);
         return;
       }
       const questionText = this.cleanString(
@@ -485,9 +496,40 @@ export class QuizQuestionExcelService {
     };
   }
 
-  private cleanString(val: any): string {
-    if (val === null || val === undefined) return '';
-    return String(val).trim();
+  private cleanString(value: unknown): string {
+    if (typeof value === 'string') return value.trim();
+    if (
+      typeof value === 'number' ||
+      typeof value === 'boolean' ||
+      value instanceof Date
+    ) {
+      return String(value);
+    }
+    return '';
+  }
+
+  private excelCellText(value: ExcelJS.CellValue): string | undefined {
+    if (value == null) return '';
+    if (typeof value !== 'object' || value instanceof Date)
+      return this.cleanString(value);
+    if ('richText' in value)
+      return value.richText
+        .map(({ text }) => text)
+        .join('')
+        .trim();
+    if ('hyperlink' in value) return this.cleanString(value.text);
+    if ('formula' in value || 'sharedFormula' in value) {
+      const result = value.result;
+      // Only import a saved scalar result. ExcelJS does not calculate the formula.
+      if (
+        typeof result === 'string' ||
+        typeof result === 'number' ||
+        typeof result === 'boolean' ||
+        result instanceof Date
+      )
+        return this.cleanString(result);
+    }
+    return undefined;
   }
 
   private async parseExcel(
@@ -506,29 +548,26 @@ export class QuizQuestionExcelService {
 
     sheet.eachRow((row, rowNumber) => {
       if (rowNumber === 1) {
-        const values = row.values as any[];
-        headers = (Array.isArray(values) ? values.slice(1) : []).map((v) =>
-          this.cleanString(v).toLowerCase(),
-        );
+        const values = row.values as ExcelJS.CellValue[];
+        headers = values
+          .slice(1)
+          .map((value) => (this.excelCellText(value) ?? '').toLowerCase());
         return;
       }
 
-      const values = row.values as any[];
-      if (!Array.isArray(values)) return;
-
-      const rowData: Record<string, any> = {};
-      let hasData = false;
+      const record: SpreadsheetRow = {
+        number: rowNumber,
+        fields: Object.create(null),
+      };
       headers.forEach((h, idx) => {
         if (!h) return;
-        const cell = values[idx + 1];
-        if (cell !== undefined && cell !== null && String(cell).trim() !== '') {
-          hasData = true;
-          rowData[h] = typeof cell === 'object' && cell.text ? cell.text : cell;
-        }
+        const text = this.excelCellText(row.getCell(idx + 1).value);
+        if (text === undefined) record.cellError = UNREADABLE_CELL;
+        else if (text !== '') record.fields[h] = text;
       });
 
-      if (hasData) {
-        rows.push({ number: rowNumber, fields: rowData });
+      if (record.cellError || Object.keys(record.fields).length) {
+        rows.push(record);
       }
     });
 

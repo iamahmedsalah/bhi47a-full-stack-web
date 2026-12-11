@@ -87,6 +87,9 @@ export class Grade {
   @Prop({ type: Boolean, default: false })
   historicalImport?: boolean;
 
+  @Prop({ type: Number })
+  officialPointsScaleVersion?: number;
+
   /** Frozen provenance for an IC final-only summer continuation. */
   @Prop({ type: Object })
   carriedFrom?: {
@@ -111,6 +114,16 @@ export class Grade {
 
   @Prop({ type: Number })
   controlApprovedRev?: number;
+
+  @Prop({ type: Object })
+  courseworkCalculation?: {
+    runId: string;
+    fingerprint: string;
+    lowIc?: boolean;
+    base: number;
+    passingBoost: number;
+    upgrade: number;
+  };
 
   /** Last approved exam status, retained when reopening clears the approval revision. */
   @Prop({ type: String })

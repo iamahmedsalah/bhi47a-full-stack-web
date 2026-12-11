@@ -7,6 +7,7 @@ import type { AuthenticatedUser } from '../auth/types/authenticated-request';
 import { ParseObjectIdPipe } from '../../common/pipes/parse-objectid.pipe';
 import { StudentEnrollmentService } from './student-enrollment.service';
 import {
+  DecideControlWithdrawalDto,
   EnrollmentSearchDto,
   StudentEnrollmentBatchDto,
   StudentEnrollmentCourseQueryDto,
@@ -59,5 +60,15 @@ export class StudentEnrollmentController {
     @Body() dto: StudentEnrollmentMutationDto,
   ) {
     return this.service.withdraw(actor, studentId, dto);
+  }
+
+  @Post(':studentId/withdrawal-requests/:requestId/decision')
+  decideWithdrawal(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('studentId', ParseObjectIdPipe) studentId: string,
+    @Param('requestId') requestId: string,
+    @Body() dto: DecideControlWithdrawalDto,
+  ) {
+    return this.service.decideWithdrawal(actor, studentId, requestId, dto);
   }
 }

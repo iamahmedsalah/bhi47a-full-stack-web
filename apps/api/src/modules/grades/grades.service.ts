@@ -103,6 +103,10 @@ function releaseBlocker(error: ConflictException) {
       return 'duplicateMarks';
     case 'Classify historical totals before official final release':
       return 'historicalTotals';
+    case 'COURSEWORK_RECALCULATION_REQUIRED':
+      return 'courseworkStale';
+    case 'COURSEWORK_RUN_ACTIVE':
+      return 'courseworkRunning';
     default:
       return 'reviewRequired';
   }
@@ -120,7 +124,8 @@ type PublishedResult = Pick<
   | 'letterGrade'
 >;
 
-export interface StudentResultRow extends Grade {
+export interface StudentResultRow extends Omit<Grade, 'grade'> {
+  grade: number | null;
   officialResult?: PublishedResult;
   creditHours: number;
   academicLevel: CourseLevel;
@@ -193,7 +198,7 @@ export class GradesService implements OnModuleInit {
     );
   }
 
-  private async bumpPublicationRevision(
+  async bumpPublicationRevision(
     session?: import('mongoose').ClientSession,
   ) {
     await this.publicationRevisions().updateOne(
@@ -2744,8 +2749,12 @@ export class GradesService implements OnModuleInit {
     );
     return visible.map((grade) => ({
       ...grade,
+      grade: grade.status === 'withdrawn' ? null : grade.grade,
       creditHours:
-        coursesByCode.get(grade.courseCode.toUpperCase())?.creditHours ?? 1,
+        grade.status === 'withdrawn'
+          ? 0
+          : (coursesByCode.get(grade.courseCode.toUpperCase())?.creditHours ??
+            1),
       academicLevel:
         coursesByCode.get(grade.courseCode.toUpperCase())?.academicLevel ??
         coursesByCode.get(grade.courseCode.toUpperCase())?.level ??

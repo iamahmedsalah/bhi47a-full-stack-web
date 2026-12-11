@@ -7,8 +7,15 @@ import {
   History,
   ShieldCheck,
   ArrowRightLeft,
+  ArrowDownToLine,
+  CheckCircle2,
+  ClipboardCheck,
+  Inbox,
+  Loader2,
   MoreVertical,
+  RefreshCw,
   RotateCcw,
+  UserPlus,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -179,6 +186,14 @@ export function ControlAttemptDialog({
       ) / 50,
     ),
   );
+  async function refreshComparison() {
+    const result = await preview.refetch();
+    if (!result.isSuccess) return;
+    setKeep({});
+    setObservedDigest(result.data.digest);
+    setPage(1);
+  }
+
   return (
     <Dialog
       open
@@ -197,32 +212,48 @@ export function ControlAttemptDialog({
           </DialogTitle>
           <DialogDescription>{t("description")}</DialogDescription>
         </DialogHeader>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy || preview.isFetching}
-          onClick={async () => {
-            const result = await preview.refetch();
-            if (result.data) {
-              setKeep({});
-              setObservedDigest(result.data.digest);
-              setPage(1);
-            }
-          }}
-        >
-          {t("refresh")}
-        </Button>
-        <HelpNote
-          title={t("rulesTitle")}
-          icon={<ShieldCheck className="size-4" />}
-        >
-          {t("rules")}
-        </HelpNote>
-        <HelpNote title={t("icTitle")} icon={<History className="size-4" />}>
-          {t("icHelp")}
-        </HelpNote>
+        <div className="grid items-start gap-3 sm:grid-cols-2">
+          <HelpNote
+            title={t("rulesTitle")}
+            icon={<ShieldCheck aria-hidden="true" />}
+            triggerClassName="w-full border-sky-500/25 bg-sky-500/10"
+          >
+            <ul className="list-disc space-y-1 ps-4">
+              <li>{t("rules")}</li>
+              <li>{t("rulesHigher")}</li>
+              <li>{t("rulesVisibility")}</li>
+            </ul>
+          </HelpNote>
+          <HelpNote
+            title={t("icTitle")}
+            icon={<History aria-hidden="true" />}
+            triggerClassName="w-full border-violet-500/25 bg-violet-500/10"
+          >
+            <ol className="space-y-2">
+              {[
+                { key: "icRegister", Icon: UserPlus },
+                { key: "icCarry", Icon: ArrowDownToLine },
+                { key: "icFinish", Icon: ClipboardCheck },
+              ].map(({ key, Icon }) => (
+                <li key={key} className="flex items-start gap-2">
+                  <Icon
+                    className="mt-1 size-4 shrink-0 text-primary"
+                    aria-hidden="true"
+                  />
+                  <span>{t(key)}</span>
+                </li>
+              ))}
+            </ol>
+          </HelpNote>
+        </div>
         {preview.isLoading ? (
-          <p role="status">{t("loading")}</p>
+          <p
+            className="flex items-center gap-2 text-sm text-muted-foreground"
+            role="status"
+          >
+            <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden="true" />
+            {t("loading")}
+          </p>
         ) : preview.isError ? (
           <div role="alert">
             {getApiErrorMessage(preview.error)}
@@ -234,27 +265,40 @@ export function ControlAttemptDialog({
               {changed && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-amber-500 p-3"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm"
                 >
                   {t("changed")}
                   <Button
-                    onClick={() => {
-                      setKeep({});
-                      setObservedDigest(preview.data!.digest);
-                      setPage(1);
-                      void preview.refetch();
-                    }}
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || preview.isFetching}
+                    onClick={() => void refreshComparison()}
                   >
+                    <RefreshCw aria-hidden="true" />
                     {t("refresh")}
                   </Button>
                 </div>
               )}
-              <div className="flex items-center gap-2 text-sm">
-                <ArrowRightLeft className="size-4" />
-                {t("comparisonCount", { count: preview.data.total })}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-sm font-semibold">
+                  <ArrowRightLeft className="size-4 text-primary" aria-hidden="true" />
+                  {t("comparisonCount", { count: preview.data.total })}
+                </h3>
+                {!changed && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || preview.isFetching}
+                    onClick={() => void refreshComparison()}
+                  >
+                    <RefreshCw aria-hidden="true" />
+                    {t("refresh")}
+                  </Button>
+                )}
               </div>
               {preview.data.comparisons.length ? (
                 <DataTable
+                  mobileCards
                   rows={preview.data.comparisons.map((row) => ({
                     ...row,
                     _id: row.studentId,
@@ -265,18 +309,20 @@ export function ControlAttemptDialog({
                   }
                 />
               ) : (
-                <p className="text-sm text-muted-foreground">
+                <p className="flex items-center gap-3 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+                  <Inbox className="size-5 shrink-0 text-primary" aria-hidden="true" />
                   {t("noComparisons")}
                 </p>
               )}
               {preview.data.icTotal > 0 && (
                 <section className="space-y-3 rounded-xl border p-3">
                   <h3 className="flex items-center gap-2 font-semibold">
-                    <History className="size-4" />
+                    <History className="size-4 text-primary" aria-hidden="true" />
                     {t("icTitle")}
                   </h3>
                   <p className="text-xs text-muted-foreground">{t("icHelp")}</p>
                   <DataTable
+                    mobileCards
                     rows={preview.data.icSources.map((row) => ({
                       ...row,
                       _id: row.studentId,
@@ -348,6 +394,7 @@ export function ControlAttemptDialog({
                                     }
                                   }}
                                 >
+                                  <ArrowDownToLine className="size-4" aria-hidden="true" />
                                   {t(
                                     row.alreadyCarried
                                       ? "alreadyCarried"
@@ -365,8 +412,12 @@ export function ControlAttemptDialog({
               )}
               {preview.data.carriedTotal > 0 && (
                 <section className="space-y-3 rounded-xl border p-3">
-                  <h3 className="font-semibold">{t("carriedTitle")}</h3>
+                  <h3 className="flex items-center gap-2 font-semibold">
+                    <ShieldCheck className="size-4 text-primary" aria-hidden="true" />
+                    {t("carriedTitle")}
+                  </h3>
                   <DataTable
+                    mobileCards
                     rows={preview.data.carried.map((row) => ({
                       ...row,
                       _id: row.studentId,
@@ -429,31 +480,33 @@ export function ControlAttemptDialog({
                   />
                 </section>
               )}
-              <div className="flex items-center justify-between gap-2">
-                <Button
-                  variant="outline"
-                  disabled={page <= 1 || busy}
-                  onClick={() => {
-                    setObservedDigest(preview.data!.digest);
-                    setPage((value) => value - 1);
-                  }}
-                >
-                  {t("previousPage")}
-                </Button>
-                <bdi>
-                  {page} / {pages}
-                </bdi>
-                <Button
-                  variant="outline"
-                  disabled={page >= pages || busy}
-                  onClick={() => {
-                    setObservedDigest(preview.data!.digest);
-                    setPage((value) => value + 1);
-                  }}
-                >
-                  {t("nextPage")}
-                </Button>
-              </div>
+              {pages > 1 && (
+                <div className="flex items-center justify-between gap-2">
+                  <Button
+                    variant="outline"
+                    disabled={page <= 1 || busy}
+                    onClick={() => {
+                      setObservedDigest(preview.data!.digest);
+                      setPage((value) => value - 1);
+                    }}
+                  >
+                    {t("previousPage")}
+                  </Button>
+                  <bdi>
+                    {page} / {pages}
+                  </bdi>
+                  <Button
+                    variant="outline"
+                    disabled={page >= pages || busy}
+                    onClick={() => {
+                      setObservedDigest(preview.data!.digest);
+                      setPage((value) => value + 1);
+                    }}
+                  >
+                    {t("nextPage")}
+                  </Button>
+                </div>
+              )}
             </>
           )
         )}
@@ -509,6 +562,7 @@ export function ControlAttemptDialog({
                 }
               }}
             >
+              <CheckCircle2 aria-hidden="true" />
               {t("approve")}
             </Button>
           )}

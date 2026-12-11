@@ -40,6 +40,7 @@ function BankSelectionAction({ label, icon: Icon, disabled, dismiss = false, onC
 
 const importErrorsAr: Record<string, string> = {
   [QUIZ_MARKS_ERROR]: QUIZ_MARKS_ERROR_AR,
+  'Use plain text or a value in cells with Excel errors or unsaved formula results.': 'حوّل خلية خطأ Excel أو المعادلة اللي نتيجتها مش محفوظة إلى نص أو قيمة.',
   'Enter the first two options (option_a and option_b)': 'اكتب نص أول اختيارين.',
   'Place each image in a question_image or option image column': 'حط الصورة في عمود صورة السؤال أو صورة الاختيار.',
   'An option image is attached to an empty option': 'الصورة مرتبطة باختيار فاضي. اكتب نص الاختيار أو شيل الصورة.',

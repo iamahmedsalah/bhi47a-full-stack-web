@@ -240,22 +240,24 @@ export function ControlPartialOpenDialog({
                 />
               </div>
 
-              {detail.sheet.component !== "midterm" && (
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer shrink-0">
-                  <Checkbox
-                    checked={includeExcused}
-                    onCheckedChange={(v) => {
-                      setIncludeExcused(Boolean(v));
-                      setSelectedIds([]);
-                    }}
-                  />
-                  <span>
-                    {isAr
-                      ? "تضمين حالات «بعذر / غير مكتمل»"
-                      : "Include Excused / Incomplete"}
-                  </span>
-                </label>
-              )}
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                <Checkbox
+                  checked={includeExcused}
+                  onCheckedChange={(checked) => {
+                    setIncludeExcused(checked === true);
+                    setSelectedIds([]);
+                  }}
+                />
+                <span>
+                  {detail.sheet.component === "midterm"
+                    ? isAr
+                      ? "تضمين الطلاب بعذر"
+                      : "Include excused students"
+                    : isAr
+                      ? "تضمين غير المكتمل والأعذار المسجّلة سابقًا"
+                      : "Include incomplete and previously excused students"}
+                </span>
+              </label>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">

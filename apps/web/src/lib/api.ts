@@ -523,6 +523,14 @@ const ERROR_TRANSLATIONS: Record<string, { ar: string; en: string }> = {
     ar: 'تم تعديل هذه الدرجة بواسطة مستخدم آخر بالتزامن. يرجى تحديث البيانات',
     en: 'The grade was changed by someone else concurrently. Please refresh',
   },
+  SCALE_PREVIEW_STALE: {
+    ar: 'تغيّرت النتائج بعد المعاينة. افتح معاينة جديدة قبل الاعتماد.',
+    en: 'Results changed after the preview. Run a new preview before approving.',
+  },
+  SCALE_JOB_BUSY: {
+    ar: 'إعادة حساب التقديرات جارية. استأنف الدفعات بعد انتهاء العملية الحالية.',
+    en: 'Grades are being recalculated. Resume after the current batch finishes.',
+  },
   RESULT_INCOMPLETE: {
     ar: 'توجد درجات غير مرصودة. راجع الكشف قبل المتابعة.',
     en: 'Some marks are missing. Review the sheet before continuing.',
@@ -701,6 +709,10 @@ Object.assign(ERROR_TRANSLATIONS, {
   'Midterm accepts present, absent or banned only': {
     ar: 'الميدترم يقبل الحالات حاضر وغائب ومحروم فقط.',
     en: 'Midterm accepts present, absent or banned only.',
+  },
+  'Midterm accepts present, absent, banned or excused only': {
+    ar: 'الميدترم يقبل حاضر أو غائب أو محروم أو بعذر فقط.',
+    en: 'Midterm accepts present, absent, banned or excused only.',
   },
   'This state carries no mark': {
     ar: 'الحالة دي لا تقبل درجة رقمية. امسح الدرجة من الصف.',

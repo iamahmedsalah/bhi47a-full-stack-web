@@ -28,6 +28,54 @@ function localizeRegistrationStatus(value: string | undefined, isEnglish: boolea
   return value ?? '—';
 }
 
+export function RegistrationCourseOutcomes({
+  registration,
+  isEnglish,
+  showTerm = false,
+}: {
+  registration: Registration;
+  isEnglish: boolean;
+  showTerm?: boolean;
+}) {
+  if (!registration.courseOutcomes?.length) return null;
+  return (
+    <div className="space-y-1 text-sm">
+      {showTerm && (
+        <p className="font-medium">
+          {registration.academicYear} ·{" "}
+          {localizeSemester(registration.semester, isEnglish)}
+        </p>
+      )}
+      <ul className="space-y-1">
+        {registration.courseOutcomes.map((outcome) => (
+          <li
+            key={outcome.courseCode}
+            className="flex flex-wrap items-center gap-x-2"
+          >
+            <span>
+              {outcome.courseName} · <bdi>{outcome.courseCode}</bdi>
+            </span>
+            <span className="rounded-md border px-2 py-0.5 text-xs">
+              {outcome.code === "MW"
+                ? isEnglish
+                  ? "Withdrawn for military service"
+                  : "منسحب لأداء الخدمة العسكرية"
+                : outcome.code === "W"
+                  ? isEnglish
+                    ? "Withdrawn"
+                    : "منسحب"
+                  : isEnglish
+                    ? "Incomplete"
+                    : "غير مكتمل"}{" "}
+              (<bdi>{outcome.code}</bdi>)
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function RegistrationHistoryCard({ history, isEnglish, onPrintAction }: RegistrationHistoryCardProps) {
   if (history.length === 0) return null;
 
@@ -58,6 +106,7 @@ export function RegistrationHistoryCard({ history, isEnglish, onPrintAction }: R
                 {registration.courses.join(', ')} · {registration.totalCreditHours} {isEnglish ? 'hours' : 'ساعة'} ·{' '}
                 {localizeRegistrationStatus(registration.status, isEnglish)}
               </p>
+              <RegistrationCourseOutcomes registration={registration} isEnglish={isEnglish} />
             </div>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" onClick={() => onPrintAction(registration, 'view')}>

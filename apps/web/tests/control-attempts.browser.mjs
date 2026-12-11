@@ -42,6 +42,16 @@ try{
   for(const locale of ['en','ar']){
     const t=JSON.parse(await fs.readFile(path.join(web,'src/messages/'+locale+'.json'),'utf8')).controlAttempts;
     await page.goto(`http://127.0.0.1:${server.address().port}/${locale}`);
+    const comparisonGuide=page.getByRole('button',{name:t.rulesTitle,exact:true});
+    await comparisonGuide.click();
+    await page.getByRole('note').getByText(t.rulesHigher,{exact:true}).waitFor();
+    await comparisonGuide.click();
+    const carryGuide=page.getByRole('button',{name:t.icTitle,exact:true});
+    await carryGuide.click();
+    await page.getByRole('note').getByText(t.icRegister,{exact:true}).waitFor();
+    await page.getByRole('note').getByText(t.icCarry,{exact:true}).waitFor();
+    await page.getByRole('note').getByText(t.icFinish,{exact:true}).waitFor();
+    await carryGuide.click();
     const choice=page.getByRole('checkbox',{name:`260001 ${t.keepPrevious}`,exact:true});
     await choice.check();
     await page.getByRole('button',{name:t.nextPage,exact:true}).click();
@@ -68,6 +78,9 @@ try{
   await page.getByRole('button',{name:t.nextPage,exact:true}).click();
   await page.getByRole('alert').waitFor();assert.equal(await page.getByRole('button',{name:t.approve,exact:true}).isDisabled(),true);
   await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.getByRole('button',{name:t.refresh,exact:true}).count(),1);
+  const comparisonTable=page.getByRole('table').first();
+  assert.equal(await comparisonTable.evaluate(table=>table.getBoundingClientRect().width<=table.parentElement.clientWidth+1),true);
   await page.screenshot({path:path.join(output,'mobile.png'),fullPage:true});
   assert.equal(carryCount,2);assert.equal(undoCount,2);assert.deepEqual(errors,[]);
   console.log('PASS: bilingual whole-attempt choices, lower-result protection, pagination, IC carry/undo, stale source guard and mobile dialog. API persistence tested separately.');

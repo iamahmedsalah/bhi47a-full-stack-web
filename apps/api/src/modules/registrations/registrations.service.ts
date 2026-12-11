@@ -13,6 +13,7 @@ import { AdvisingPlan } from '../academic-advising/schemas/advising-plan.schema'
 import { AdvisingCase } from '../academic-advising/schemas/advising-case.schema';
 import { canFinalizeEnrollment } from '../admissions/enrollment-policy';
 import { Grade, GradeDocument } from '../grades/schemas/grade.schema';
+import { ControlReleaseStore } from '../grades/control-release.store';
 import { StudentsService } from '../students/students.service';
 import { UsersService } from '../users/users.service';
 import {
@@ -1388,19 +1389,62 @@ export class RegistrationsService {
   }
 
   async getLatestStudentRegistration(studentId: string) {
-    return this.registrationModel
+    const registration = await this.registrationModel
       .findOne({ studentId })
       .sort({ createdAt: -1 })
+      .select('+controlWithdrawals')
       .populate('approvedBy', 'name email')
       .lean();
+    if (!registration) return null;
+    return (await this.withCourseOutcomes(studentId, [registration]))[0];
   }
 
   async listStudentRegistrationHistory(studentId: string) {
-    return this.registrationModel
+    const registrations = await this.registrationModel
       .find({ studentId: new Types.ObjectId(studentId) })
       .sort({ academicYear: -1, semester: 1, createdAt: -1 })
+      .select('+controlWithdrawals')
       .populate('approvedBy', 'name email')
       .lean();
+    return this.withCourseOutcomes(studentId, registrations);
+  }
+
+  private async withCourseOutcomes<
+    T extends Pick<
+      CourseRegistration,
+      'academicYear' | 'semester' | 'courses' | 'controlWithdrawals'
+    >,
+  >(studentId: string, registrations: T[]) {
+    const published = registrations.length
+      ? await new ControlReleaseStore(this.registrationModel.db).studentMarks(
+          new Types.ObjectId(studentId),
+        )
+      : [];
+    return registrations.map(({ controlWithdrawals, ...registration }) => {
+      const registered = new Set(registration.courses.map((code) => code.toUpperCase()));
+      const outcomes = [
+        ...published
+          .filter((mark) =>
+            mark.officialResult?.letterGrade === 'IC' &&
+            mark.academicYear === registration.academicYear &&
+            mark.semester === registration.semester,
+          )
+          .map(({ courseCode, courseName }) => ({ courseCode, courseName, code: 'IC' as const })),
+        ...(controlWithdrawals ?? [])
+          .filter((request) => request.state === 'approved' &&
+            !registered.has(request.courseCode.toUpperCase()),
+          )
+          .map(({ courseCode, courseName, kind }) => ({
+            courseCode,
+            courseName,
+            code: kind === 'military' ? 'MW' as const : 'W' as const,
+          })),
+      ];
+      return {
+        ...registration,
+        courseOutcomes: [...new Map(outcomes.map((item) => [item.courseCode.toUpperCase(), item])).values()],
+      };
+    });
   }
 
   async getPrintableForm(

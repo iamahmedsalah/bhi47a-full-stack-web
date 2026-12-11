@@ -12,6 +12,8 @@ import { GradesService } from './grades.service';
 import { GradesController } from './grades.controller';
 import { HistoricalPublicationController } from './historical-publication.controller';
 import { HistoricalPublicationService } from './historical-publication.service';
+import { OfficialScaleRegradeController } from './official-scale-regrade.controller';
+import { OfficialScaleRegradeService } from './official-scale-regrade.service';
 import {
   ControlSheet,
   ControlSheetSchema,
@@ -54,10 +56,15 @@ import {
     ]),
     NotificationsModule,
   ],
-  controllers: [GradesController, HistoricalPublicationController],
+  controllers: [
+    GradesController,
+    HistoricalPublicationController,
+    OfficialScaleRegradeController,
+  ],
   providers: [
     GradesService,
     HistoricalPublicationService,
+    OfficialScaleRegradeService,
     ControlAccessService,
   ],
   exports: [GradesService],

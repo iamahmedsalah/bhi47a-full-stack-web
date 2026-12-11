@@ -24,6 +24,9 @@ import { CoursesService } from './courses.service';
 import { CacheService } from '../../core/cache/cache.service';
 import { normalizeSearchTerm } from '../../common/utils/search.util';
 import { isConsecutiveAcademicYear } from '../registrations/utils/academic-year.util';
+import { controlRegistrations } from '../registrations/utils/control-withdrawal.util';
+import type { ControlWithdrawalRequest } from '../registrations/schemas/course-registration.schema';
+import type { Grade } from '../grades/schemas/grade.schema';
 import { courseCurriculumFilter } from './utils/course-filter.util';
 import { courseForDepartment } from './utils/course-curriculum.util';
 import { isCourseOfferedForTerm } from '../registrations/utils/term-availability.util';
@@ -95,6 +98,7 @@ type RegistrationSnapshot = {
   totalCreditHours: number;
   status: string;
   lastEditedAt?: Date;
+  controlWithdrawals?: ControlWithdrawalRequest[];
 };
 const version = (registration: RegistrationSnapshot | null) =>
   createHash('sha256')
@@ -147,7 +151,9 @@ export class StudentEnrollmentService {
         studentId: new Types.ObjectId(studentId),
         ...this.term(query),
       })
-      .select('courses totalCreditHours status source lastEditedAt')
+      .select(
+        'courses totalCreditHours status source lastEditedAt +controlWithdrawals',
+      )
       .lean();
   }
   private authorize(actor: AuthenticatedUser) {
@@ -169,11 +175,14 @@ export class StudentEnrollmentService {
     if (registration && registration.status !== 'approved')
       throw new ConflictException(fault('ADMIN_ENROLLMENT_PENDING'));
   }
-  private async invalidate() {
+  private async invalidate(includeGrades = false) {
     const results = await Promise.allSettled(
-      ['courses:*', 'registrations:*', 'control:*'].map((pattern) =>
-        this.cache.delPattern(pattern),
-      ),
+      [
+        'courses:*',
+        'registrations:*',
+        'control:*',
+        ...(includeGrades ? ['grades:*'] : []),
+      ].map((pattern) => this.cache.delPattern(pattern)),
     );
     if (results.some((result) => result.status === 'rejected'))
       this.logger.warn(
@@ -226,6 +235,27 @@ export class StudentEnrollmentService {
     const byCode = new Map(
       courses.map((course) => [course.code.toUpperCase(), course]),
     );
+    const withdrawalRequests = (registration?.controlWithdrawals ?? []).filter(
+      (request) => request.state !== 'rejected',
+    );
+    const marks = withdrawalRequests.some(
+      (request) => request.state === 'pending',
+    )
+      ? await this.registrations.db
+          .db!.collection<Grade>(
+            this.registrations.db.models.Grade?.collection.name ?? 'grades',
+          )
+          .find({
+            studentId: new Types.ObjectId(studentId),
+            ...this.term(query),
+            courseId: {
+              $in: withdrawalRequests.map((request) => request.courseId),
+            },
+            examType: { $in: ['coursework', 'midterm', 'final'] },
+            cleared: { $ne: true },
+          })
+          .toArray()
+      : [];
     return {
       student,
       academicYear: query.academicYear,
@@ -233,6 +263,26 @@ export class StudentEnrollmentService {
       version: version(registration),
       status: registration?.status ?? null,
       totalCreditHours: registration?.totalCreditHours ?? 0,
+      withdrawalRequests: withdrawalRequests.map((request) => {
+        const current = marks.filter((mark) =>
+          mark.courseId.equals(request.courseId),
+        );
+        return {
+          id: request.operationId,
+          courseCode: request.courseCode,
+          courseName: request.courseName,
+          creditHours: request.creditHours,
+          state: request.state,
+          kind: request.kind ?? 'standard',
+          reason: request.reason,
+          marks: current.map((mark) => ({
+            component: mark.examType,
+            score: mark.grade,
+            status: mark.status,
+          })),
+          markVersion: withdrawalMarkVersion(current),
+        };
+      }),
       courses: codes.map((code) => {
         const course = byCode.get(code.toUpperCase());
         return course
@@ -483,6 +533,14 @@ export class StudentEnrollmentService {
       .lean();
     if (!course || !registration)
       throw new NotFoundException(fault('ADMIN_ENROLLMENT_COURSE'));
+    if (
+      registration.controlWithdrawals?.some(
+        (request) =>
+          request.courseId.toString() === dto.courseId &&
+          request.state === 'pending',
+      )
+    )
+      throw new ConflictException(fault('CONTROL_WITHDRAWAL_PENDING'));
     const remaining = registration.courses.filter(
       (code) => code.toUpperCase() !== course.code.toUpperCase(),
     );
@@ -521,4 +579,181 @@ export class StudentEnrollmentService {
     await this.invalidate();
     return { withdrawn: true };
   }
+
+  async decideWithdrawal(
+    actor: AuthenticatedUser,
+    studentId: string,
+    requestId: string,
+    dto: StudentEnrollmentTermDto & {
+      expectedVersion: string;
+      markVersion: string;
+      decision: 'approve' | 'reject';
+    },
+  ) {
+    this.authorize(actor);
+    const term = this.term(dto);
+    const id = new Types.ObjectId(studentId);
+    const connection = this.registrations.db;
+    const db = connection.db!;
+    const registrations = controlRegistrations(connection);
+    const session = await connection.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const registration = await registrations.findOne(
+          { studentId: id, ...term },
+          { session },
+        );
+        const request = registration?.controlWithdrawals?.find(
+          (item) => item.operationId === requestId,
+        );
+        if (!registration || !request)
+          throw new NotFoundException(fault('CONTROL_WITHDRAWAL_NOT_FOUND'));
+        const state = dto.decision === 'approve' ? 'approved' : 'rejected';
+        if (request.state === state) return;
+        if (request.state !== 'pending')
+          throw new ConflictException(fault('CONTROL_WITHDRAWAL_DECIDED'));
+        if (state === 'approved')
+          this.checkVersion(registration, dto.expectedVersion);
+        else if (version(registration) !== dto.expectedVersion)
+          throw new ConflictException(fault('ADMIN_ENROLLMENT_STALE'));
+        const courses = registration.courses.filter(
+          (code) => code.toUpperCase() !== request.courseCode.toUpperCase(),
+        );
+        if (
+          state === 'approved' &&
+          courses.length === registration.courses.length
+        )
+          throw new ConflictException(fault('ADMIN_ENROLLMENT_STALE'));
+        const actorId = new Types.ObjectId(actor._id);
+        const at = new Date();
+        const gradeFilter = {
+          studentId: id,
+          courseId: request.courseId,
+          ...term,
+          cleared: { $ne: true },
+        };
+        const grades = db.collection<Grade>(
+          connection.models.Grade?.collection.name ?? 'grades',
+        );
+        const componentFilter = {
+          ...gradeFilter,
+          examType: {
+            $in: ['coursework', 'midterm', 'final'] as Grade['examType'][],
+          },
+        };
+        const marks = await grades.find(componentFilter, { session }).toArray();
+        if (
+          state === 'approved' &&
+          withdrawalMarkVersion(marks) !== dto.markVersion
+        )
+          throw new ConflictException(
+            fault('CONTROL_WITHDRAWAL_MARKS_CHANGED'),
+          );
+        const decision = {
+          ...request,
+          state,
+          decidedBy: actorId,
+          decidedAt: at,
+          ...(state === 'approved'
+            ? {
+                removedMarks: marks.map((mark) => ({
+                  component: mark.examType,
+                  score: mark.grade,
+                  status: mark.status,
+                  revision: mark.rev ?? 0,
+                })),
+              }
+            : {}),
+        };
+        const saved = await registrations.updateOne(
+          {
+            _id: registration._id,
+            controlWithdrawals: {
+              $elemMatch: { operationId: requestId, state: 'pending' },
+            },
+          },
+          {
+            $set: {
+              'controlWithdrawals.$[request]': decision,
+              lastEditedBy: actorId,
+              lastEditedAt: at,
+              ...(state === 'approved'
+                ? {
+                    courses,
+                    totalCreditHours: Math.max(
+                      0,
+                      registration.totalCreditHours - request.creditHours,
+                    ),
+                  }
+                : {}),
+            },
+            $inc: { editCount: 1 },
+            ...(state === 'approved'
+              ? {
+                  $push: {
+                    administrativeChanges: {
+                      action: 'withdraw' as const,
+                      courseCode: request.courseCode,
+                      actorId,
+                      at,
+                    },
+                  },
+                }
+              : {}),
+          },
+          {
+            session,
+            arrayFilters: [
+              { 'request.operationId': requestId, 'request.state': 'pending' },
+            ],
+          },
+        );
+        if (!saved.matchedCount)
+          throw new ConflictException(fault('CONTROL_WITHDRAWAL_DECIDED'));
+        if (state === 'approved') {
+          await grades.updateMany(
+            componentFilter,
+            {
+              $set: { cleared: true, isPublished: false, updatedBy: actorId },
+              $unset: { controlApprovedRev: '' },
+              $inc: { rev: 1 },
+            },
+            { session },
+          );
+        }
+        await db
+          .collection(
+            connection.models.ControlSheet?.collection.name ?? 'control_sheets',
+          )
+          .updateMany(
+            { courseId: request.courseId, ...term },
+            { $inc: { revision: 1 } },
+            { session },
+          );
+      });
+    } finally {
+      await session.endSession();
+    }
+    await this.invalidate(true);
+    return { success: true };
+  }
+}
+
+function withdrawalMarkVersion(
+  marks: Array<Pick<Grade, 'examType' | 'rev' | 'grade' | 'status'>>,
+) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify(
+        marks
+          .map((mark) => [
+            mark.examType,
+            mark.rev ?? 0,
+            mark.grade,
+            mark.status,
+          ])
+          .sort(),
+      ),
+    )
+    .digest('hex');
 }

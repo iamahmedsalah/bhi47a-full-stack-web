@@ -28,6 +28,7 @@ import { DateTimePicker } from "@/components/ui/date-time-picker";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { GoogleSignInSettings } from "@/components/auth/google-sign-in-settings";
+import { CourseworkSettingsPanel } from "./coursework-settings-panel";
 import { getApiErrorMessage } from "@/lib/api";
 import {
   CAIRO_TIME_ZONE,
@@ -431,6 +432,7 @@ export function PortalControlsPanel({ locale }: PortalControlsPanelProps) {
             )}
 
             <GoogleSignInSettings />
+            {isAdmin && <CourseworkSettingsPanel />}
 
             {/* Admin-Only Student Login Maintenance Lock Card */}
             {isAdmin && (

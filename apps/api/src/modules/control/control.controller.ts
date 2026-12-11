@@ -72,6 +72,8 @@ import {
 } from './dto/control-partial.dto';
 import { ControlEditorCheckpointService } from './services/control-editor-checkpoint.service';
 import { ControlGradesService } from './services/control-grades.service';
+import { ControlCourseworkService } from './services/control-coursework.service';
+import { CourseworkRulesDto, CourseworkRunQueryDto } from './dto/control.dto';
 import { ControlPartialEntryService } from './services/control-partial-entry.service';
 import { ControlPetitionsService } from './services/control-petitions.service';
 import { ControlPetitionNotificationsService } from './services/control-petition-notifications.service';
@@ -104,7 +106,58 @@ export class ControlController {
     private readonly petitions: ControlPetitionsService,
     private readonly partial: ControlPartialEntryService,
     private readonly petitionNotifications: ControlPetitionNotificationsService,
+    private readonly coursework: ControlCourseworkService,
   ) {}
+
+  @Get('sheets/:id/coursework/settings')
+  courseworkSettings(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.coursework.settings(user, id);
+  }
+
+  @Get('coursework/settings')
+  @Roles('admin')
+  courseworkAdminSettings(@CurrentUser() user: AuthenticatedUser) {
+    return this.coursework.adminSettings(user);
+  }
+
+  @Put('coursework/settings')
+  @Roles('admin')
+  configureCoursework(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CourseworkRulesDto,
+  ) {
+    return this.coursework.configure(user, dto);
+  }
+
+  @Post('sheets/:id/coursework/preview')
+  previewCoursework(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.coursework.preview(user, id);
+  }
+
+  @Get('sheets/:id/coursework/runs/:runId')
+  courseworkStatus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Param('runId', ParseObjectIdPipe) runId: string,
+    @Query() query: CourseworkRunQueryDto,
+  ) {
+    return this.coursework.status(user, id, runId, query.page, query);
+  }
+
+  @Post('sheets/:id/coursework/runs/:runId/apply')
+  applyCoursework(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Param('runId', ParseObjectIdPipe) runId: string,
+  ) {
+    return this.coursework.enqueue(user, id, runId);
+  }
 
   @Get('sheets/:id/grace/status')
   getGraceStatus(
@@ -401,7 +454,12 @@ export class ControlController {
     @Param('id') id: string,
     @Body() dto: CommitImportDto,
   ) {
-    return this.workbook.commit(user, id, dto.previewId);
+    return this.workbook.commit(
+      user,
+      id,
+      dto.previewId,
+      dto.confirmWithdrawals,
+    );
   }
 
   @Get('me')

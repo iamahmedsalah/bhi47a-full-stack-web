@@ -48,6 +48,7 @@ import { getApiErrorMessage } from "@/lib/api";
 import {
   addSelectedStudentCourses,
   changeStudentEnrollment,
+  decideEnrollmentWithdrawal,
   enrollmentKeys,
   getStudentEnrollment,
   searchEnrollmentCourses,
@@ -55,12 +56,18 @@ import {
   type EnrollmentCourse,
   type EnrollmentStudent,
   type StudentEnrollmentDetail,
+  type EnrollmentWithdrawalRequest,
 } from "../student-enrollment-api";
 
 type SelectedCourse = EnrollmentCourse & { _id: string };
 type Confirmation = { expectedVersion: string } & (
   | { action: "add"; courses: SelectedCourse[] }
   | { action: "withdraw"; course: EnrollmentCourse }
+  | {
+      action: "decide";
+      request: EnrollmentWithdrawalRequest;
+      decision: "approve" | "reject";
+    }
 );
 const maxSelectedCourses = 50;
 
@@ -189,6 +196,14 @@ export function StudentCourseEnrollmentDialog({
           change.courses.map((course) => course._id),
           change.expectedVersion,
         );
+      } else if (change.action === "decide") {
+        await decideEnrollmentWithdrawal(
+          student.userId,
+          term,
+          change.request,
+          change.decision,
+          change.expectedVersion,
+        );
       } else if (change.course._id) {
         await changeStudentEnrollment(
           student.userId,
@@ -206,10 +221,14 @@ export function StudentCourseEnrollmentDialog({
               "تم سحب المادة من تسجيل الطالب",
               "Course withdrawn from the student registration",
             )
-          : text(
-              `تم تسجيل المقررات (${change.courses.length})`,
-              `Courses enrolled (${change.courses.length})`,
-            ),
+          : change.action === "decide"
+            ? change.decision === "approve"
+              ? text("تم اعتماد الانسحاب", "Withdrawal approved")
+              : text("تم رفض طلب الانسحاب", "Withdrawal request rejected")
+            : text(
+                `تم تسجيل المقررات (${change.courses.length})`,
+                `Courses enrolled (${change.courses.length})`,
+              ),
       );
       if (change.action === "add") setSelected([]);
       setError("");
@@ -221,6 +240,8 @@ export function StudentCourseEnrollmentDialog({
         }),
         client.invalidateQueries({ queryKey: ["course-enrollments-count"] }),
         client.invalidateQueries({ queryKey: ["control"] }),
+        client.invalidateQueries({ queryKey: ["registration"] }),
+        client.invalidateQueries({ queryKey: ["grades"] }),
       ]);
     },
     onError: async (cause) => {
@@ -452,6 +473,77 @@ export function StudentCourseEnrollmentDialog({
                             "This registration is pending or rejected. Resolve it on the Registration page before editing here.",
                           )}
                         </p>
+                      )}
+                      {!!detail.data.withdrawalRequests?.length && (
+                        <section
+                          className="space-y-2"
+                          aria-label={text(
+                            "طلبات الانسحاب",
+                            "Withdrawal requests",
+                          )}
+                        >
+                          <h3 className="text-sm font-bold">
+                            {text("طلبات الانسحاب", "Withdrawal requests")}
+                          </h3>
+                          {detail.data.withdrawalRequests.map((request) => (
+                            <div
+                              key={request.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-sm"
+                            >
+                              <div>
+                                {request.courseName} ·{" "}
+                                <bdi>{request.courseCode}</bdi> ·{" "}
+                                {request.creditHours}{" "}
+                                {text("ساعة معتمدة", "credit hours")}
+                                <p className="text-xs text-muted-foreground">
+                                  {request.kind === "military"
+                                    ? text("انسحاب لأداء الخدمة العسكرية (MW)", "Military withdrawal (MW)")
+                                    : text("انسحاب (W)", "Withdrawal (W)")}
+                                  {" · "}
+                                  {request.state === "approved"
+                                    ? text("معتمد", "Approved")
+                                    : text("بانتظار الاعتماد", "Awaiting approval")}
+                                </p>
+                                {request.reason && (
+                                  <p className="text-xs">{request.reason}</p>
+                                )}
+                              </div>
+                              {request.state === "pending" && (
+                                <div className="flex gap-2">
+                                  <Button
+                                    size="sm"
+                                    disabled={!editable || mutation.isPending}
+                                    onClick={() =>
+                                      setConfirmation({
+                                        action: "decide",
+                                        request,
+                                        decision: "approve",
+                                        expectedVersion: detail.data!.version,
+                                      })
+                                    }
+                                  >
+                                    {text("اعتماد", "Approve")}
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={!editable || mutation.isPending}
+                                    onClick={() =>
+                                      setConfirmation({
+                                        action: "decide",
+                                        request,
+                                        decision: "reject",
+                                        expectedVersion: detail.data!.version,
+                                      })
+                                    }
+                                  >
+                                    {text("رفض", "Reject")}
+                                  </Button>
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </section>
                       )}
                       <section
                         aria-label={text(
@@ -841,10 +933,14 @@ export function StudentCourseEnrollmentDialog({
         title={
           confirmation?.action === "withdraw"
             ? text("سحب المادة من الطالب؟", "Withdraw this course?")
-            : text(
-                `تأكيد تسجيل المقررات (${confirmation?.courses.length ?? 0})`,
-                `Confirm enrollment (${confirmation?.courses.length ?? 0} courses)`,
-              )
+            : confirmation?.action === "decide"
+              ? confirmation.decision === "approve"
+                ? text("اعتماد انسحاب الطالب؟", "Approve this withdrawal?")
+                : text("رفض طلب الانسحاب؟", "Reject this withdrawal request?")
+              : text(
+                  `تأكيد تسجيل المقررات (${confirmation?.courses.length ?? 0})`,
+                  `Confirm enrollment (${confirmation?.courses.length ?? 0} courses)`,
+                )
         }
         description={
           <>
@@ -877,6 +973,27 @@ export function StudentCourseEnrollmentDialog({
                 <br />
               </>
             )}
+            {confirmation?.action === "decide" && (
+              <>
+                {confirmation.request.courseName} ·{" "}
+                <bdi>{confirmation.request.courseCode}</bdi> ·{" "}
+                {confirmation.request.creditHours}{" "}
+                {text("ساعة معتمدة", "credit hours")}
+                <br />
+                {confirmation.decision === "approve" &&
+                  confirmation.request.marks.map((mark) => (
+                    <span className="block" key={mark.component}>
+                      {mark.component === "coursework"
+                        ? text("أعمال السنة", "Coursework")
+                        : mark.component === "midterm"
+                          ? text("الميدتيرم", "Midterm")
+                          : text("النهائي", "Final")}
+                      {" · "}
+                      {mark.status === "present" ? mark.score : "—"}
+                    </span>
+                  ))}
+              </>
+            )}
             <bdi>{academicYear}</bdi> ·{" "}
             {text("الترم المحدد أعلاه", "The semester selected above")}
             <br />
@@ -885,13 +1002,27 @@ export function StudentCourseEnrollmentDialog({
                   "سيُلغى التسجيل في هذه المادة فقط. درجات الطالب ستظل محفوظة.",
                   "Only this course registration is removed. Student grades are preserved.",
                 )
-              : text(
-                  "تُطبق قواعد التسجيل الحالية للقسم والترم والمتطلبات وحدود الساعات.",
-                  "Existing department, term, prerequisite and credit-limit rules apply.",
-                )}
+              : confirmation?.action === "decide"
+                ? confirmation.decision === "approve"
+                  ? text(
+                      "سيُسحب تسجيل المادة وساعاتها ودرجاتها المرصودة.",
+                      "The registration, credit hours, and recorded marks will be removed.",
+                    )
+                  : text(
+                      "ستعود المادة لمسار نشر النتيجة المعتاد.",
+                      "The course will return to the normal result publication flow.",
+                    )
+                : text(
+                    "تُطبق قواعد التسجيل الحالية للقسم والترم والمتطلبات وحدود الساعات.",
+                    "Existing department, term, prerequisite and credit-limit rules apply.",
+                  )}
           </>
         }
-        destructive={confirmation?.action === "withdraw"}
+        destructive={
+          confirmation?.action === "withdraw" ||
+          (confirmation?.action === "decide" &&
+            confirmation.decision === "approve")
+        }
         confirmLabel={text("تأكيد", "Confirm")}
         cancelLabel={text("إلغاء", "Cancel")}
         disabled={mutation.isPending || !detail.data}

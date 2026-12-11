@@ -3,6 +3,7 @@ import type {
   ControlSchemeComponent,
   GradeStatus,
   Semester,
+  WithdrawalKind,
 } from "@student-portal/shared";
 
 export interface ControlCapabilities {
@@ -162,6 +163,7 @@ export interface ControlSheetDetails {
     lockedByName: string | null;
   };
   course: {
+    creditHours?: number;
     id: string;
     code: string;
     name: string;
@@ -177,6 +179,8 @@ export interface ControlSheetDetails {
     passThreshold?: number;
   };
   capabilities: {
+    canPreviewCoursework?: boolean;
+    canApplyCoursework?: boolean;
     canGrace?: boolean;
     canManagePassThreshold?: boolean;
     canSubmit: boolean;
@@ -218,6 +222,76 @@ export interface ControlEntry {
   updatedAt: string | null;
 }
 
+export interface CourseworkAdminSettings {
+  enabled: boolean;
+  lowIc: boolean;
+  version: number;
+}
+
+export interface CourseworkAutomationSettings extends CourseworkAdminSettings {
+  eligible?: boolean;
+  disabledComponents?: ControlComponentKey[];
+  passPercentage?: number;
+  finalMinimumPercentage?: number;
+  midtermReviewBelow?: number;
+  lowIcRange?: [number, number];
+  activeRunId?: string;
+  previewRunId?: string;
+}
+
+interface CourseworkAdjustmentExplanation {
+  reason: string;
+  required?: number;
+  targetGrade?: string;
+  threshold?: number;
+}
+
+export interface CourseworkRun {
+  runId: string;
+  state: "preview" | "queued" | "applying" | "applied" | "stale" | "failed";
+  counts: Record<string, number>;
+  applied: number;
+  stale: number;
+  page: number;
+  pages: number;
+  total?: number;
+  filteredCount?: number;
+  totalBatches?: number;
+  settingsVersion?: number;
+  processedBatches: number;
+  staleIds: string[];
+  failure?: string;
+  rows: Array<{
+    studentId: string;
+    studentCode: string;
+    name: string;
+    nameAr?: string;
+    previous: number | null;
+    midterm?: { grade: number; status: string };
+    final?: { grade: number; status: string };
+    result: string;
+    displayStatus?: string;
+    calculation?: {
+      score: number;
+      base: number;
+      passingBoost: number;
+      upgrade: number;
+      total: number | null;
+      letterGrade: string | null;
+      gradePoints: number | null;
+      explanation?: {
+        baseSource: "midterm" | "final" | "range" | "incomplete";
+        initialTotal: number;
+        totalMaximum: number;
+        courseworkMaximum: number;
+        markStep: number;
+        boost: CourseworkAdjustmentExplanation;
+        upgrade: CourseworkAdjustmentExplanation;
+      };
+    };
+  }>;
+}
+
 export interface ControlRosterRow extends ControlEntry {
   studentCode: string;
   name: string;
@@ -227,6 +301,8 @@ export interface ControlRosterRow extends ControlEntry {
 }
 
 export interface GradeChangeInput {
+  withdrawalRequested?: boolean;
+  withdrawalKind?: WithdrawalKind;
   studentId: string;
   attendanceMark?: number;
   quizzesMark?: number;
@@ -398,6 +474,8 @@ export interface WorkbookEntry extends ControlEntry {
   } | null;
 }
 export interface WorkbookRow extends ControlRosterRow {
+  withdrawal?: "pending" | "approved";
+  withdrawalKind?: WithdrawalKind;
   tuition?: { isBlocked: boolean; status: "paid" | "unpaid" | "exempt" | null };
   components: Partial<Record<ControlComponentKey, WorkbookEntry>>;
   result: { total: number | null; totalMax: number; complete: boolean };
@@ -412,6 +490,7 @@ export interface ControlWorkbook {
   rows: WorkbookRow[];
 }
 export interface ControlImportPreview {
+  withdrawalCount?: number;
   rowRevalidation?: boolean;
   provenance?: ControlImportProvenance;
   rules?: { component: ControlComponentKey; max: number; step: number };
@@ -430,6 +509,13 @@ export interface ControlImportPreview {
     name: string;
     nameAr: string;
     examStatus?: string;
+    withdrawal?: {
+      kind?: WithdrawalKind;
+      creditHours: number;
+      coursework: number | null;
+      midterm: number | null;
+      final: number | null;
+    };
     beforeStatus?: string | null;
     before: number | null;
     after: string | number | null;

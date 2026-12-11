@@ -10,6 +10,8 @@ import {
   CONTROL_COMPONENT_KEYS,
   CONTROL_ENABLED_COMPONENT_KEYS,
   DEFAULT_CONTROL_COMPONENTS,
+  CONTROL_COURSEWORK_MAX,
+  resolveControlComponents,
   type ControlComponentKey,
   type ControlSchemeComponent,
 } from '@student-portal/shared';
@@ -62,32 +64,14 @@ export class GradingSchemeService {
       } as QueryFilter<GradingSchemeDocument>)
       .session(session ?? null)
       .lean();
-    const byKey = new Map((stored?.components ?? []).map((c) => [c.key, c]));
-    const components = DEFAULT_CONTROL_COMPONENTS.map((def) => {
-      const saved = byKey.get(def.key);
-      return {
-        ...def,
-        ...(saved
-          ? {
-              max: def.key === 'coursework' ? 20 : saved.max,
-              step:
-                def.key === 'coursework' && saved.step > 20
-                  ? def.step
-                  : saved.step,
-              enabled:
-                saved.enabled &&
-                CONTROL_ENABLED_COMPONENT_KEYS.includes(def.key),
-            }
-          : {}),
-      } satisfies ControlSchemeComponent;
-    });
+    const components = resolveControlComponents(stored?.components);
     return {
       courseId,
       academicYear,
       semester,
       version: stored?.version ?? 0,
       courseworkAttendanceMax: stored?.courseworkAttendanceMax ?? 5,
-      courseworkQuizzesMax: 20 - (stored?.courseworkAttendanceMax ?? 5),
+      courseworkQuizzesMax: CONTROL_COURSEWORK_MAX - (stored?.courseworkAttendanceMax ?? 5),
       frozenAt: stored?.frozenAt ?? null,
       components,
     };
@@ -113,7 +97,7 @@ export class GradingSchemeService {
       const byKey = new Map<ControlComponentKey, number>();
       for (const comp of scheme.components ?? []) {
         if (typeof comp.max === 'number' && Number.isFinite(comp.max)) {
-          byKey.set(comp.key, comp.key === 'coursework' ? 20 : comp.max);
+          byKey.set(comp.key, comp.key === 'coursework' ? CONTROL_COURSEWORK_MAX : comp.max);
         }
       }
       result.set(String(scheme.courseId), byKey);
@@ -229,8 +213,8 @@ export class GradingSchemeService {
           `Component ${input.key} is not available yet`,
         );
       }
-      if (input.key === 'coursework' && input.max !== 20)
-        throw new BadRequestException('Coursework maximum must be 20');
+      if (input.key === 'coursework' && input.max !== CONTROL_COURSEWORK_MAX)
+        throw new BadRequestException(`Coursework maximum must be ${CONTROL_COURSEWORK_MAX}`);
       if (input.step > input.max) {
         throw new BadRequestException('Step cannot exceed the maximum mark');
       }
@@ -362,7 +346,7 @@ export class GradingSchemeService {
               courseworkAttendanceMax:
                 dto.courseworkAttendanceMax ?? before.courseworkAttendanceMax,
               courseworkQuizzesMax:
-                20 -
+                CONTROL_COURSEWORK_MAX -
                 (dto.courseworkAttendanceMax ?? before.courseworkAttendanceMax),
               components: next.map(({ key, max, step, enabled }) => ({
                 key,
@@ -390,7 +374,7 @@ export class GradingSchemeService {
       courseworkAttendanceMax:
         dto.courseworkAttendanceMax ?? before.courseworkAttendanceMax,
       courseworkQuizzesMax:
-        20 - (dto.courseworkAttendanceMax ?? before.courseworkAttendanceMax),
+        CONTROL_COURSEWORK_MAX - (dto.courseworkAttendanceMax ?? before.courseworkAttendanceMax),
     };
   }
 }

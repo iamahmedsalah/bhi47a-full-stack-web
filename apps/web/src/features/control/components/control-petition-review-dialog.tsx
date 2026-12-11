@@ -54,6 +54,7 @@ const COMPONENT_LABELS: Record<
 };
 
 const STATUS_LABELS: Record<GradeStatus, { ar: string; en: string }> = {
+  withdrawn: { ar: "منسحب", en: "Withdrawn" },
   present: { ar: "حاضر", en: "Present" },
   absent: { ar: "غائب", en: "Absent" },
   excused: { ar: "بعذر", en: "Excused" },

@@ -44,10 +44,16 @@ import { GradingSchemeService } from './grading-scheme.service';
 
 const SCORELESS = CONTROL_SCORELESS_STATES as readonly string[];
 
-function canReenterStatus(status: string, includeExcused: boolean) {
+function canReenterStatus(
+  status: string,
+  component: string,
+  includeExcused: boolean,
+) {
   return (
     status === 'absent' ||
-    (includeExcused && CONTROL_PARTIAL_REENTRY_STATUSES.includes(status))
+    (includeExcused &&
+      CONTROL_PARTIAL_REENTRY_STATUSES.includes(status) &&
+      (status !== 'incomplete' || component !== 'midterm'))
   );
 }
 
@@ -181,7 +187,6 @@ export class ControlPartialEntryService {
       profiles.map((p) => [String(p.userId), p]),
     );
 
-    const allowExcusedStates = includeExcused && sheet.component !== 'midterm';
     const candidates: PartialCandidate[] = [];
 
     for (const u of users) {
@@ -193,7 +198,7 @@ export class ControlPartialEntryService {
       } else if (grade.status === 'absent') {
         reasonKind = 'absent';
       } else if (
-        allowExcusedStates &&
+        canReenterStatus(grade.status, sheet.component, includeExcused) &&
         (grade.status === 'excused' || grade.status === 'incomplete')
       ) {
         reasonKind = grade.status;
@@ -307,8 +312,7 @@ export class ControlPartialEntryService {
           existingGrades.map((g) => [String(g.studentId), g]),
         );
 
-        const allowExcused =
-          Boolean(dto.includeExcused) && sheet.component !== 'midterm';
+        const allowExcused = Boolean(dto.includeExcused);
 
         for (const sid of uniqueStudentIds) {
           const student = studentById.get(sid);
@@ -326,7 +330,10 @@ export class ControlPartialEntryService {
             );
           }
           const existing = gradeByStudent.get(sid);
-          if (existing && !canReenterStatus(existing.status, allowExcused)) {
+          if (
+            existing &&
+            !canReenterStatus(existing.status, sheet.component, allowExcused)
+          ) {
             throw new ConflictException(
               `الطالب ${student.studentCode ?? student.name} لديه درجة/حالة مرصودة ومعتمدة بالفعل ولا يمكن تعديلها عبر الرصد الجزئي`,
             );
@@ -336,7 +343,10 @@ export class ControlPartialEntryService {
         const deferredStudentIds = [...heldSet]
           .filter((id) => {
             const existing = gradeByStudent.get(id);
-            return !existing || canReenterStatus(existing.status, allowExcused);
+            return (
+              !existing ||
+              canReenterStatus(existing.status, sheet.component, allowExcused)
+            );
           })
           .sort();
         const sanitizedStudentReasons: Record<string, string> = {};
@@ -511,7 +521,11 @@ export class ControlPartialEntryService {
       existingMarks
         .filter(
           ({ status }) =>
-            !canReenterStatus(status, cycle.includeExcused === true),
+            !canReenterStatus(
+              status,
+              sheet.component,
+              cycle.includeExcused === true,
+            ),
         )
         .map(({ studentId }) => String(studentId)),
     );

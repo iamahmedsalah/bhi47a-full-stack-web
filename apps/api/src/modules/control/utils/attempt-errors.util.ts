@@ -1,7 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 
 export const IC_CARRIED_LOCKED_MESSAGE =
-  'IC contributions are read-only; enter the summer final only / درجات الميدترم وأعمال السنة المنقولة من IC للقراءة فقط؛ أدخل النهائي الصيفي فقط';
+  'IC contributions are read-only; enter the final only / درجات الميدترم وأعمال السنة المنقولة من IC للقراءة فقط؛ أدخل النهائي فقط';
 
 const messages: Record<string, string> = {
   ATTEMPT_SCOPE_TOO_LARGE:
@@ -10,8 +10,8 @@ const messages: Record<string, string> = {
     'Comparison changed; refresh and review again / تغيرت المقارنة؛ حدّث المعاينة وراجعها من جديد',
   HISTORICAL_ATTEMPT_INCOMPLETE:
     'Complete or classify previous exam components before comparing / استكمل أو صنّف مكونات النتيجة القديمة قبل المقارنة؛ لا نعتبر درجة النهائي وحدها مجموع المقرر',
-  IC_SUMMER_ONLY:
-    'IC continuation is available in the summer term / استكمال نهائي IC متاح في الفصل الصيفي فقط',
+  IC_FINAL_ONLY:
+    'IC continuation is available on the final sheet / استكمال IC متاح من شيت النهائي',
   IC_SOURCE_CHANGED:
     'IC source is missing or changed; refresh the comparison / مصدر IC غير متاح أو تغير؛ حدّث المقارنة',
   IC_TARGET_ALREADY_ENTERED:

@@ -163,6 +163,14 @@ function build(component: 'midterm' | 'coursework' | 'final' = 'midterm') {
       .mockResolvedValue({ results: [], summary: { ok: 1 } }),
   };
   const grades = {
+    db: {
+      models: {},
+      db: {
+        collection: () => ({
+          find: () => ({ toArray: () => Promise.resolve([]) }),
+        }),
+      },
+    },
     find: () => chain([doc]),
     updateMany: jest.fn().mockResolvedValue({}),
   };
@@ -614,6 +622,19 @@ describe('Control workbook import and review', () => {
     expect(preview.changes[0]).toMatchObject({ score: null, status: 'absent' });
   });
 
+  it('previews an excused midterm from Excel with an empty mark', async () => {
+    const ctx = build();
+    ctx.access.getCapabilities = () => ({ canManageStates: true });
+    const preview = await ctx.service.preview(ctx.user, ctx.sheetId, [
+      { ...ctx.row, score: '', status: 'بعذر' },
+    ]);
+    expect(preview.errors).toEqual([]);
+    expect(preview.changes[0]).toMatchObject({
+      score: null,
+      status: 'excused',
+    });
+  });
+
   it('exports a compact entry sheet with hidden revision metadata and separate context', async () => {
     const ctx = build();
     const book = new ExcelJS.Workbook();
@@ -864,7 +885,7 @@ describe('Control workbook import and review', () => {
     ]);
     expect(result.valid).toBe(0);
   });
-  it.each(['banned', 'incomplete', 'excused', 'withheld'] as const)(
+  it.each(['banned', 'incomplete', 'withheld'] as const)(
     'previews %s imports with an optional reason',
     async (status) => {
       const ctx = build('final');
@@ -877,6 +898,34 @@ describe('Control workbook import and review', () => {
       expect(result.changes[0].reason).toBeUndefined();
     },
   );
+  it.each([
+    ['PM', 'standard'],
+    ['W', 'standard'],
+    ['MW', 'military'],
+    ['منسحب لأداء الخدمة العسكرية', 'military'],
+  ])('previews scoreless %s as a final withdrawal request', async (status, withdrawalKind) => {
+    const ctx = build('final');
+    ctx.access.getCapabilities = () => ({ canManageStates: true });
+    const preview = await ctx.service.preview(ctx.user, ctx.sheetId, [
+      { ...ctx.row, status, score: '' },
+    ]);
+    expect(preview).toMatchObject({
+      valid: 1,
+      withdrawalCount: 1,
+      changes: [{ studentId: ctx.row.studentId, withdrawalRequested: true, withdrawalKind }],
+    });
+  });
+  it('rejects new excused entries in the final', async () => {
+    const ctx = build('final');
+    ctx.access.getCapabilities = () => ({ canManageStates: true });
+    const rejected = await ctx.service.preview(ctx.user, ctx.sheetId, [
+      { ...ctx.row, status: 'excused', score: '' },
+    ]);
+    expect(rejected).toMatchObject({
+      valid: 0,
+      errors: [expect.stringContaining('withdrawal request')],
+    });
+  });
   it.each(['midterm', 'final'] as const)(
     'round trips a banned %s XLSX status without a reason',
     async (component) => {

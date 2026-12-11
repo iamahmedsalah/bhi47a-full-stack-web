@@ -54,6 +54,7 @@ import { RecalculateLevelsModal } from "@/features/grades/components/recalculate
 import { AuditWarningsModal } from "@/features/grades/components/audit-warnings-modal";
 import { GradesPublishingModal } from "@/features/grades/components/grades-publishing-modal";
 import { HistoricalPublicationModal } from "@/features/grades/components/historical-publication-modal";
+import { OfficialScaleRegradeDialog } from "@/features/grades/components/official-scale-regrade-dialog";
 import { getGradeAccess } from "@/features/grades/access";
 import { calculateGradeScale, PERMISSIONS, STUDENT_READ_PERMISSIONS } from "@student-portal/shared";
 
@@ -115,6 +116,7 @@ function GradesPageContent() {
   const [isAuditWarningsOpen, setIsAuditWarningsOpen] = useState(false);
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
   const [isHistoricalPublishOpen, setIsHistoricalPublishOpen] = useState(false);
+  const [isScaleRegradeOpen, setIsScaleRegradeOpen] = useState(false);
   const [gradeDraft, setGradeDraft] = useState<GradeItem | "new" | null>(null);
   const [gradeToRemove, setGradeToRemove] = useState<GradeItem | null>(null);
   const [savingGrade, setSavingGrade] = useState(false);
@@ -521,6 +523,12 @@ function GradesPageContent() {
           className: "border-sky-500/30 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20",
           onSelect: () => setIsRecalculateOpen(true),
         },
+        isAdmin && {
+          id: "regrade-official-scale",
+          label: isAr ? "إعادة حساب التقديرات الرسمية" : "Recalculate official grades",
+          icon: <Award />,
+          onSelect: () => setIsScaleRegradeOpen(true),
+        },
         access.academicProgress && {
           id: "audit",
           label: isAr ? "تدقيق إنذارات الـ CGPA" : "Audit CGPA Warnings",
@@ -538,6 +546,13 @@ function GradesPageContent() {
         />
       )}
       {access.publish && <ControlReleasePanel locale={locale} />}
+      {isAdmin && isScaleRegradeOpen && (
+        <OfficialScaleRegradeDialog
+          isAr={isAr}
+          onClose={() => setIsScaleRegradeOpen(false)}
+          onCompleted={() => void queryClient.invalidateQueries()}
+        />
+      )}
       {access.read && (
         <>
           <HelpNote

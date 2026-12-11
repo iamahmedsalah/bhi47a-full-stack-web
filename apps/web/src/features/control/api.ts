@@ -5,9 +5,13 @@ import type { AxiosProgressEvent } from "axios";
 import type {
   ControlComponentKey,
   ControlSchemeComponent,
+  GradeStatus,
   Semester,
 } from "@student-portal/shared";
 import type {
+  CourseworkAdminSettings,
+  CourseworkAutomationSettings,
+  CourseworkRun,
   ApplyChangesResponse,
   ControlAuditRow,
   ControlBulkLockResult,
@@ -28,7 +32,38 @@ import type {
   GradeChangeInput,
   ResolvedGradingScheme,
 } from "./types";
-import type { GradeStatus } from "@student-portal/shared";
+
+const courseworkEndpoint = (sheetId: string) => `/admin/control/sheets/${sheetId}/coursework`;
+const courseworkSettingsEndpoint = "/admin/control/coursework/settings";
+
+export async function getCourseworkAdminSettings() {
+  return (await api.get<CourseworkAdminSettings>(courseworkSettingsEndpoint)).data;
+}
+
+export async function configureCoursework(settings: CourseworkAdminSettings) {
+  return (await api.put<CourseworkAdminSettings>(courseworkSettingsEndpoint, settings)).data;
+}
+
+export async function getCourseworkSettings(sheetId: string) {
+  return (await api.get<CourseworkAutomationSettings>(`${courseworkEndpoint(sheetId)}/settings`)).data;
+}
+
+export async function previewCoursework(sheetId: string) {
+  return (await api.post<CourseworkRun>(`${courseworkEndpoint(sheetId)}/preview`)).data;
+}
+
+export async function getCourseworkRun(
+  sheetId: string,
+  runId: string,
+  params: { page: number; search?: string; status?: string },
+  signal?: AbortSignal,
+) {
+  return (await api.get<CourseworkRun>(`${courseworkEndpoint(sheetId)}/runs/${runId}`, { params, signal })).data;
+}
+
+export async function applyCoursework(sheetId: string, runId: string) {
+  return (await api.post<CourseworkRun>(`${courseworkEndpoint(sheetId)}/runs/${runId}/apply`)).data;
+}
 
 export interface PetitionNotice {
   petitionId: string;
@@ -703,10 +738,14 @@ export async function previewControlRows(
   );
   return res.data;
 }
-export async function commitControlImport(sheetId: string, previewId: string) {
+export async function commitControlImport(
+  sheetId: string,
+  previewId: string,
+  confirmWithdrawals = false,
+) {
   const res = await api.post<ApplyChangesResponse>(
     `/admin/control/sheets/${sheetId}/import/commit`,
-    { previewId },
+    { previewId, confirmWithdrawals },
   );
   return res.data;
 }

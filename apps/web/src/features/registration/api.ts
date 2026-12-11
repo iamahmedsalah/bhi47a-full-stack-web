@@ -50,10 +50,15 @@ export interface Registration {
   _id: string;
   courses: string[];
   totalCreditHours: number;
+  courseOutcomes?: Array<{
+    courseCode: string;
+    courseName: string;
+    code: "IC" | "W" | "MW";
+  }>;
   source: string;
   status: string;
   academicYear?: string;
-  semester?: 'first' | 'second' | 'summer';
+  semester?: "first" | "second" | "summer";
   approvedBy?: { name?: string; email?: string };
 }
 

@@ -28,12 +28,14 @@ export interface ControlSchemeComponent {
   enabled: boolean;
 }
 
+export const CONTROL_COURSEWORK_MAX = 20;
+
 export const DEFAULT_CONTROL_COMPONENTS: readonly ControlSchemeComponent[] = [
   {
     key: 'coursework',
     nameAr: 'أعمال السنة',
     nameEn: 'Coursework',
-    max: 20,
+    max: CONTROL_COURSEWORK_MAX,
     step: 1,
     enabled: true,
   },
@@ -55,7 +57,27 @@ export const DEFAULT_CONTROL_COMPONENTS: readonly ControlSchemeComponent[] = [
   },
 ];
 
-export const CONTROL_MIDTERM_STATES = ['present', 'absent', 'banned'] as const;
+export function resolveControlComponents(stored: readonly ControlSchemeComponent[] = []): ControlSchemeComponent[] {
+  const byKey = new Map(stored.map((component) => [component.key, component]));
+  return DEFAULT_CONTROL_COMPONENTS.map((defaults) => {
+    const saved = byKey.get(defaults.key);
+    if (!saved) return { ...defaults };
+    const coursework = defaults.key === 'coursework';
+    return {
+      ...defaults,
+      max: coursework ? CONTROL_COURSEWORK_MAX : saved.max,
+      step: coursework && saved.step > CONTROL_COURSEWORK_MAX ? defaults.step : saved.step,
+      enabled: saved.enabled && CONTROL_ENABLED_COMPONENT_KEYS.includes(defaults.key),
+    };
+  });
+}
+
+export const CONTROL_MIDTERM_STATES = [
+  'present',
+  'absent',
+  'banned',
+  'excused',
+] as const;
 
 /** Grade states that only users holding `control.states.manage` may set. */
 export const CONTROL_RESTRICTED_STATES = [

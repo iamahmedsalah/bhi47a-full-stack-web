@@ -1,5 +1,6 @@
 import { attemptConflict } from './utils/attempt-errors.util';
 import { getCancelledControlStudents } from './utils/control-roster.util';
+import { courseWithdrawalRequests } from '../registrations/utils/control-withdrawal.util';
 import { ConflictException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Types } from 'mongoose';
@@ -84,7 +85,19 @@ export class ControlAttemptStore {
       registered,
       session,
     );
-    const ids = registered.filter((id) => !cancelled.has(String(id)));
+    const pending = await courseWithdrawalRequests(
+      this.connection,
+      scope,
+      session,
+    );
+    const deferred = new Set(
+      pending
+        .filter((request) => request.state === 'pending')
+        .map((request) => String(request.studentId)),
+    );
+    const ids = registered.filter(
+      (id) => !cancelled.has(String(id)) && !deferred.has(String(id)),
+    );
     const marks = ids.length
       ? await this.collection('Grade', 'grades')
           .find(
@@ -175,6 +188,7 @@ export class ControlAttemptStore {
         for await (const release of releases) {
           if (attemptOrder(release.scope) >= attemptOrder(scope)) continue;
           for (const mark of release.marks) {
+            if (mark.status === 'withdrawn') continue;
             previousMarks.set(markKey(mark), mark);
             if (previousMarks.size > 100000)
               throw attemptConflict('ATTEMPT_SCOPE_TOO_LARGE');

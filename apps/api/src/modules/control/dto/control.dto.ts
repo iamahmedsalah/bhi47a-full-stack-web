@@ -25,11 +25,13 @@ import {
   CONTROL_COMPONENT_KEYS,
   COURSE_LEVEL_VALUES,
   GRADE_STATUS_VALUES,
+  WITHDRAWAL_KINDS,
   SEMESTER_VALUES,
   type ControlComponentKey,
   type CourseLevel,
   type GradeStatus,
   type Semester,
+  type WithdrawalKind,
 } from '@student-portal/shared';
 
 /** Accepts `2026/2027` and stores the canonical `2026-2027`. */
@@ -106,6 +108,14 @@ export class OpenSheetDto extends ControlTermQueryDto {
 }
 
 export class GradeChangeDto {
+  @IsOptional()
+  @IsBoolean()
+  withdrawalRequested?: boolean;
+
+  @IsOptional()
+  @IsIn(WITHDRAWAL_KINDS)
+  withdrawalKind?: WithdrawalKind;
+
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
@@ -409,8 +419,54 @@ export class ImportRowsDto {
 }
 
 export class CommitImportDto {
+  @IsOptional()
+  @IsBoolean()
+  confirmWithdrawals?: boolean;
+
   @IsMongoId()
   previewId!: string;
+}
+
+export class CourseworkRulesDto {
+  @IsBoolean()
+  enabled!: boolean;
+
+  @IsBoolean()
+  lowIc!: boolean;
+
+  @IsInt()
+  @Min(0)
+  version!: number;
+}
+
+export class CourseworkRunQueryDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000)
+  page = 0;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+
+  @IsOptional()
+  @IsIn([
+    'change',
+    'saved',
+    'stale',
+    'unchanged',
+    'protected',
+    'withdrawal',
+    'ineligible',
+    'unentered',
+    'invalid_source',
+    'ic_review',
+    'special_state',
+    'scheme',
+  ])
+  status?: string;
 }
 
 export class ExportControlDto {

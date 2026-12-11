@@ -10,6 +10,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { createHash, randomUUID } from 'node:crypto';
+import { courseWithdrawalRequests } from '../../registrations/utils/control-withdrawal.util';
 import ExcelJS from 'exceljs';
 import {
   CONTROL_COMPONENT_KEYS,
@@ -90,6 +91,8 @@ const STATUS_ARABIC_LABELS: Record<string, string> = {
   banned: 'محروم',
   withheld: 'محجوبة',
   incomplete: 'غير مكتمل',
+  withdrawn: 'منسحب',
+  military_withdrawal: 'منسحب لأداء الخدمة العسكرية',
 };
 
 const STATUS_INPUT_MAP: Record<string, string> = {
@@ -108,7 +111,23 @@ const STATUS_INPUT_MAP: Record<string, string> = {
   محجوب: 'withheld',
   incomplete: 'incomplete',
   'غير مكتمل': 'incomplete',
+  pm: 'withdrawn',
+  w: 'withdrawn',
+  mw: 'military_withdrawal',
+  withdrawn: 'withdrawn',
+  منسحب: 'withdrawn',
+  military_withdrawal: 'military_withdrawal',
+  'military withdrawal': 'military_withdrawal',
+  'withdrawn for military service': 'military_withdrawal',
+  'منسحب لأداء الخدمة العسكرية': 'military_withdrawal',
+  'منسحب لاداء الخدمة العسكرية': 'military_withdrawal',
 };
+
+const FINAL_ENTRY_STATES = [
+  ...GRADE_STATUS_VALUES.filter((status) => status !== 'excused'),
+  'withdrawn',
+  'military_withdrawal',
+];
 
 function normalizeStatusInput(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -190,9 +209,10 @@ export class ControlWorkbookService {
           courseId: sheet.courseId,
           academicYear: sheet.academicYear,
           semester: sheet.semester,
-          examType: forImport
-            ? sheet.component
-            : { $in: CONTROL_COMPONENT_KEYS },
+          examType:
+            forImport && sheet.component !== 'final'
+              ? sheet.component
+              : { $in: CONTROL_COMPONENT_KEYS },
         })
         .select(
           'studentId examType grade status rev controlApprovedRev cleared isPublished updatedAt attendanceMark quizzesMark carriedFrom grace' +
@@ -389,7 +409,11 @@ export class ControlWorkbookService {
         ...(numericOnly
           ? [entry?.rev ?? 0]
           : [
-              entry?.status ? STATUS_ARABIC_LABELS[entry.status] : '',
+              component === 'final' && row.withdrawal === 'approved'
+                ? STATUS_ARABIC_LABELS[row.withdrawalKind === 'military' ? 'military_withdrawal' : 'withdrawn']
+                : entry?.status
+                  ? STATUS_ARABIC_LABELS[entry.status]
+                  : '',
               '',
               '',
               entry?.rev ?? 0,
@@ -441,9 +465,7 @@ export class ControlWorkbookService {
       };
       if (!numericOnly) {
         const states =
-          component === 'midterm'
-            ? CONTROL_MIDTERM_STATES
-            : GRADE_STATUS_VALUES;
+          component === 'midterm' ? CONTROL_MIDTERM_STATES : FINAL_ENTRY_STATES;
         const allowed = caps.canManageStates
           ? states
           : states.filter(
@@ -738,6 +760,8 @@ export class ControlWorkbookService {
           .findById(resolvedSheetId)
           .session(session)
           .lean();
+        if (sheet?.courseworkRunId)
+          throw new ConflictException('COURSEWORK_RUN_ACTIVE');
         if (mode !== 'single' && sheet?.workflowState === 'APPROVED')
           throw new ConflictException('ALREADY_APPROVED');
         if (!sheet || (sheet.revision ?? 0) !== dto.expectedRevision)
@@ -821,9 +845,24 @@ export class ControlWorkbookService {
         )!;
         if (mode !== 'single' && !component?.enabled)
           throw new ConflictException('COMPONENT_DISABLED');
-        const rosterDocs = docs.filter((d) => roster.has(String(d.studentId)));
+        const withdrawals =
+          sheet.component === 'final'
+            ? await courseWithdrawalRequests(this.grades.db, sheet, session)
+            : [];
+        const pending = new Set(
+          withdrawals
+            .filter((request) => request.state === 'pending')
+            .map((request) => String(request.studentId)),
+        );
+        const rosterDocs = docs.filter(
+          (d) =>
+            roster.has(String(d.studentId)) &&
+            !pending.has(String(d.studentId)),
+        );
         const enteredIds = new Set(rosterDocs.map((d) => String(d.studentId)));
-        const missingIds = [...roster].filter((id) => !enteredIds.has(id));
+        const missingIds = [...roster].filter(
+          (id) => !enteredIds.has(id) && !pending.has(id),
+        );
         // A financial hold is not an exam status or a zero mark. Only missing
         // exam entries may be deferred; existing marks still need validation.
         const heldProfiles =
@@ -847,6 +886,7 @@ export class ControlWorkbookService {
           .update(
             JSON.stringify({
               roster: [...roster].sort(),
+              pending: [...pending].sort(),
               scheme,
               tuitionDeferredStudentIds,
               marks: rosterDocs.map((d) => [
@@ -875,11 +915,14 @@ export class ControlWorkbookService {
             rosterSize: roster.size,
             enteredCount: enteredIds.size,
             missingCount,
-            deferredCount: deferredIds.size,
+            deferredCount: deferredIds.size + pending.size,
             invalidCount: invalidRosterDocs.length,
             excludedCount: docs.length - rosterDocs.length,
           };
-          if (!roster.size)
+          if (
+            !roster.size &&
+            !withdrawals.some((request) => request.state === 'approved')
+          )
             throw new ReviewReadinessConflict(
               'CONTROL_EMPTY_ROSTER',
               reviewSummary,
@@ -1106,9 +1149,12 @@ export class ControlWorkbookService {
         (!active?.status || active.status === 'present')
       )
         continue;
-      const localizedStatus = active?.status
-        ? (STATUS_ARABIC_LABELS[active.status] ?? active.status)
-        : '';
+      const localizedStatus =
+        row.withdrawal === 'approved'
+          ? STATUS_ARABIC_LABELS[row.withdrawalKind === 'military' ? 'military_withdrawal' : 'withdrawn']
+          : active?.status
+            ? (STATUS_ARABIC_LABELS[active.status] ?? active.status)
+            : '';
       page.addRow([
         row.studentCode,
         row.nameAr || row.name,
@@ -1226,7 +1272,7 @@ export class ControlWorkbookService {
         type: 'list',
         allowBlank: true,
         formulae: [
-          `"${(details.sheet.component === 'midterm' ? CONTROL_MIDTERM_STATES.map((state) => STATUS_ARABIC_LABELS[state]) : Object.values(STATUS_ARABIC_LABELS)).join(',')}"`,
+          `"${(details.sheet.component === 'midterm' ? CONTROL_MIDTERM_STATES : FINAL_ENTRY_STATES).map((state) => STATUS_ARABIC_LABELS[state]).join(',')}"`,
         ],
       };
       for (const column of [3, 4, 8]) {
@@ -1294,13 +1340,13 @@ export class ControlWorkbookService {
       ],
       [
         '3. حالة الطالب (status)',
-        'يمكنك كتابة الحالة باللغة العربية أو الإنجليزية: حاضر (present)، غائب (absent)، بعذر (excused)، محروم (banned)، محجوبة (withheld)، غير مكتمل (incomplete).',
-        'You may enter status in Arabic or English: حاضر / present, غائب / absent, بعذر / excused, محروم / banned, محجوبة / withheld, غير مكتمل / incomplete.',
+        'استخدم الحالات الموجودة في القائمة. اختر «بعذر» للميدترم، و«منسحب» (W) أو «منسحب لأداء الخدمة العسكرية» (MW) للنهائي.',
+        'Use the listed statuses. Select Excused for midterm or Withdrawn (W) or Military withdrawal (MW) for final.',
       ],
       [
         '4. الحالات الخاصة والسبب (reason)',
-        'للغياب أو الحرمان: اترك الدرجة فارغة أو اكتب صفرًا. لبعذر أو غير مكتمل: اتركها فارغة. السبب اختياري للحالات الخاصة والأعذار؛ تظل صلاحية إدارة الحالات مطلوبة. الصفوف غير المعدلة تُتخطى تلقائيًا. الحرمان في النهائي = FX، وغير المكتمل = IC، والرسوب = F؛ تظل درجات الميدتيرم وأعمال السنة محفوظة.',
-        'For absent/banned, leave score empty or enter 0. Excused/incomplete require an empty score. Reasons are optional for special statuses; state-management permission is still required. Unchanged rows are skipped. A banned final is FX, incomplete is IC and failure is F; midterm/coursework contributions are preserved.',
+        'للغياب أو الحرمان اترك الدرجة فارغة أو اكتب صفرًا. اتركها فارغة لحالات بعذر وغير مكتمل وطلب الانسحاب. طلب الانسحاب يحتاج تأكيد الاستيراد واعتماد مسؤول التسجيل.',
+        'For absent or banned, leave the mark empty or enter 0. Leave it blank for excused, incomplete, or withdrawal requests. Withdrawal requests need import confirmation and registration approval.',
       ],
       [
         '5. رقم المراجعة (expectedRev)',
@@ -1604,9 +1650,11 @@ export class ControlWorkbookService {
         const contextual = contextCell.text.trim();
         const score =
           typeof values.score === 'string' ? values.score.trim() : '';
-        const scorelessStatus = (
-          CONTROL_SCORELESS_STATES as readonly string[]
-        ).includes(normalizeStatusInput(values.status));
+        const status = normalizeStatusInput(values.status);
+        const scorelessStatus =
+          status === 'withdrawn' ||
+          status === 'military_withdrawal' ||
+          (CONTROL_SCORELESS_STATES as readonly string[]).includes(status);
         if (contextual && !score && !scorelessStatus) values.score = contextual;
         else if (contextual && score) {
           const left = parseMarkInput(score);
@@ -1807,12 +1855,9 @@ export class ControlWorkbookService {
         errors.push(issue);
         errorByRow.set(index, issue);
       };
-      if (
-        !student ||
-        student.notRegistered ||
-        !rawCode ||
-        student.studentCode !== rawCode
-      ) {
+      const normalizedStatus = normalizeStatusInput(row.status);
+      const importedScore = parseMarkInput(row.score);
+      if (!student || !rawCode || student.studentCode !== rawCode) {
         fail('Student identity/registration mismatch');
         continue;
       }
@@ -1821,12 +1866,23 @@ export class ControlWorkbookService {
         continue;
       }
       seen.add(id);
+      if (student.notRegistered) {
+        if (
+          student.withdrawal === 'approved' &&
+          normalizedStatus === (student.withdrawalKind === 'military' ? 'military_withdrawal' : 'withdrawn') &&
+          importedScore.ok &&
+          importedScore.value === null
+        )
+          continue;
+        fail('Student identity/registration mismatch');
+        continue;
+      }
       if (typeof row.reason === 'string' && row.reason.length > 500) {
         fail('Reason must not exceed 500 characters');
         continue;
       }
       const current = student.components[detail.sheet.component];
-      let score = parseMarkInput(row.score);
+      let score = importedScore;
       if (row.contextScore !== undefined) {
         const contextual = parseMarkInput(row.contextScore);
         const previous = current?.score ?? null;
@@ -1837,7 +1893,6 @@ export class ControlWorkbookService {
           continue;
         }
       }
-      const normalizedStatus = normalizeStatusInput(row.status);
       // When re-importing an exported sheet where existing rows have status 'present' (or 'حاضر')
       // and the same score, only skip if completely empty or unchanged.
       const status = normalizedStatus
@@ -1846,6 +1901,56 @@ export class ControlWorkbookService {
           ? 'present'
           : '';
       if (score.ok && score.value === null && !status) continue;
+      if (status === 'withdrawn' || status === 'military_withdrawal') {
+        if (!score.ok || score.value !== null) {
+          fail('A withdrawal request carries no mark');
+          continue;
+        }
+        if (
+          detail.sheet.component !== 'final' ||
+          numericOnly ||
+          !caps.canManageStates ||
+          partialStudents
+        ) {
+          fail(
+            'Withdrawal requests require an editable final sheet and state management permission',
+          );
+          continue;
+        }
+        if (
+          student.withdrawal ||
+          current?.isPublished ||
+          Number(
+            row.expectedRev === '' || row.expectedRev == null
+              ? (current?.rev ?? 0)
+              : row.expectedRev,
+          ) !== (current?.rev ?? 0)
+        ) {
+          fail(
+            'Refresh the registration and the final mark before requesting withdrawal',
+          );
+          continue;
+        }
+        const change: GradeChangeDto = {
+          studentId: id,
+          withdrawalRequested: true,
+          withdrawalKind: status === 'military_withdrawal' ? 'military' : 'standard',
+          expectedRev: current?.rev ?? 0,
+          opId: randomUUID(),
+          reason: typeof row.reason === 'string' ? row.reason : undefined,
+        };
+        changes.push(change);
+        changeByRow.set(index, change);
+        references.push({
+          opId: change.opId,
+          sourceRow:
+            typeof row.sourceRow === 'number' ? row.sourceRow : index + 2,
+          studentCode: rawCode,
+          before: current?.score ?? null,
+          beforeStatus: current?.status ?? null,
+        });
+        continue;
+      }
       if (
         !score.ok ||
         !(GRADE_STATUS_VALUES as readonly string[]).includes(status)
@@ -1869,6 +1974,10 @@ export class ControlWorkbookService {
       }
       if (current && current.status === status && current.score === score.value)
         continue;
+      if (student.withdrawal === 'pending') {
+        fail('This student has a pending withdrawal request');
+        continue;
+      }
       const rev =
         row.expectedRev === '' || row.expectedRev == null
           ? NaN
@@ -1951,6 +2060,8 @@ export class ControlWorkbookService {
       provenance,
       rowRevalidation: Boolean(detail.sheet.importWorkflow),
       valid: changes.length,
+      withdrawalCount: changes.filter((change) => change.withdrawalRequested)
+        .length,
       rules: {
         component: detail.sheet.component,
         max: detail.rules.max,
@@ -1986,6 +2097,15 @@ export class ControlWorkbookService {
             ? null
             : (student?.components[detail.sheet.component]?.status ?? null),
           before: student?.components[detail.sheet.component]?.score ?? null,
+          withdrawal: change?.withdrawalRequested
+            ? {
+                kind: change.withdrawalKind ?? 'standard',
+                creditHours: detail.course.creditHours ?? 3,
+                coursework: student?.components.coursework?.score ?? null,
+                midterm: student?.components.midterm?.score ?? null,
+                final: student?.components.final?.score ?? null,
+              }
+            : undefined,
           after:
             proposedScore !== undefined
               ? proposedScore
@@ -1999,7 +2119,12 @@ export class ControlWorkbookService {
     };
   }
 
-  async commit(user: AuthenticatedUser, sheetId: string, previewId: string) {
+  async commit(
+    user: AuthenticatedUser,
+    sheetId: string,
+    previewId: string,
+    confirmWithdrawals = false,
+  ) {
     this.access.assertPermission(user, PERMISSIONS.CONTROL_IMPORT);
     const detail = await this.sheetService.getSheet(user, sheetId);
     await this.access.assertCourseGradeWrite(
@@ -2019,6 +2144,13 @@ export class ControlWorkbookService {
     if (!batch)
       throw new BadRequestException('Preview expired or inaccessible');
     if (batch.result) return batch.result;
+    if (
+      batch.changes.some((change) => change.withdrawalRequested) &&
+      !confirmWithdrawals
+    )
+      throw new BadRequestException(
+        'Confirm the withdrawal requests before applying this import',
+      );
     this.assertEditableImport(user, detail);
     const scheme = await this.schemes.getScheme(
       detail.course.id,

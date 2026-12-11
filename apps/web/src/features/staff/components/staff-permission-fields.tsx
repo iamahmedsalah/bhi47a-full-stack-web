@@ -125,7 +125,8 @@ export function StaffPermissionFields({
   const [search, setSearch] = React.useState("");
   const [section, setSection] = React.useState("all");
   const [selection, setSelection] = React.useState("all");
-  const query = search.trim().toLocaleLowerCase(locale).normalize("NFKC");
+  const normalize = (value: string) => value.trim().toLocaleLowerCase(locale).normalize("NFKC").replace(/[أإآ]/g, "ا");
+  const query = normalize(search);
   const update = onChange;
   const scopeAll = PERMISSIONS.CONTROL_SCOPE_ALL;
   const visibleGroups = STAFF_PERMISSION_GROUPS.filter(
@@ -139,10 +140,11 @@ export function StaffPermissionFields({
           (selection === "selected"
             ? value.includes(permission)
             : !value.includes(permission));
-        const text = `${t(`permissions.groups.${group.key}`)} ${t(`permissions.labels.${permission.replaceAll(".", "_")}`)} ${permission}`;
+        const courseworkAlias = permission.startsWith("control.coursework.") ? "أعمال السنة أعمال سنة" : "";
+        const text = `${t(`permissions.groups.${group.key}`)} ${t(`permissions.labels.${permission.replaceAll(".", "_")}`)} ${permission} ${courseworkAlias}`;
         return (
           matchesSelection &&
-          text.toLocaleLowerCase(locale).normalize("NFKC").includes(query)
+          normalize(text).includes(query)
         );
       }),
     }))

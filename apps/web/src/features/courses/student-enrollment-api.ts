@@ -37,6 +37,18 @@ export interface StudentEnrollmentDetail {
   status: string | null;
   totalCreditHours: number;
   courses: EnrollmentCourse[];
+  withdrawalRequests?: EnrollmentWithdrawalRequest[];
+}
+export interface EnrollmentWithdrawalRequest {
+  kind?: "standard" | "military";
+  id: string;
+  courseCode: string;
+  courseName: string;
+  creditHours: number;
+  state: "pending" | "approved";
+  reason?: string;
+  markVersion: string;
+  marks: Array<{ component: string; score: number; status: string }>;
 }
 export const enrollmentKeys = { all: ["student-course-enrollment"] as const };
 const base = "/admin/course-student-enrollments";
@@ -105,4 +117,22 @@ export async function changeStudentEnrollment(
       withdrawn?: boolean;
     }>(`${base}/${studentId}/${action}`, { ...term, courseId, expectedVersion })
   ).data;
+}
+
+export async function decideEnrollmentWithdrawal(
+  studentId: string,
+  term: EnrollmentTerm,
+  request: EnrollmentWithdrawalRequest,
+  decision: "approve" | "reject",
+  expectedVersion: string,
+) {
+  return api.post(
+    `${base}/${studentId}/withdrawal-requests/${encodeURIComponent(request.id)}/decision`,
+    {
+      ...term,
+      decision,
+      expectedVersion,
+      markVersion: request.markVersion,
+    },
+  );
 }

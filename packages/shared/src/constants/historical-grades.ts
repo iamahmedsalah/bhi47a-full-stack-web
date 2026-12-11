@@ -153,7 +153,7 @@ export function validateHistoricalGrade(
       !(CONTROL_MIDTERM_STATES as readonly string[]).includes(status))
   )
     return fail(
-      "Invalid exam status; midterm accepts present/absent/banned only / حالة غير صحيحة؛ الميدترم حاضر أو غائب أو محروم فقط",
+      "Invalid exam status; midterm accepts present/absent/banned/excused only / حالة غير صحيحة، الميدترم يقبل حاضر أو غائب أو محروم أو بعذر فقط",
     );
   const defaults: Record<string, number> = {
     coursework: 20,

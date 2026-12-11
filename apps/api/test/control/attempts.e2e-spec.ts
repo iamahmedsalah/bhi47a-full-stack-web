@@ -175,8 +175,8 @@ describe('Whole attempts and final-only IC persistence', () => {
       },
     };
   }
-  it('copies only original IC contributions atomically, retries safely, and undoes copies without touching either final', async () => {
-    const f = await fixture('incomplete', [17, 25, 0]);
+  it.each(['first', 'summer'] as const)('copies IC contributions into %s, retries safely, and undoes the copies', async (semester) => {
+    const f = await fixture('incomplete', [17, 25, 0], semester);
     const sourceBefore = await grades
       .find({ courseId: f.courseId, academicYear: '2097-2098' })
       .lean();
@@ -238,7 +238,7 @@ describe('Whole attempts and final-only IC persistence', () => {
         .countDocuments({ courseId: f.courseId, action: 'CLEAR' }),
     ).toBe(2);
   });
-  it('rejects stale source, mismatched maximums and non-summer carry without creating marks', async () => {
+  it('rejects stale source, mismatched maximums and carry to a non-final sheet', async () => {
     const f = await fixture('incomplete', [17, 25, 0]);
     const source = (await service.preview(actor, f.target.sheet.id, 1))
       .icSources[0].source;
@@ -256,10 +256,15 @@ describe('Whole attempts and final-only IC persistence', () => {
       service.carry(actor, f.target.sheet.id, finalId, changed.fingerprint),
     ).rejects.toMatchObject({ response: { code: 'IC_SCHEME_MISMATCH' } });
     expect(await grades.countDocuments(f.scope)).toBe(0);
-    const other = await fixture('incomplete', [17, 25, 0], 'first');
+    const other = await sheets.openSheet(actor, {
+      courseId: String(f.courseId),
+      academicYear: f.scope.academicYear,
+      semester: f.scope.semester,
+      component: 'midterm',
+    });
     await expect(
-      service.carry(actor, other.target.sheet.id, finalId, changed.fingerprint),
-    ).rejects.toMatchObject({ response: { code: 'IC_SUMMER_ONLY' } });
+      service.carry(actor, other.sheet.id, finalId, changed.fingerprint),
+    ).rejects.toMatchObject({ response: { code: 'IC_FINAL_ONLY' } });
   });
   it('rolls back both copies when a contributing sheet is locked', async () => {
     const f = await fixture('incomplete', [17, 25, 0]);

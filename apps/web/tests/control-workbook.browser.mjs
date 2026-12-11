@@ -52,6 +52,8 @@ const detail = key => {
     course: {id:'300000000000000000000001',code:'CS101',name:'Synthetic course'},
     rules: components.find(c=>c.key===key),
     capabilities: {
+      canPreviewCoursework:key==='coursework',
+      canApplyCoursework:key==='coursework',
       canGrace:graceAllowed,canManagePassThreshold:!numericFaculty,canSubmitApproval:true,canReturn:true,
       canEdit:!state.locked&&(state.workflowState==='DRAFT'||(state.workflowState==='IN_REVIEW'&&reviewEditor)||partialPhase==='EDITING'),
       canEditReview:reviewEditor,canApprove:true,canSubmit:true,canReview:true,canImport:true,canExport:true,
@@ -115,6 +117,30 @@ const server = http.createServer(async (req,res)=>{
       if(url.pathname.endsWith('/template')||url.pathname.endsWith('/report')){downloadRequests.push({path:url.pathname,...Object.fromEntries(url.searchParams)});res.setHeader('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');return res.end(Buffer.from('synthetic workbook; real XLSX tested at API'));}
       res.setHeader('Content-Type','application/json');
       const key=Object.keys(ids).find(k=>url.pathname.includes(ids[k])) || 'midterm';
+      if(url.pathname.endsWith('/coursework/settings') && req.method==='GET')
+        return res.end(JSON.stringify({enabled:true,eligible:true,lowIc:false,version:1,passPercentage:50,finalMinimumPercentage:0,midtermReviewBelow:10,lowIcRange:[7,8]}));
+      if (/\/coursework\/(preview|runs\/fixture)$/.test(url.pathname)) {
+        const previewRows = [rows[0], rows[1], rows[3000]].map((row,index) => ({
+          studentId:row.studentId,studentCode:row.studentCode,name:row.name,nameAr:row.nameAr,
+          previous:null,midterm:{grade:16,status:'present'},
+          final:index===0?{grade:17,status:'present'}:undefined,
+          result:['change','unentered','ineligible'][index],
+          calculation:index===0?{
+            score:17,base:16,passingBoost:1,upgrade:0,total:50,letterGrade:'D',
+            explanation:{
+              baseSource:'midterm',initialTotal:49,totalMaximum:100,courseworkMaximum:20,markStep:1,
+              boost:{reason:'applied',threshold:50},upgrade:{reason:'grade_gap',required:10,targetGrade:'D+'},
+            },
+          }:undefined,
+        }));
+        const query=url.searchParams.get('search');
+        const filter=url.searchParams.get('status');
+        const visible=previewRows.filter((row) =>
+          (!query || query==='undefined' || row.studentCode.includes(query)) &&
+          (!filter || filter==='undefined' || row.result===filter)
+        );
+        return res.end(JSON.stringify({runId:'fixture',state:'preview',counts:{change:1,unentered:1,ineligible:1},applied:0,stale:0,settingsVersion:1,page:0,pages:1,total:3,filteredCount:visible.length,totalBatches:1,processedBatches:0,staleIds:[],rows:visible}));
+      }
       const versions = () => Object.entries(states).map(([component, value]) => ({
         key: component, sheetId: ids[component], revision: value.revision,
         workflowState: value.workflowState, locked: Boolean(value.locked), partialPhase: value.partialCycle?.phase,
@@ -598,9 +624,148 @@ async function assertLiveWorkbook(browser) {
   }
 }
 
+async function assertCourseworkRulesDiagram(browser) {
+  for (const locale of ['en', 'ar']) {
+    const ar = locale === 'ar';
+    const pane = await browser.newPage({
+      viewport: { width: ar ? 390 : 1280, height: 900 },
+      hasTouch: ar,
+    });
+    try {
+      if (!ar) {
+        await pane.route('**/coursework/settings', (route) =>
+          route.fulfill({ json: { enabled: true, lowIc: false, version: 1 } }),
+        );
+        await pane.route(/\/coursework\/(preview|runs\/fixture)(\?|$)/, async (route) => {
+          const response = await route.fetch();
+          const run = await response.json();
+          delete run.settingsVersion;
+          delete run.total;
+          delete run.filteredCount;
+          delete run.totalBatches;
+          await route.fulfill({ response, json: run });
+        });
+      }
+      await pane.goto(`${base}/${locale}/admin/control/${ids.coursework}`);
+      const feature = ar ? 'احتساب أعمال السنة تلقائيًا' : 'Automatic coursework calculation';
+      if (ar) {
+        await pane.getByRole('button', { name: 'أدوات الصفحة', exact: true }).click();
+        await pane.getByRole('menuitem', { name: feature, exact: true }).click();
+      } else {
+        await pane.getByRole('button', { name: feature, exact: true }).click();
+      }
+      const dialog = pane.getByRole('dialog', { name: feature, exact: true });
+      await dialog.getByRole('button', {
+        name: ar ? 'مخطط قواعد احتساب أعمال السنة' : 'Coursework rules flowchart',
+        exact: true,
+      }).click();
+      const nodes = dialog.locator('svg g[data-coursework-rule]');
+      await nodes.last().waitFor();
+      assert.equal(await nodes.count(), 11, 'Mermaid rendered all 11 interactive rule nodes');
+      assert.equal(await dialog.locator('svg .coursework-node-shape').count(), 11, 'All rule nodes use the rounded path');
+      assert.ok(await dialog.locator('svg path[marker-end^="url(#coursework-chevron-"]').count(), 'The flow uses chevron arrows');
+      const info = dialog.locator('[id^="coursework-rule-details-"]');
+      if (ar) {
+        const ic = nodes.filter({hasText:'BR-10'});
+        await ic.evaluate((node) => node.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }));
+        await ic.tap();
+        await info.getByText(/الحالة تحتاج مراجعة يدوية/).waitFor();
+        assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+      } else {
+        await nodes.filter({hasText:'BR-03'}).hover();
+        await info.getByText(/up to 3 marks/).waitFor();
+        await pane.mouse.move(0, 0);
+        const retry = nodes.filter({hasText:'BR-08'});
+        await retry.focus();
+        await info.getByText(/boosts and upgrades do not stack/).waitFor();
+        await retry.press('Enter');
+        await dialog.getByRole('button', {name:'Coursework rules flowchart'}).focus();
+        await info.getByText(/boosts and upgrades do not stack/).waitFor();
+      }
+      await pane.screenshot({ path: path.join(output, `coursework-rules-${locale}.png`) });
+      await dialog.getByRole('button', {name:ar?'مخطط قواعد احتساب أعمال السنة':'Coursework rules flowchart',exact:true}).click();
+      assert.equal(await dialog.getByRole('checkbox').count(), 0, 'The workbook has no activation checkboxes');
+      const response = pane.waitForResponse((reply) => reply.url().endsWith('/coursework/preview'));
+      await dialog.getByRole('button', {name:ar?'معاينة الحساب':'Preview calculation',exact:true}).click();
+      assert.equal((await response).status(), 200);
+      try {
+        await dialog.getByText(ar?'درجات مقترحة':'Proposed marks', {exact:true}).waitFor();
+      } catch (error) {
+        throw new Error(`Coursework preview failed to display: ${await dialog.innerText()}`, { cause:error });
+      }
+      const search=dialog.getByRole('searchbox');
+      await search.fill(rows[3000].studentCode);
+      await dialog.getByRole('row').filter({hasText:rows[3000].studentCode}).waitFor();
+      await dialog.getByRole('row').filter({hasText:rows[0].studentCode}).waitFor({state:'hidden'});
+      const ineligible=dialog.getByText(ar?'غير مؤهل للرصد':'Ineligible for entry', {exact:true});
+      assert.match(await ineligible.getAttribute('class'), /border-red-500/);
+      assert.equal(await dialog.getByRole('button', {name:ar?/حفظ.*درجة كمسودة/:/Save 1 mark as draft/}).isEnabled(), true, 'Filtering keeps the full preview save action');
+      await search.fill('');
+      await dialog.getByRole('row').filter({hasText:rows[0].studentCode}).waitFor();
+      const status=dialog.getByRole('combobox', {name:ar?'فلتر الحالة':'Filter by status'});
+      await status.click();
+      await pane.getByRole('option', {name:ar?'غير مؤهل للرصد':'Ineligible for entry',exact:true}).click();
+      await dialog.getByRole('row').filter({hasText:rows[0].studentCode}).waitFor({state:'hidden'});
+      await status.click();
+      await pane.getByRole('option', {name:ar?'كل الحالات':'All statuses',exact:true}).click();
+      const detailsName=ar?'تفاصيل الاحتساب':'Calculation details';
+      const details=dialog.getByRole('button', {name:detailsName,exact:true});
+      if (ar) await details.tap();
+      else await details.hover();
+      const breakdown=pane.getByRole('dialog', {name:detailsName,exact:true});
+      await breakdown.getByText(ar?/اتضافت أصغر زيادة/:/smallest allowed boost/).waitFor();
+      await breakdown.getByText(ar?/يحتاج (?:10|١٠) درجة/:/needs 10 marks/).waitFor();
+      assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+      await pane.screenshot({ path: path.join(output, `coursework-preview-${locale}.png`) });
+      if (!ar) {
+        await details.click();
+        await pane.mouse.move(0, 0);
+        await breakdown.waitFor();
+        await pane.keyboard.press('Escape');
+        await breakdown.waitFor({state:'hidden'});
+        assert.equal(await dialog.isVisible(), true, 'Escape closes the breakdown and keeps the coursework dialog open');
+      }
+    } finally {
+      await pane.close();
+    }
+  }
+}
+
+async function assertCourseworkPreviewWithDisabledComponent(browser) {
+  const pane = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    await pane.route('**/coursework/settings', (route) =>
+      route.fulfill({ json: {
+        enabled: true, eligible: false, disabledComponents: ['final'], lowIc: false, version: 1,
+      } }),
+    );
+    await pane.route(/\/coursework\/(preview|runs\/fixture)(\?|$)/, async (route) => {
+      const response = await route.fetch();
+      const run = await response.json();
+      run.counts = { scheme: run.total };
+      run.rows = run.rows.map(({ calculation, ...row }) => ({ ...row, result: 'scheme' }));
+      await route.fulfill({ response, json: run });
+    });
+    await pane.goto(`${base}/en/admin/control/${ids.coursework}`, {waitUntil:'domcontentloaded',timeout:60000});
+    await pane.getByRole('button', { name: 'Automatic coursework calculation', exact: true }).click();
+    const dialog = pane.getByRole('dialog');
+    await dialog.getByText(/Disabled in the grading scheme: Final/).waitFor();
+    await dialog.getByRole('button', { name: 'Preview calculation', exact: true }).click();
+    await dialog.getByRole('row').filter({ hasText: rows[0].studentCode }).getByText('Review grading scheme').waitFor();
+    assert.equal(await dialog.getByRole('button', { name: /as draft/ }).count(), 0);
+  } finally {
+    await pane.close();
+  }
+}
+
 let browser,page;
 try {
   browser=await chromium.launch({headless:true});
+  if (process.argv.includes('--coursework-rules-only')) {
+    await assertCourseworkRulesDiagram(browser);
+    await assertCourseworkPreviewWithDisabledComponent(browser);
+    console.log('Coursework preview passed with current settings, legacy settings and a disabled component. All 11 Mermaid nodes verified.');
+  } else {
   if (!process.argv.includes('--lock-only')) {
     await assertResponsiveSheetActions(browser);
     console.log('Control worksheet actions passed in Arabic and English at mobile and desktop widths.');
@@ -683,6 +848,12 @@ try {
   await bannedMidterm.waitFor({state:'visible'});
   assert.equal(await bannedMidterm.count(),1);
   assert.equal(await midtermStatusMenu.getByRole('option',{name:'Incomplete',exact:true}).count(),0);
+  assert.equal(await midtermStatusMenu.getByRole('option',{name:'Withdrawn',exact:true}).count(),0);
+  await midtermStatusMenu.getByRole('option',{name:'Excused',exact:true}).click();
+  await page.getByRole('status').getByText(/All changes saved/).waitFor();
+  assert.equal(rows[0].components.midterm.status,'excused');
+  assert.equal(rows[0].components.midterm.score,null);
+  await page.getByRole('button',{name:'260001 Component status',exact:true}).click();
   await bannedMidterm.click();
   await page.getByRole('status').getByText(/All changes saved/).waitFor();
   await page.getByRole('status').filter({hasText:/All changes saved/}).locator('svg[aria-hidden="true"]').waitFor();
@@ -703,12 +874,16 @@ try {
   assert.equal(await midtermRate.count(),0,'midterm rate is hidden on the final tab');
   await finalRate.getByText('50.00%',{exact:true}).waitFor();
   await assertPassRateLayout(page, finalRate);
-  for(const state of ['Banned','Incomplete','Excused']) {
+  for(const state of ['Banned','Incomplete']) {
     await page.getByRole('button',{name:'260001 Component status',exact:true}).click();
-    await page.getByRole('option',{name:state,exact:true}).click();
+    const finalOption = page.getByRole('option',{name:state,exact:true});
+    await finalOption.waitFor();
+    assert.equal(await page.getByRole('option',{name:'Excused',exact:true}).count(),0);
+    await page.getByRole('option',{name:'Withdrawn',exact:true}).waitFor();
+    await finalOption.click();
     await page.getByRole('status').getByText(/All changes saved/).waitFor();
     assert.equal(await optionalReason.inputValue(),'');
-    assert.equal(rows[0].components.final.status,{Banned:'banned',Incomplete:'incomplete',Excused:'excused'}[state]);
+    assert.equal(rows[0].components.final.status,{Banned:'banned',Incomplete:'incomplete'}[state]);
     assert.equal(rows[0].components.final.score,null);
   }
   await page.goto(`${base}/en/admin/control/${ids.midterm}`);
@@ -1056,7 +1231,9 @@ try {
   await arabicChangeStatus.click();
   await page.getByRole('menuitem', {name:'غائب', exact:true}).waitFor();
   await assertBulkSheetSubmission(browser);
+  await assertCourseworkRulesDiagram(browser);
   console.log('Control browser acceptance passed: 3001-student paginated/searchable bilingual real grid, all grade columns, autosave/retry, keyboard navigation, single-mark coursework, desktop/mobile screenshots. API persistence is covered separately.');
+  }
   }
   }
 } catch(error) { if(page) await page.screenshot({path:path.join(output,'failure.png'),fullPage:true});throw error; }

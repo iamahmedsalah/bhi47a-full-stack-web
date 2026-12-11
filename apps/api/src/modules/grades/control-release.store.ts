@@ -8,15 +8,21 @@ import { createHash } from 'node:crypto';
 import { Types } from 'mongoose';
 import type { Connection, ClientSession } from 'mongoose';
 import {
-  DEFAULT_CONTROL_COMPONENTS,
-  type ControlSchemeComponent,
+  resolveControlComponents,
+  withdrawalCode,
 } from '@student-portal/shared';
 import type { Grade } from './schemas/grade.schema';
+import {
+  controlRegistrations,
+  courseWithdrawalRequests,
+} from '../registrations/utils/control-withdrawal.util';
 import type { ControlSheet } from '../control/schemas/control-sheet.schema';
 import type { GradingScheme } from '../control/schemas/grading-scheme.schema';
+import { hasStaleCoursework } from '../control/utils/coursework-calculation.util';
 import {
   DEFAULT_RESULT_POLICY,
   evaluateOfficialResult,
+  regradeSavedOfficialResult,
   type ResultPolicy,
 } from '../control/utils/official-result.util';
 
@@ -106,8 +112,9 @@ function studentReleaseValues(
       result.total,
       result.totalMax,
       result.percentage,
-      result.letterGrade,
+      result.letterGrade === 'PM' ? 'W' : result.letterGrade,
       result.passed,
+      result.gradePoints,
     ]);
   }
   return values;
@@ -183,6 +190,79 @@ export class ControlReleaseStore {
   }
   private get policies() {
     return this.db.collection<Policy>('control_result_policies');
+  }
+
+  async pointsScaleSources(academicYear: string, semester: string) {
+    const pointers = await this.pointers
+      .find({
+        active: true,
+        'scope.component': 'final',
+        'scope.academicYear': academicYear,
+        'scope.semester': semester,
+      })
+      .toArray();
+    return this.releases
+      .find({ _id: { $in: pointers.map(({ releaseId }) => releaseId) } })
+      .sort({ _id: 1 })
+      .toArray();
+  }
+
+  async applyPointsScaleToRelease(
+    releaseId: Types.ObjectId,
+    actorId: Types.ObjectId,
+    session: ClientSession,
+  ) {
+    const source = await this.releases.findOne({ _id: releaseId }, { session });
+    if (!source) throw new ConflictException('SCALE_PREVIEW_STALE');
+    const corrected = new Map<string, Release['results'][number]['result']>();
+    const results = source.results.map((row) => {
+      const result = regradeSavedOfficialResult(row.result);
+      if (
+        !result ||
+        (row.result.letterGrade === result.letterGrade &&
+          row.result.gradePoints === result.gradePoints)
+      )
+        return row;
+      corrected.set(String(row.studentId), result);
+      return { ...row, result };
+    });
+    const digest = hash({ pointsScaleSource: releaseId, results });
+    let replacement = await this.releases.findOne(
+      { sheetId: source.sheetId, digest },
+      { session },
+    );
+    if (!replacement) {
+      replacement = {
+        ...source,
+        _id: new Types.ObjectId(),
+        actorId,
+        createdAt: new Date(),
+        digest,
+        results,
+        marks: source.marks.map((mark) => {
+          const result = corrected.get(String(mark.studentId));
+          return mark.examType === 'final' && result?.official
+            ? {
+                ...mark,
+                letterGrade: result.letterGrade ?? undefined,
+                gradePoints: result.gradePoints ?? undefined,
+              }
+            : mark;
+        }),
+      };
+      await this.releases.insertOne(replacement, { session });
+    }
+    const pointer = await this.pointers.updateOne(
+      {
+        _id: source.sheetId,
+        active: true,
+        releaseId,
+      },
+      { $set: { releaseId: replacement._id } },
+      { session },
+    );
+    if (!pointer.matchedCount)
+      throw new ConflictException('SCALE_PREVIEW_STALE');
   }
 
   async officialCourseCounts(
@@ -304,6 +384,12 @@ export class ControlReleaseStore {
         const current = await this.policy(scope, session);
         if (current.version !== version)
           throw new ConflictException('POLICY_CHANGED');
+        if (current.rules.courseworkAutomation) {
+          rules = {
+            ...rules,
+            courseworkAutomation: current.rules.courseworkAutomation,
+          };
+        }
         const published = await this.pointers.findOne(
           {
             'scope.courseId': scope.courseId,
@@ -361,13 +447,7 @@ export class ControlReleaseStore {
     const scheme = await this.db
       .collection<GradingScheme>(this.names.schemes)
       .findOne(filter, { session });
-    const components: ControlSchemeComponent[] = DEFAULT_CONTROL_COMPONENTS.map(
-      (d) => ({
-        ...d,
-        ...(scheme?.components.find((c) => c.key === d.key) ?? {}),
-        ...(d.key === 'coursework' ? { max: 20 } : {}),
-      }),
-    );
+    const components = resolveControlComponents(scheme?.components);
     const policy = await this.policy(scope, session);
     const sheets =
       sheet.component === 'final'
@@ -376,22 +456,12 @@ export class ControlReleaseStore {
             .find(filter, { session })
             .toArray()
         : [sheet];
+    if (sheets.some((entry) => entry.courseworkRunId))
+      throw new ConflictException('COURSEWORK_RUN_ACTIVE');
     const needed =
       sheet.component === 'final'
         ? components.filter((c) => c.enabled).map((c) => c.key)
         : [sheet.component];
-    if (
-      needed.length !== (sheet.component === 'final' ? 3 : 1) ||
-      needed.some(
-        (key) =>
-          !sheets.some(
-            (s) => s.component === key && s.workflowState === 'APPROVED',
-          ),
-      )
-    )
-      throw new ConflictException(
-        'Approve all required component sheets before releasing the final result',
-      );
     const registrations = await this.db
       .collection<{ studentId: Types.ObjectId; courses: string[] }>(
         this.names.registrations,
@@ -417,9 +487,38 @@ export class ControlReleaseStore {
       (id) => !cancelled.has(String(id)),
     );
     const roster = new Set(eligibleIds.map(String));
-    if (!roster.size)
+    const withdrawals =
+      sheet.component === 'final'
+        ? await courseWithdrawalRequests(this.connection, sheet, session)
+        : [];
+    const pending = new Set(
+      withdrawals
+        .filter((request) => request.state === 'pending')
+        .map((request) => String(request.studentId)),
+    );
+    const withdrawn = withdrawals.filter(
+      (request) =>
+        request.state === 'approved' && !roster.has(String(request.studentId)),
+    );
+    if (!roster.size && !withdrawn.length)
       throw new ConflictException(
         'Roster changed; reopen and review the sheet',
+      );
+    const hasGradedStudents = [...roster].some((id) => !pending.has(id));
+    if (
+      hasGradedStudents
+        ? needed.length !== (sheet.component === 'final' ? 3 : 1) ||
+          needed.some(
+            (key) =>
+              !sheets.some(
+                (item) =>
+                  item.component === key && item.workflowState === 'APPROVED',
+              ),
+          )
+        : sheet.workflowState !== 'APPROVED'
+    )
+      throw new ConflictException(
+        'Approve all required component sheets before releasing the final result',
       );
 
     const allMarks = (
@@ -432,7 +531,11 @@ export class ControlReleaseStore {
         .sort({ studentId: 1, examType: 1 })
         .batchSize(500)
         .toArray()
-    ).filter((mark) => roster.has(String(mark.studentId)));
+    ).filter(
+      (mark) =>
+        roster.has(String(mark.studentId)) &&
+        !pending.has(String(mark.studentId)),
+    );
     if (allMarks.some((m) => m.controlApprovedRev !== (m.rev ?? 0)))
       throw new ConflictException('Unapproved release');
     if (sheet.component === 'final')
@@ -474,9 +577,10 @@ export class ControlReleaseStore {
             )
             .toArray()
         : [];
-    const deferredIds = new Set(
-      excluded.map((profile) => String(profile.userId)),
-    );
+    const deferredIds = new Set([
+      ...pending,
+      ...excluded.map((profile) => String(profile.userId)),
+    ]);
     for (const id of roster) {
       if (deferredIds.has(id)) continue;
       const missing = needed.filter(
@@ -516,6 +620,13 @@ export class ControlReleaseStore {
       list.push(mark);
       marksByStudent.set(id, list);
     }
+    if (
+      sheet.component === 'final' &&
+      [...marksByStudent.values()].some((studentMarks) =>
+        hasStaleCoursework(studentMarks, components, policy.rules),
+      )
+    )
+      throw new ConflictException('COURSEWORK_RECALCULATION_REQUIRED');
     const results =
       sheet.component === 'final'
         ? releasedRoster.sort().map((id) => ({
@@ -532,9 +643,44 @@ export class ControlReleaseStore {
             ),
           }))
         : [];
+    for (const request of withdrawn) {
+      const result = evaluateOfficialResult(
+        components,
+        {
+          final: {
+            status: 'withdrawn',
+            score: null,
+            withdrawalKind: request.kind,
+          },
+        },
+        policy.rules,
+      );
+      results.push({ studentId: request.studentId, result });
+      marks.push({
+        _id: request.requestId,
+        studentId: request.studentId,
+        studentCode: request.studentCode,
+        courseId: sheet.courseId,
+        courseCode: request.courseCode,
+        courseName: request.courseName,
+        academicYear: sheet.academicYear,
+        semester: sheet.semester,
+        examType: 'final',
+        status: 'withdrawn',
+        grade: 0,
+        maxGrade: result.totalMax,
+        letterGrade: withdrawalCode(request.kind),
+        isPublished: true,
+      });
+    }
     if (
       results.some(
-        (r) => !r.result.official && !r.result.withheld && !r.result.incomplete,
+        (r) =>
+          !r.result.official &&
+          !r.result.withheld &&
+          !r.result.incomplete &&
+          r.result.letterGrade !== 'W' &&
+          r.result.letterGrade !== 'MW',
       )
     )
       throw new ConflictException(
@@ -570,7 +716,7 @@ export class ControlReleaseStore {
       policy: policy.rules,
       schemeVersion: scheme?.version ?? 0,
       digest,
-      count: releasedRoster.length,
+      count: releasedRoster.length + withdrawn.length,
       activeReleaseId: pointer?.active ? String(pointer.releaseId) : null,
       previousReleaseId: pointer ? String(pointer.releaseId) : null,
     };
@@ -888,6 +1034,36 @@ export class ControlReleaseStore {
         releaseId: string;
       }
     >();
+    const withdrawnScopes = new Set<string>();
+    if (releases.length) {
+      const withdrawnRegistrations = await controlRegistrations(this.connection)
+        .find(
+          { studentId, 'controlWithdrawals.state': 'approved' },
+          {
+            session,
+            projection: {
+              academicYear: 1,
+              semester: 1,
+              courses: 1,
+              controlWithdrawals: 1,
+            },
+          },
+        )
+        .toArray();
+      for (const registration of withdrawnRegistrations) {
+        for (const request of registration.controlWithdrawals ?? []) {
+          if (
+            request.state === 'approved' &&
+            !registration.courses.some(
+              (code) => code.toUpperCase() === request.courseCode.toUpperCase(),
+            )
+          )
+            withdrawnScopes.add(
+              `${request.courseId}|${registration.academicYear}|${registration.semester}`,
+            );
+        }
+      }
+    }
     // A final release pins all components together; it wins over separate component releases.
     releases.sort(
       (a, b) =>
@@ -918,6 +1094,9 @@ export class ControlReleaseStore {
     );
     for (const release of releases)
       for (const mark of release.marks) {
+        const courseTerm = `${mark.courseId}|${mark.academicYear}|${mark.semester}`;
+        if (withdrawnScopes.has(courseTerm) !== (mark.status === 'withdrawn'))
+          continue;
         if (
           withheldScopes.has(
             `${String(mark.courseId)}|${mark.academicYear}|${mark.semester}`,
@@ -934,10 +1113,16 @@ export class ControlReleaseStore {
           `${String(mark.courseId)}|${mark.academicYear}|${mark.semester}|${mark.examType}`,
           {
             ...mark,
+            ...(mark.letterGrade === 'PM' ? { letterGrade: 'W' } : {}),
             isPublished: true,
             releaseId: release.projectionId,
             ...(mark.examType === 'final' && outcome
-              ? { officialResult: outcome }
+              ? {
+                  officialResult:
+                    outcome.letterGrade === 'PM'
+                      ? { ...outcome, letterGrade: 'W' }
+                      : outcome,
+                }
               : {}),
           },
         );

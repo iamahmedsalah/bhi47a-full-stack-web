@@ -193,6 +193,87 @@ describe('Quiz question spreadsheets', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it.each([false, true])(
+    'reads formatted Excel text and literal symbols with V2 enabled = %s',
+    async (v2) => {
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('Questions');
+      sheet.addRow([
+        { richText: [{ text: 'question_' }, { text: 'text' }] },
+        'type',
+        'option_a',
+        'option_b',
+        'option_c',
+        'option_d',
+        'correct_answer',
+        'points',
+        'explanation',
+      ]);
+      const expression = 'هل (3 < 5) و[8 > 2]؟';
+      const option = '(x < 5) & (x > 0)';
+      const explanation = 'مثال نصي: <span>قيمة</span>';
+      sheet.addRow([
+        {
+          richText: [
+            { text: 'هل ' },
+            { text: '(3 < 5)', font: { bold: true } },
+            { text: ' و[8 > 2]؟' },
+          ],
+        },
+        'MCQ',
+        { richText: [{ text: '(x < 5) &' }, { text: ' (x > 0)' }] },
+        { text: 'x ≤ 0', hyperlink: 'https://example.test/option' },
+        'x ≥ 5',
+        'x = 9',
+        option,
+        { formula: '1 + 1', result: 2 },
+        { formula: 'A2', result: explanation },
+      ]);
+      sheet.addRow([
+        'Missing result',
+        'TF',
+        'True',
+        'False',
+        '',
+        '',
+        'T',
+        { formula: '1 + 1' },
+      ]);
+      sheet.addRow([
+        'Excel error',
+        'TF',
+        'True',
+        'False',
+        '',
+        '',
+        'T',
+        { error: '#VALUE!' },
+      ]);
+      sheet.addRow(['(1 < 2)', 'TF', 'True', 'False', '', '', 'T', 1]);
+
+      const parsed = await service.parseQuestionsFile(
+        Buffer.from(await workbook.xlsx.writeBuffer()),
+        'formatted-questions.xlsx',
+        v2,
+      );
+      expect(parsed.totalRows).toBe(4);
+      expect(parsed.errors).toEqual([
+        expect.stringMatching(/^Row \/ السطر 3: .*unsaved formula results/),
+        expect.stringMatching(/^Row \/ السطر 4: .*Excel errors/),
+      ]);
+      expect(parsed.questions).toEqual([
+        expect.objectContaining({
+          text: expression,
+          options: [option, 'x ≤ 0', 'x ≥ 5', 'x = 9'],
+          correctOptionIndex: 0,
+          points: 2,
+          explanation,
+        }),
+        expect.objectContaining({ text: '(1 < 2)' }),
+      ]);
+    },
+  );
+
   it('retains Excel boolean false and numeric zero options and validates points before import', async () => {
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Questions');

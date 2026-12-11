@@ -37,6 +37,14 @@ class StudentEnrollmentVersionDto extends StudentEnrollmentTermDto {
 export class StudentEnrollmentMutationDto extends StudentEnrollmentVersionDto {
   @IsMongoId() courseId!: string;
 }
+export class DecideControlWithdrawalDto extends StudentEnrollmentVersionDto {
+  @IsIn(['approve', 'reject'])
+  decision!: 'approve' | 'reject';
+
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/)
+  markVersion!: string;
+}
 export class StudentEnrollmentBatchDto extends StudentEnrollmentVersionDto {
   @IsArray()
   @ArrayMinSize(1)

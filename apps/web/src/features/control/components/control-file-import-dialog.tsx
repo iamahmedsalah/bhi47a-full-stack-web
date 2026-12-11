@@ -21,6 +21,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { HelpNote } from "@/components/ui/help-note";
 import { normalizeSearchText } from "@/lib/search-text";
@@ -47,6 +48,9 @@ type Batch = {
 const signature = (preview: ControlImportPreview) =>
   JSON.stringify({
     errors: preview.errors,
+    withdrawals: preview.reviewRows
+      ?.filter((row) => row.withdrawal)
+      .map((row) => row.withdrawal),
     changes: preview.changes.map((change) =>
       Object.fromEntries(
         Object.entries(change).filter(([key]) => key !== "opId"),
@@ -81,6 +85,7 @@ export function ControlFileImportDialog({
   const [ready, setReady] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [uploading, setUploading] = useState(false);
+  const [confirmWithdrawals, setConfirmWithdrawals] = useState(false);
   const guard = useRef(false);
   const [error, setError] = useState("");
   const [index, setIndex] = useState(0);
@@ -162,7 +167,11 @@ export function ControlFileImportDialog({
           }
           plan.receipt = plan.preview.previewId;
         }
-        const result = await commitControlImport(sheetId, plan.receipt);
+        const result = await commitControlImport(
+          sheetId,
+          plan.receipt,
+          confirmWithdrawals,
+        );
         plans.current[batchIndex] = {
           ...plan,
           saved: result.summary.ok,
@@ -233,6 +242,10 @@ export function ControlFileImportDialog({
     Math.ceil((reviewRows?.length ?? filtered.length) / 50),
   );
   const valid = batches.reduce((sum, batch) => sum + batch.preview.valid, 0);
+  const hasWithdrawals = batches.some(
+    (batch) =>
+      batch.saved === undefined && (batch.preview.withdrawalCount ?? 0) > 0,
+  );
   const skipped = batches.reduce(
     (sum, batch) => sum + (batch.preview.skipped ?? 0),
     0,
@@ -617,22 +630,39 @@ export function ControlFileImportDialog({
                           locale === "ar"
                             ? "ملاحظات التحقق"
                             : "Validation details",
-                        cell: (row) =>
-                          row.issues.map((message) => (
-                            <p
-                              key={message}
-                              className="text-destructive text-[11px] leading-5"
-                            >
-                              {getApiErrorMessage({
-                                response: { data: { message } },
-                              })}
-                            </p>
-                          )),
+                        cell: (row) => (
+                          <>
+                            {row.withdrawal && (
+                              <p>
+                                <strong>
+                                  {t(row.withdrawal.kind === "military" ? "states.military_withdrawal" : "states.withdrawn")}
+                                </strong>{" · "}
+                                {t("withdrawalPreview", {
+                                  hours: row.withdrawal.creditHours,
+                                  coursework: row.withdrawal.coursework ?? "—",
+                                  midterm: row.withdrawal.midterm ?? "—",
+                                  final: row.withdrawal.final ?? "—",
+                                })}
+                              </p>
+                            )}
+                            {row.issues.map((message) => (
+                              <p
+                                key={message}
+                                className="text-destructive text-[11px] leading-5"
+                              >
+                                {getApiErrorMessage({
+                                  response: { data: { message } },
+                                })}
+                              </p>
+                            ))}
+                          </>
+                        ),
                       },
                     ]}
                   />
                 ) : (
-                  <DataTable mobileCards
+                  <DataTable
+                    mobileCards
                     rows={filtered
                       .slice((page - 1) * 50, page * 50)
                       .map((change) => ({ ...change, _id: change.studentId }))}
@@ -722,6 +752,22 @@ export function ControlFileImportDialog({
             {t("batchFinishedWithErrors", { saved, invalid })}
           </p>
         )}
+        {hasWithdrawals && ready && (
+          <label className="flex items-start gap-2 rounded-xl border border-amber-500/30 p-3 text-sm">
+            <Checkbox
+              checked={confirmWithdrawals}
+              disabled={uploading}
+              onCheckedChange={(checked) =>
+                setConfirmWithdrawals(checked === true)
+              }
+            />
+            <span>
+              {t("withdrawalConfirmImport")}
+              <br />
+              {t("withdrawalWarning")}
+            </span>
+          </label>
+        )}
         <DialogFooter className="shrink-0 rtl:sm:justify-start">
           <Button variant="outline" disabled={uploading} onClick={onClose}>
             {complete ? t("close") : t("cancel")}
@@ -741,13 +787,22 @@ export function ControlFileImportDialog({
             </Button>
           )}
           <Button
-            disabled={loading || uploading || !ready || complete || !valid}
+            disabled={
+              loading ||
+              uploading ||
+              !ready ||
+              complete ||
+              !valid ||
+              (hasWithdrawals && !confirmWithdrawals)
+            }
             onClick={() => void upload()}
           >
             {uploading && <Loader2 className="me-2 size-4 animate-spin" />}
-            {error ? t("retry") : provenance && pendingValid
-              ? t("importConfirmCount", { count: pendingValid })
-              : t("confirmImport")}
+            {error
+              ? t("retry")
+              : provenance && pendingValid
+                ? t("importConfirmCount", { count: pendingValid })
+                : t("confirmImport")}
           </Button>
         </DialogFooter>
       </DialogContent>

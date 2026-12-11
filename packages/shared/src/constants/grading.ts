@@ -20,6 +20,33 @@ export const GRADE_SCALE: GradeScaleItem[] = [
   { letter: 'F',  minPercentage: 0,  maxPercentage: 49.99, points: 0.0, nameAr: 'راسب', nameEn: 'Fail' },
 ];
 
+export const LEGACY_OFFICIAL_POINTS_SCALE_VERSION = 1;
+export const OFFICIAL_POINTS_SCALE_VERSION = 2;
+
+// Preserve already published historical Excel outcomes until they are reviewed.
+const legacyOfficialPointsScale = GRADE_SCALE.map((item, index) => {
+  const minimums = [95, 90, 85, 80, 72, 65, 55, 50, 0];
+  return {
+    ...item,
+    minPercentage: minimums[index],
+    maxPercentage: index === 0 ? 100 : minimums[index - 1] - 0.01,
+    points: item.letter === 'C' ? 2.3 : item.letter === 'D+' ? 2.2 : item.points,
+    nameAr: item.letter === 'A+' ? 'ممتاز مرتفع' : item.letter === 'A' ? 'ممتاز' : item.nameAr,
+  };
+});
+
+export function officialScaleForTotal(
+  total: number,
+  maximum: number,
+  version = OFFICIAL_POINTS_SCALE_VERSION,
+) {
+  if (!Number.isFinite(total) || maximum !== 100 || total < 0 || total > 100)
+    return null;
+  if (version === LEGACY_OFFICIAL_POINTS_SCALE_VERSION)
+    return legacyOfficialPointsScale.find((item) => total >= item.minPercentage) ?? null;
+  return calculateGradeScale(total);
+}
+
 export function getGpaScale(gpa: number): GradeScaleItem {
   const numGpa = Math.max(0, Math.min(4.0, Number(gpa) || 0));
   for (const item of GRADE_SCALE) {

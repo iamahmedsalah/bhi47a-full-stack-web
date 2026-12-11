@@ -52,6 +52,7 @@ import {
 } from './schemas/grading-scheme.schema';
 import { ControlAccessService } from './services/control-access.service';
 import { ControlGradesService } from './services/control-grades.service';
+import { ControlCourseworkService } from './services/control-coursework.service';
 import { ControlPartialEntryService } from './services/control-partial-entry.service';
 import { ControlPetitionsService } from './services/control-petitions.service';
 import { ControlPetitionNotificationsService } from './services/control-petition-notifications.service';
@@ -96,11 +97,12 @@ import { GradingSchemeService } from './services/grading-scheme.service';
     ControlAccessService,
     ControlSheetsService,
     ControlGradesService,
+    ControlCourseworkService,
     ControlPartialEntryService,
     ControlPetitionsService,
     ControlPetitionNotificationsService,
     GradingSchemeService,
   ],
-  exports: [ControlGradesService, ControlSheetsService],
+  exports: [ControlGradesService, ControlSheetsService, ControlCourseworkService],
 })
 export class ControlModule {}

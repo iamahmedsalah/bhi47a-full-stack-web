@@ -63,6 +63,13 @@ export class ControlSheet {
   @Prop({ type: Number, default: 0 })
   revision!: number;
 
+  @Prop({ type: Types.ObjectId })
+  courseworkRunId?: Types.ObjectId;
+
+  /** Serializes automatic coursework writes with corrections to the source sheets. */
+  @Prop({ type: Number, select: false })
+  courseworkSourceFence?: number;
+
   @Prop({ type: Object })
   submission?: {
     digest: string;

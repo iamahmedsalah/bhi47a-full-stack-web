@@ -26,6 +26,8 @@ export interface ControlCapabilities {
   canSubmitApproval: boolean;
   canApprove: boolean;
   canApproveFinal: boolean;
+  canPreviewCoursework?: boolean;
+  canApplyCoursework?: boolean;
   canReopen: boolean;
   canOpenPartial: boolean;
   canApproveOwn: boolean;
@@ -119,6 +121,8 @@ export class ControlAccessService {
       canSubmitApproval: gated(PERMISSIONS.CONTROL_SHEETS_SUBMIT_APPROVAL),
       canApprove: gated(PERMISSIONS.CONTROL_SHEETS_APPROVE),
       canApproveFinal: gated(PERMISSIONS.CONTROL_FINAL_APPROVE),
+      canPreviewCoursework: gated(PERMISSIONS.CONTROL_COURSEWORK_PREVIEW),
+      canApplyCoursework: gated(PERMISSIONS.CONTROL_COURSEWORK_APPLY),
       canReopen: gated(PERMISSIONS.CONTROL_SHEETS_REOPEN),
       canOpenPartial: gated(PERMISSIONS.CONTROL_PARTIAL_OPEN),
       canApproveOwn: gated(PERMISSIONS.CONTROL_SHEETS_APPROVE_OWN),

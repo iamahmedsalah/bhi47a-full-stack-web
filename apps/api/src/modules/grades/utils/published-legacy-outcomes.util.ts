@@ -1,5 +1,7 @@
 import {
   DEFAULT_CONTROL_COMPONENTS,
+  LEGACY_OFFICIAL_POINTS_SCALE_VERSION,
+  officialScaleForTotal,
   validateMark,
 } from '@student-portal/shared';
 import {
@@ -23,7 +25,13 @@ export function publishedLegacyOutcomes<T extends Grade>(grades: T[]) {
   return grades.flatMap((grade) => {
     if (grade.examType !== 'final' || grade.controlManaged) return [];
     const historical = historicalByAttempt.get(attemptKey(grade));
-    if (historical && historical.length !== DEFAULT_CONTROL_COMPONENTS.length)
+    const verifiedAggregate =
+      grade.maxGrade === 100 && historical?.length === 1;
+    if (
+      historical &&
+      !verifiedAggregate &&
+      historical.length !== DEFAULT_CONTROL_COMPONENTS.length
+    )
       return [];
 
     // A legacy /100 total is a whole-course result. Other standalone final
@@ -44,9 +52,13 @@ export function publishedLegacyOutcomes<T extends Grade>(grades: T[]) {
       const mark = marks.get(component.key);
       return mark ? [{ ...component, max: mark.maxGrade }] : [];
     });
-    if (historical && components.length !== DEFAULT_CONTROL_COMPONENTS.length)
+    if (
+      historical &&
+      !verifiedAggregate &&
+      components.length !== DEFAULT_CONTROL_COMPONENTS.length
+    )
       return [];
-    const officialResult = evaluateOfficialResult(
+    const result = evaluateOfficialResult(
       components,
       Object.fromEntries(
         [...marks].map(([type, mark]) => [
@@ -59,6 +71,19 @@ export function publishedLegacyOutcomes<T extends Grade>(grades: T[]) {
       ),
       DEFAULT_RESULT_POLICY,
     );
+    const legacyScale =
+      result.passed &&
+      result.total !== null &&
+      grade.officialPointsScaleVersion === LEGACY_OFFICIAL_POINTS_SCALE_VERSION
+        ? officialScaleForTotal(result.total, result.totalMax, LEGACY_OFFICIAL_POINTS_SCALE_VERSION)
+        : null;
+    const officialResult = legacyScale
+      ? {
+          ...result,
+          gradePoints: legacyScale.points,
+          letterGrade: legacyScale.letter,
+        }
+      : result;
     return officialResult.official ? [{ ...grade, officialResult }] : [];
   });
 }

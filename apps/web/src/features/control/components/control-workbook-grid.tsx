@@ -20,6 +20,7 @@ import {
   ArrowUpNarrowWide,
   ArrowUpToLine,
   Bell,
+  Ban,
   Calculator,
   CircleAlert,
   Copy,
@@ -28,11 +29,13 @@ import {
   FileEdit,
   FileSpreadsheet,
   ClipboardList,
+  Clock3,
   GitCompareArrows,
   Upload,
   History,
   SlidersHorizontal,
   Lock,
+  LogOut,
   Unlock,
   MoreVertical,
   Loader2,
@@ -46,6 +49,7 @@ import {
   Percent,
   ShieldCheck,
   UserCheck,
+  UserMinus,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -97,6 +101,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { getApiErrorMessage, getApiErrorDetails } from "@/lib/api";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useTableState } from "@/hooks/use-table-state";
 import { cn } from "@/lib/cn";
 import {
@@ -124,6 +129,7 @@ import { HelpNote } from "@/components/ui/help-note";
 import { normalizeSearchText } from "@/lib/search-text";
 import { ControlDownloadDialogs } from "./control-download-dialogs";
 import { ControlGraceDialog } from "./control-grace-dialog";
+import { CourseworkAutomationDialog } from "./coursework-automation-dialog";
 import { ControlImportLauncher } from "./control-import-launcher";
 import { ControlPartialOpenDialog } from "./control-partial-open-dialog";
 import { ControlPetitionCreateDialog } from "./control-petition-create-dialog";
@@ -153,6 +159,17 @@ const restrictedStates: readonly string[] = CONTROL_RESTRICTED_STATES;
 // drafts between authenticated principals, or persist grade drafts to disk.
 const EMPTY_ROWS: WorkbookRow[] = [];
 const NOT_ENTERED = "not_entered";
+const examStatusIcons: Partial<Record<string, typeof ClipboardList>> = {
+  [NOT_ENTERED]: ClipboardList,
+  present: CheckCircle2,
+  absent: UserMinus,
+  banned: Ban,
+  excused: FileCheck2,
+  withheld: Lock,
+  incomplete: Clock3,
+  withdrawn: LogOut,
+  military_withdrawal: LogOut,
+};
 const draftArchive = new Map<string, Record<string, Draft>>();
 
 function getBulkMarkChanges({
@@ -278,6 +295,7 @@ export function ControlWorkbookGrid({
   const { sheet, capabilities } = detail;
   const key = sheet.component;
   const [graceOpen, setGraceOpen] = useState(false);
+  const [courseworkOpen, setCourseworkOpen] = useState(false);
   const [partialOpenDialog, setPartialOpenDialog] = useState(false);
   const [partialAction, setPartialAction] = useState<
     "PARTIAL_SUBMIT" | "PARTIAL_SUBMIT_APPROVAL" | "PARTIAL_RETURN" | "PARTIAL_APPROVE" | null
@@ -337,6 +355,9 @@ export function ControlWorkbookGrid({
   const [drafts, setDrafts] = useState<Record<string, Draft>>(
     restoredDraft ?? {},
   );
+  const [withdrawalRow, setWithdrawalRow] = useState<WorkbookRow | null>(null);
+  const [militaryWithdrawal, setMilitaryWithdrawal] = useState(false);
+  const [requestingWithdrawal, setRequestingWithdrawal] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverConflicts, setServerConflicts] = useState<Record<string, ControlEntry | null>>({});
   const [selected, setSelected] = useState<string[]>([]);
@@ -719,7 +740,7 @@ export function ControlWorkbookGrid({
   }
   const canEditRow = useCallback(
     (row: WorkbookRow) => {
-      if (!caps.canEdit || row.tuition?.isBlocked || row.notRegistered) {
+      if (!caps.canEdit || row.tuition?.isBlocked || row.notRegistered || row.withdrawal) {
         return false;
       }
       if (isPartialOpen) {
@@ -1576,6 +1597,22 @@ export function ControlWorkbookGrid({
     }
   }
   const renderExamStatus = (row: WorkbookRow) => {
+    if (row.withdrawal) {
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+          <LogOut className="size-3.5 shrink-0" aria-hidden="true" />
+          {t(
+            row.withdrawal === "pending"
+              ? row.withdrawalKind === "military"
+                ? "militaryWithdrawalPending"
+                : "withdrawalPending"
+              : row.withdrawalKind === "military"
+                ? "states.military_withdrawal"
+                : "states.withdrawn",
+          )}
+        </span>
+      );
+    }
     if (row.tuition?.isBlocked) {
       return (
         <span className="inline-flex items-center gap-1 text-xs font-medium text-rose-400">
@@ -1588,37 +1625,61 @@ export function ControlWorkbookGrid({
     const savedStatus = row.components[key]?.status;
     const draft = drafts[row.studentId];
     const status = draft && !draft.error ? draft.status : savedStatus;
-    const label = status ? t(`states.${status}`) : t("notEntered");
+    const statusLabel = (value: string) => {
+      const Icon = examStatusIcons[value] ?? CircleAlert;
+      return (
+        <span className="inline-flex items-center gap-2">
+          <Icon className="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
+          {value === NOT_ENTERED ? t("notEntered") : t(`states.${value}`)}
+        </span>
+      );
+    };
     if (!canChangeExamStatus || !canEditRow(row)) {
       return (
         <span className="inline-flex rounded-md border px-2 py-1 text-xs font-medium">
-          {label}
+          {statusLabel(status ?? NOT_ENTERED)}
         </span>
       );
     }
 
     const options =
-      key === "midterm" ? CONTROL_MIDTERM_STATES : GRADE_STATUS_VALUES;
+      key === "midterm"
+        ? CONTROL_MIDTERM_STATES
+        : GRADE_STATUS_VALUES.filter((state) => state !== "excused");
     return (
       <Select
         value={status ?? NOT_ENTERED}
-        onValueChange={(value) => edit(row, "status", value)}
+        onValueChange={(value) => {
+          if (value === "withdrawn" || value === "military_withdrawal") {
+            setMilitaryWithdrawal(value === "military_withdrawal");
+            setWithdrawalRow(row);
+          }
+          else edit(row, "status", value);
+        }}
       >
         <SelectTrigger aria-label={`${row.studentCode} ${t("status")}`}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent dir={rtl ? "rtl" : "ltr"}>
-          <SelectItem value={NOT_ENTERED}>{t("notEntered")}</SelectItem>
+          <SelectItem value={NOT_ENTERED}>{statusLabel(NOT_ENTERED)}</SelectItem>
           {status && !(options as readonly string[]).includes(status) && (
             <SelectItem value={status} disabled>
-              {label}
+              {statusLabel(status)}
             </SelectItem>
           )}
           {options.map((state) => (
             <SelectItem key={state} value={state}>
-              {t(`states.${state}`)}
+              {statusLabel(state)}
             </SelectItem>
           ))}
+          {key === "final" && !isPartialOpen && !draft && (
+            <>
+              <SelectItem value="withdrawn">{statusLabel("withdrawn")}</SelectItem>
+              <SelectItem value="military_withdrawal">
+                {statusLabel("military_withdrawal")}
+              </SelectItem>
+            </>
+          )}
         </SelectContent>
       </Select>
     );
@@ -1805,6 +1866,15 @@ export function ControlWorkbookGrid({
   }
 
   const sheetTools: (AdminAction | null)[] = [
+    key === "coursework" && (caps.canPreviewCoursework || caps.canApplyCoursework) ? {
+      id: "coursework-automation",
+      label: t("courseworkAutomation.title"),
+      icon: <ClipboardList className="size-4" />,
+      disabled: busy || saving,
+      onSelect: async () => {
+        if (await save()) setCourseworkOpen(true);
+      },
+    } : null,
     (caps.canReview || caps.canApproveFinal) ? {
       id: "attempts",
       label: t("attempts"),
@@ -1874,6 +1944,65 @@ export function ControlWorkbookGrid({
 
   return (
     <div className="space-y-3" dir={rtl ? "rtl" : "ltr"}>
+      {courseworkOpen && (
+        <CourseworkAutomationDialog detail={detail} rtl={rtl} onClose={() => setCourseworkOpen(false)} onRefresh={refresh} />
+      )}
+      {withdrawalRow && (
+        <ConfirmDialog
+          open
+          dir={rtl ? "rtl" : "ltr"}
+          title={t(militaryWithdrawal ? "states.military_withdrawal" : "withdrawalRequest")}
+          description={
+            <>
+              {withdrawalRow.nameAr && rtl
+                ? withdrawalRow.nameAr
+                : withdrawalRow.name}{" "}
+              · <bdi>{withdrawalRow.studentCode}</bdi>
+              <br />
+              <bdi>{detail.course.code}</bdi> ·{" "}
+              {t("withdrawalPreview", {
+                hours: detail.course.creditHours || 3,
+                coursework: withdrawalRow.components.coursework?.score ?? "—",
+                midterm: withdrawalRow.components.midterm?.score ?? "—",
+                final: withdrawalRow.components.final?.score ?? "—",
+              })}
+              <br />
+              {t("withdrawalWarning")}
+            </>
+          }
+          onOpenChange={(open) => {
+            if (!open) setWithdrawalRow(null);
+          }}
+          confirmLabel={t("withdrawalRequest")}
+          cancelLabel={t("cancel")}
+          disabled={requestingWithdrawal}
+          onConfirm={() => {
+            setRequestingWithdrawal(true);
+            void applyControlChanges(sheet.id, {
+              expectedSchemeVersion: workbook.data?.scheme.version ?? 0,
+              changes: [
+                {
+                  studentId: withdrawalRow.studentId,
+                  expectedRev: withdrawalRow.components.final?.rev ?? 0,
+                  opId: crypto.randomUUID(),
+                  withdrawalRequested: true,
+                  withdrawalKind: militaryWithdrawal ? "military" : "standard",
+                },
+              ],
+            })
+              .then(async (response) => {
+                if (response.results[0]?.result !== "ok")
+                  throw new Error(
+                    response.results[0]?.message ?? t("withdrawalFailed"),
+                  );
+                toast.success(t("withdrawalPending"));
+                await refresh();
+              })
+              .catch((error) => toast.error(getApiErrorMessage(error)))
+              .finally(() => setRequestingWithdrawal(false));
+          }}
+        />
+      )}
       {!sheet.locked && graceOpen && (
         <ControlGraceDialog
           detail={detail}
@@ -3074,7 +3203,9 @@ export function ControlWorkbookGrid({
                     align="start"
                     className="z-50 min-w-36 rounded-xl border bg-background p-1 shadow-lg"
                   >
-                    {CONTROL_MIDTERM_STATES.map((status) => (
+                    {CONTROL_MIDTERM_STATES.filter(
+                      (status) => key === "midterm" || status !== "excused",
+                    ).map((status) => (
                       <DropdownMenuItem
                         key={status}
                         onSelect={() => setBulkMarkAction(status)}
@@ -3313,7 +3444,7 @@ export function ControlWorkbookGrid({
                 {t("code")}
               </th>
               <th data-workbook-identity="name" scope="col" className="p-3 text-start min-w-48">{t("name")}</th>
-              <th className="p-3">{t("coursework")} /20</th>
+              <th className="p-3">{t("coursework")} /{workbook.data?.scheme.components.find((component) => component.key === "coursework")?.max}</th>
               <th className="p-3">
                 {t("midterm")} /
                 {

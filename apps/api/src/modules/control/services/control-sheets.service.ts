@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import type { StudentProfile } from '../../students/schemas/student-profile.schema';
 import { getCancelledControlStudents } from '../utils/control-roster.util';
+import { courseWithdrawalRequests } from '../../registrations/utils/control-withdrawal.util';
 import { InjectModel } from '@nestjs/mongoose';
 import { type QueryFilter, Model, Types } from 'mongoose';
 import type { ClientSession } from 'mongoose';
@@ -18,6 +19,7 @@ import {
   formatStaffDisplayName,
   type ControlComponentKey,
   type Semester,
+  type WithdrawalKind,
 } from '@student-portal/shared';
 import {
   buildPaginationOptions,
@@ -57,6 +59,8 @@ import { GradingSchemeService } from './grading-scheme.service';
 import { toControlEntry, type ControlEntry } from '../utils/control-entry.util';
 
 export interface ControlRosterRow extends Partial<ControlEntry> {
+  withdrawal?: 'pending' | 'approved';
+  withdrawalKind?: WithdrawalKind;
   studentId: string;
   studentCode: string;
   name: string;
@@ -606,6 +610,7 @@ export class ControlSheetsService {
         id: String(course._id),
         code: course.code,
         name: course.name,
+        creditHours: course.creditHours || 3,
         nameAr: course.nameAr ?? null,
         nameEn: course.nameEn ?? null,
       },
@@ -618,11 +623,14 @@ export class ControlSheetsService {
         passThreshold,
       },
       capabilities: {
+        canPreviewCoursework: sheet.component === 'coursework' && caps.canPreviewCoursework,
+        canApplyCoursework: sheet.component === 'coursework' && caps.canApplyCoursework && canWriteGrades,
         canGrace: caps.canGrace && canWriteGrades,
         canManagePassThreshold: caps.canManagePassThreshold,
         canEdit:
           canWriteGrades &&
           !sheet.locked &&
+          !sheet.courseworkRunId &&
           (isPartialEditing
             ? caps.canEnter
             : workflowState === 'IN_REVIEW' || isPartialInReview
@@ -704,7 +712,18 @@ export class ControlSheetsService {
     ]);
     const gradeByStudent = new Map(grades.map((g) => [String(g.studentId), g]));
 
-    const allIds = new Set<string>([...rosterIds, ...gradeByStudent.keys()]);
+    const withdrawals =
+      sheet.component === 'final' && !isFacultyGradeEntry(user, sheet)
+        ? await courseWithdrawalRequests(this.gradeModel.db, sheet)
+        : [];
+    const withdrawalByStudent = new Map(
+      withdrawals.map((request) => [String(request.studentId), request]),
+    );
+    const allIds = new Set<string>([
+      ...rosterIds,
+      ...gradeByStudent.keys(),
+      ...withdrawals.map((request) => String(request.studentId)),
+    ]);
     const accountIds = [...allIds].map((id) => new Types.ObjectId(id));
     const statuses =
       (await this.registrationModel.db?.db
@@ -740,6 +759,8 @@ export class ControlSheetsService {
         name: u.name,
         nameAr: u.nameAr ?? null,
         notRegistered: !rosterIds.has(id) || enrollment.get(id) === 'CANCELLED',
+        withdrawal: withdrawalByStudent.get(id)?.state,
+        withdrawalKind: withdrawalByStudent.get(id)?.kind,
         ...(enrollment.get(id) === 'PROVISIONAL' ? { provisional: true } : {}),
         score: entry?.score ?? null,
         status:

@@ -78,16 +78,15 @@ export class ControlAttemptsService {
       digest: preview.digest,
       total: preview.comparisons.length,
       comparisons: preview.comparisons.slice((page - 1) * 50, page * 50),
-      icSources:
-        sheet.semester === 'summer'
-          ? preview.icSources.slice((page - 1) * 50, page * 50).map((row) => ({
-              ...row,
-              alreadyCarried: carriedKeys.has(
-                `${row.studentId}|${row.source.fingerprint}`,
-              ),
-            }))
-          : [],
-      icTotal: sheet.semester === 'summer' ? preview.icSources.length : 0,
+      icSources: preview.icSources
+        .slice((page - 1) * 50, page * 50)
+        .map((row) => ({
+          ...row,
+          alreadyCarried: carriedKeys.has(
+            `${row.studentId}|${row.source.fingerprint}`,
+          ),
+        })),
+      icTotal: preview.icSources.length,
       page,
       limit: 50,
     };
@@ -201,7 +200,7 @@ export class ControlAttemptsService {
     this.access.assertPermission(user, PERMISSIONS.CONTROL_SHEETS_REVIEW);
     const { sheet } = await this.sheets.requireSheetInScope(user, sheetId);
     await this.access.assertCourseGradeWrite(user, sheet.courseId, sheet);
-    if (sheet.semester !== 'summer') throw attemptConflict('IC_SUMMER_ONLY');
+    if (sheet.component !== 'final') throw attemptConflict('IC_FINAL_ONLY');
     const source = (await this.store.preview(sheet)).icSources.find((row) =>
       row.source.marks.some(
         (mark) => mark.component === 'final' && mark.id === sourceFinalId,
@@ -230,7 +229,7 @@ export class ControlAttemptsService {
       throw new ConflictException({
         code: 'IC_SCHEME_MISMATCH',
         message:
-          'Match the original grading maximums before carrying IC marks; no rescaling is allowed / اضبط توزيع الصيفي ليتطابق مع الأصل دون تحويل الدرجات',
+          'Match the original grading maximums before carrying IC marks; no rescaling is allowed / اضبط توزيع درجات الترم ليتطابق مع الأصل دون تحويل الدرجات',
       });
     const targets: Awaited<ReturnType<ControlSheetsService['openSheet']>>[] =
       [];

@@ -14,6 +14,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import type { ClientSession } from 'mongoose';
 import { createHash } from 'node:crypto';
+import { controlRegistrations } from '../../registrations/utils/control-withdrawal.util';
 import { RealtimeBus } from '../../../core/realtime/realtime-bus.service';
 import {
   CONTROL_RESTRICTED_STATES,
@@ -244,6 +245,8 @@ export class ControlGradesService {
       .session(session)
       .lean();
     if (!sheet) throw new NotFoundException('Sheet not found');
+    if (sheet.courseworkRunId)
+      throw new ConflictException('COURSEWORK_RUN_ACTIVE');
     const numericOnly = isFacultyGradeEntry(user, sheet);
     const isPartialOpen = sheet.workflowState === 'PARTIAL_OPEN';
     const partialPhase = sheet.partialCycle?.phase;
@@ -360,6 +363,52 @@ export class ControlGradesService {
     const appliedOps = new Map(priorOps.map((o) => [o.opId, o]));
     const seenStudents = new Set<string>();
     const seenOperations = new Set<string>();
+    const withdrawalRegistrations =
+      sheet.component === 'final'
+        ? await controlRegistrations(this.gradeModel.db)
+            .find(
+              {
+                studentId: { $in: studentObjectIds },
+                academicYear: sheet.academicYear,
+                semester: sheet.semester,
+                status: 'approved',
+              },
+              {
+                session,
+                projection: { studentId: 1, courses: 1, controlWithdrawals: 1 },
+              },
+            )
+            .toArray()
+        : [];
+    const registrationByStudent = new Map(
+      withdrawalRegistrations.map((registration) => [
+        String(registration.studentId),
+        registration,
+      ]),
+    );
+    const activeRelease =
+      sheet.component === 'final' &&
+      dto.changes.some((change) => change.withdrawalRequested)
+        ? await this.gradeModel.db
+            .db!.collection<{ releaseId: Types.ObjectId }>(
+              'control_release_pointers',
+            )
+            .findOne({ _id: sheet._id, active: true }, { session })
+        : null;
+    const published = activeRelease
+      ? await this.gradeModel.db
+          .db!.collection<{ marks: Array<{ studentId: Types.ObjectId }> }>(
+            'control_releases',
+          )
+          .findOne(
+            { _id: activeRelease.releaseId },
+            { session, projection: { 'marks.studentId': 1 } },
+          )
+      : null;
+    const publishedStudents = new Set(
+      published?.marks.map((mark) => String(mark.studentId)),
+    );
+    let requestedWithdrawal = false;
     const partialAllowedSet = isPartialOpen
       ? new Set(sheet.partialCycle?.allowedStudentIds ?? [])
       : null;
@@ -392,6 +441,14 @@ export class ControlGradesService {
             studentId: change.studentId,
             score: change.score ?? null,
             status: change.status ?? null,
+            ...(change.withdrawalRequested
+              ? {
+                  withdrawalRequested: true,
+                  ...(change.withdrawalKind === 'military'
+                    ? { withdrawalKind: 'military' }
+                    : {}),
+                }
+              : {}),
             expectedRev: change.expectedRev,
             attendanceMark: change.attendanceMark ?? null,
             quizzesMark: change.quizzesMark ?? null,
@@ -436,6 +493,137 @@ export class ControlGradesService {
 
       const student = studentById.get(change.studentId);
       const existing = docByStudent.get(change.studentId);
+      const registration = registrationByStudent.get(change.studentId);
+      const withdrawals = registration?.controlWithdrawals ?? [];
+      const pending = withdrawals.some(
+        (request) =>
+          request.courseId.equals(sheet.courseId) &&
+          request.state === 'pending',
+      );
+      if (change.withdrawalKind && !change.withdrawalRequested) {
+        results.push({
+          ...base,
+          result: 'invalid',
+          code: 'withdrawal_not_allowed',
+          message: 'The withdrawal kind requires a withdrawal request',
+        });
+        continue;
+      }
+      if (change.withdrawalRequested) {
+        const priorWithdrawal = withdrawals.find(
+          (request) => request.operationId === change.opId,
+        );
+        if (priorWithdrawal) {
+          results.push(
+            priorWithdrawal.courseId.equals(sheet.courseId) &&
+              priorWithdrawal.requestedBy.toString() === user._id &&
+              (priorWithdrawal.kind ?? 'standard') ===
+                (change.withdrawalKind ?? 'standard')
+              ? {
+                  ...base,
+                  result: 'ok',
+                  duplicate: true,
+                  entry: toControlEntry(existing),
+                }
+              : {
+                  ...base,
+                  result: 'invalid',
+                  code: 'op_id_reused',
+                  message: 'Operation ID belongs to a different request',
+                },
+          );
+          continue;
+        }
+        if (
+          sheet.component !== 'final' ||
+          numericOnly ||
+          !caps.canManageStates ||
+          isPartialOpen
+        ) {
+          results.push({
+            ...base,
+            result: 'forbidden',
+            code: 'withdrawal_not_allowed',
+            message:
+              'Withdrawal requests require an editable final sheet and state management permission',
+          });
+          continue;
+        }
+        if (
+          change.score != null ||
+          change.status != null ||
+          change.attendanceMark != null ||
+          change.quizzesMark != null
+        ) {
+          results.push({
+            ...base,
+            result: 'invalid',
+            code: 'score_not_allowed',
+            message: 'A withdrawal request carries no mark',
+          });
+          continue;
+        }
+        if (
+          !registration ||
+          !student ||
+          !rosterIds.has(change.studentId) ||
+          pending ||
+          existing?.isPublished ||
+          publishedStudents.has(change.studentId) ||
+          (existing?.rev ?? 0) !== change.expectedRev
+        ) {
+          results.push({
+            ...base,
+            result: 'conflict',
+            code: 'withdrawal_stale',
+            message:
+              'Refresh the registration and the final mark before requesting withdrawal',
+          });
+          continue;
+        }
+        const requestedAt = new Date();
+        const update = await controlRegistrations(this.gradeModel.db).updateOne(
+          { _id: registration._id, courses: registration.courses },
+          {
+            $push: {
+              controlWithdrawals: {
+                requestId: new Types.ObjectId(),
+                courseId: sheet.courseId,
+                courseCode: course.code,
+                courseName: course.name,
+                studentCode: student.studentCode ?? '',
+                creditHours: course.creditHours || 3,
+                state: 'pending',
+                kind: change.withdrawalKind ?? 'standard',
+                operationId: change.opId,
+                requestedBy: new Types.ObjectId(user._id),
+                requestedAt,
+                reason: (change.reason ?? dto.reason)?.trim() || undefined,
+              },
+            },
+            $set: { lastEditedAt: requestedAt },
+          },
+          { session },
+        );
+        if (!update.matchedCount)
+          throw new ConflictException('REGISTRATION_CHANGED');
+        requestedWithdrawal = true;
+        results.push({
+          ...base,
+          result: 'ok',
+          entry: toControlEntry(existing),
+        });
+        continue;
+      }
+      if (pending) {
+        results.push({
+          ...base,
+          result: 'conflict',
+          code: 'withdrawal_pending',
+          message: 'This student has a pending withdrawal request',
+        });
+        continue;
+      }
       const plan = planControlEntry(change, dto.reason, {
         rules,
         caps,
@@ -526,7 +714,7 @@ export class ControlGradesService {
       results.push({ ...base, result: 'ok', entry: toControlEntry(after) });
     }
 
-    if (auditRows.length > 0) {
+    if (auditRows.length > 0 || requestedWithdrawal) {
       // Every edit and transition writes the same sheet document. Concurrent
       // lock/review/entry transactions therefore conflict instead of passing a stale check.
       const sheetUpdateFilter = isPartialOpen
@@ -555,13 +743,15 @@ export class ControlGradesService {
       );
       if (touched.matchedCount !== 1)
         throw new ConflictException('SHEET_NOT_EDITABLE');
-      await this.auditModel.insertMany(auditRows, { session, ordered: true });
-      await this.schemes.freeze(
-        String(sheet.courseId),
-        sheet.academicYear,
-        sheet.semester,
-        session,
-      );
+      if (auditRows.length) {
+        await this.auditModel.insertMany(auditRows, { session, ordered: true });
+        await this.schemes.freeze(
+          String(sheet.courseId),
+          sheet.academicYear,
+          sheet.semester,
+          session,
+        );
+      }
     }
     const summary = { ok: 0, invalid: 0, conflict: 0, forbidden: 0 };
     for (const r of results) summary[r.result] += 1;
@@ -581,7 +771,8 @@ export class ControlGradesService {
           : results,
       summary,
       previousRevision,
-      revision: previousRevision + Number(auditRows.length > 0),
+      revision:
+        previousRevision + Number(auditRows.length > 0 || requestedWithdrawal),
     };
   }
 
@@ -649,6 +840,7 @@ export class ControlGradesService {
               attendanceMark: '',
               quizzesMark: '',
               grace: '',
+              courseworkCalculation: '',
             },
           },
           { new: true, session: args.session },
@@ -702,7 +894,7 @@ export class ControlGradesService {
             $unset: {
               controlApprovedRev: '',
               ...(rules.key === 'coursework'
-                ? { attendanceMark: '', quizzesMark: '' }
+                ? { attendanceMark: '', quizzesMark: '', courseworkCalculation: '' }
                 : {}),
             },
           },
@@ -842,6 +1034,12 @@ export function planControlEntry(
   const status: GradeStatus | null =
     change.status ?? (hasScore ? 'present' : null);
   const reason = (change.reason ?? batchReason)?.trim() || undefined;
+  if (status === 'withdrawn')
+    return reject(
+      'invalid',
+      'final_status',
+      'Submit a withdrawal request from the final sheet',
+    );
   if (
     (rules.key === 'coursework' || ctx.numericOnly) &&
     status !== null &&
@@ -861,9 +1059,20 @@ export function planControlEntry(
     return reject(
       'invalid',
       'midterm_status',
-      'Midterm accepts present, absent or banned only',
+      'Midterm accepts present, absent, banned or excused only',
     );
   }
+
+  if (
+    rules.key === 'final' &&
+    status === 'excused' &&
+    existing?.status !== 'excused'
+  )
+    return reject(
+      'invalid',
+      'final_status',
+      'Use the final withdrawal request to withdraw from the course',
+    );
 
   if (status === null) {
     if (!existing) return { kind: 'noop' };
@@ -890,17 +1099,15 @@ export function planControlEntry(
     (status && RESTRICTED.includes(status)) ||
     (existing?.status && RESTRICTED.includes(existing.status))
   ) {
-    const completesPartialAbsence =
+    const completesPartialExam =
       ctx.numericOnly &&
       ctx.partialAllowed &&
       canReenter &&
-      existing?.status === 'absent' &&
+      (existing?.status === 'absent' ||
+        (rules.key === 'midterm' && existing?.status === 'excused')) &&
       status === 'present' &&
       hasScore;
-    if (
-      (ctx.numericOnly || !caps.canManageStates) &&
-      !completesPartialAbsence
-    ) {
+    if ((ctx.numericOnly || !caps.canManageStates) && !completesPartialExam) {
       return reject(
         'forbidden',
         'states_permission',

@@ -66,6 +66,7 @@ interface DraftPetitionRow {
 const SCORELESS = CONTROL_SCORELESS_STATES as readonly string[];
 
 const STATUS_LABELS: Record<GradeStatus, { ar: string; en: string }> = {
+  withdrawn: { ar: "منسحب", en: "Withdrawn" },
   present: { ar: "حاضر", en: "Present" },
   absent: { ar: "غائب", en: "Absent" },
   excused: { ar: "بعذر", en: "Excused" },
@@ -148,7 +149,7 @@ export function ControlPetitionCreateDialog({
     () =>
       (component === "midterm"
         ? CONTROL_MIDTERM_STATES
-        : GRADE_STATUS_VALUES) as readonly GradeStatus[],
+        : GRADE_STATUS_VALUES.filter((status) => status !== "excused")) as readonly GradeStatus[],
     [component],
   );
 

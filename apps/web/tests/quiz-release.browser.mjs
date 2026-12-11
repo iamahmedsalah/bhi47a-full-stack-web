@@ -289,10 +289,18 @@ const server = http.createServer(async (req, res) => {
       }
       if (pathname === `/admin/quizzes/${fixtureId}/submissions`) {
         reportReads++;
-        res.end(JSON.stringify([{ _id: fixtureId, studentId: fixtureId, studentCode: 'TEST001', studentName: 'Synthetic student',
+        const submission = { _id: fixtureId, studentId: fixtureId, studentCode: 'TEST001', studentName: 'Synthetic student',
           score: 1.5, totalMarks: 2, percentage: 75, isPassed: true, submittedAt: new Date().toISOString(), durationSeconds: 8,
-          assignedQuestions: reviewQuestions, answers: [{ questionId: 'q-tf', selectedOptionIndex: -1, isCorrect: false, pointsAwarded: 0 },
-            { questionId: 'q1', selectedOptionIndex: 0, isCorrect: true, pointsAwarded: 1.5 }] }])); return;
+          assignedQuestions: [...reviewQuestions],
+          answers: [{ questionId: 'q-tf', selectedOptionIndex: -1, isCorrect: false, pointsAwarded: 0 },
+            { questionId: 'q1', selectedOptionIndex: 0, isCorrect: true, pointsAwarded: 1.5 }] };
+        if (settings.presentationVersion === 2) {
+          submission.totalMarks = 2.5;
+          submission.percentage = 60;
+          submission.assignedQuestions.push({ ...base.questions[0], id: 'q-incorrect', text: 'A second choice question', points: 0.5 });
+          submission.answers.push({ questionId: 'q-incorrect', selectedOptionIndex: 1, isCorrect: false, pointsAwarded: 0 });
+        }
+        res.end(JSON.stringify([submission])); return;
       }
       if (pathname === `/admin/quizzes/${fixtureId}/analytics`) {
         analysisReads++;
@@ -1181,10 +1189,51 @@ try {
     const mcq = review.getByRole('region', { name: text('Question 1 — Choose the Correct Answer', 'السؤال الأول — اختر الإجابة الصحيحة') });
     const tf = review.getByRole('region', { name: text('Question 2 — True or False', 'السؤال الثاني — صح أم خطأ') });
     await mcq.getByText('1.1', { exact: true }).waitFor();
-    await mcq.getByText(text('A', 'أ'), { exact: true }).waitFor();
+    await mcq.getByText(text('A', 'أ'), { exact: true }).first().waitFor();
     await mcq.getByText(text('Student Answer (Correct)', 'إجابة الطالب (صحيحة)'), { exact: true }).waitFor();
     await tf.getByText('2.1', { exact: true }).waitFor();
     await tf.getByText(text('Unanswered', 'لم يُجب'), { exact: true }).waitFor();
+    if (locale === 'ar') await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => {
+      window.quizAnswerSheet = null;
+      const observer = new MutationObserver(() => {
+        const sheet = document.querySelector('[data-quiz-answer-sheet]');
+        if (!sheet) return;
+        observer.disconnect();
+        window.quizAnswerSheet = {
+          dir: sheet.dir,
+          text: sheet.textContent,
+          rows: Array.from(sheet.querySelectorAll('li'), (row) => Array.from(row.children, (cell) => cell.textContent)),
+          images: sheet.querySelectorAll('img').length,
+        };
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      review.getByRole('button', { name: text('Download as Image', 'تحميل ورقة الإجابة كصورة'), exact: true }).click(),
+    ]);
+    assert.equal(download.suggestedFilename(), 'quiz-submission-TEST001-Release fixture.png');
+    const exportedFile = path.join(output, `student-answer-sheet-${locale}.png`);
+    await download.saveAs(exportedFile);
+    const png = await fs.readFile(exportedFile);
+    assert.equal(png.subarray(1, 4).toString('ascii'), 'PNG');
+    assert.equal(png.readUInt32BE(16), 1920, 'export width is independent of the browser viewport');
+    assert.ok(png.readUInt32BE(20) < 1400, 'compact response summary fits on one sheet');
+    const sheet = await page.evaluate(() => window.quizAnswerSheet);
+    assert.equal(sheet.dir, locale === 'ar' ? 'rtl' : 'ltr');
+    for (const value of ['Synthetic student', 'TEST001', 'Release fixture', '60%', text('Student answer summary', 'ملخص إجابات الطالب')]) {
+      assert.ok(sheet.text.includes(value));
+    }
+    assert.deepEqual(sheet.rows, [
+      ['1.1', text('Correct', 'صحيحة'), '1.5 / 1.5'],
+      ['1.2', text('Incorrect', 'خاطئة'), '0 / 0.5'],
+      ['2.1', text('Unanswered', 'لم يُجب'), '0 / 0.5'],
+    ]);
+    assert.equal(sheet.images, 0);
+    assert.ok(!sheet.text.includes('Two plus two?') && !sheet.text.includes('A second choice question'));
+    await mcq.getByText('Two plus two?', { exact: true }).waitFor();
+    await page.locator('[data-quiz-answer-sheet]').waitFor({ state: 'detached' });
   }
   reset();
   settings.questions = reviewQuestions;

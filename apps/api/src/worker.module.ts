@@ -10,6 +10,8 @@ import { DatabaseModule } from './database/database.module';
 import { RAG_INGESTION_QUEUE } from './modules/ai/services/rag-ingestion.service';
 import { GradesModule } from './modules/grades/grades.module';
 import { GradesService } from './modules/grades/grades.service';
+import { ControlModule } from './modules/control/control.module';
+import { ControlCourseworkService } from './modules/control/services/control-coursework.service';
 import { EmailsModule } from './modules/emails/emails.module';
 import { EmailsService } from './modules/emails/emails.service';
 import { NotificationsModule } from './modules/notifications/notifications.module';
@@ -35,6 +37,7 @@ const healthPath = () => join(tmpdir(), 'student-portal-worker-health.json');
     QuizzesModule,
     RealtimeBusModule,
     GradesModule,
+    ControlModule,
   ],
 })
 export class WorkerModule implements OnModuleInit, OnModuleDestroy {
@@ -42,6 +45,7 @@ export class WorkerModule implements OnModuleInit, OnModuleDestroy {
   private timer?: ReturnType<typeof setInterval>;
   private tick?: Promise<void>;
   private controlTick?: Promise<void>;
+  private courseworkTick?: Promise<void>;
   private quizTick?: Promise<void>;
   private quizImageTick?: Promise<void>;
   private quizArchiveTick?: Promise<void>;
@@ -54,6 +58,7 @@ export class WorkerModule implements OnModuleInit, OnModuleDestroy {
     private readonly notifications: NotificationsService,
     private readonly quizzes: QuizzesService,
     private readonly grades: GradesService,
+    private readonly coursework: ControlCourseworkService,
   ) {}
 
   onModuleInit() {
@@ -86,6 +91,9 @@ export class WorkerModule implements OnModuleInit, OnModuleDestroy {
       ).finally(() => {
         this.controlTick = undefined;
       });
+      this.courseworkTick ??= this.coursework.processQueued()
+        .catch(() => this.logger.warn('Coursework worker tick failed'))
+        .finally(() => { this.courseworkTick = undefined; });
       this.quizTick ??= this.runMaintenance('quizzes', () =>
         this.quizzes.recoverQuizSubmissions(),
       ).finally(() => {
@@ -104,6 +112,7 @@ export class WorkerModule implements OnModuleInit, OnModuleDestroy {
     await Promise.all([
       this.tick,
       this.controlTick,
+      this.courseworkTick,
       this.quizTick,
       this.quizImageTick,
       this.quizArchiveTick,

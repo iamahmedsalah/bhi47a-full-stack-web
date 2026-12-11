@@ -16,6 +16,8 @@ import { PasswordInput } from '@/components/ui/password-input';
 import { CopyButton } from '@/components/ui/copy-button';
 import { isGoogleClientConfigured, useGoogleSignIn } from '@/hooks/use-google-signin';
 import { useGoogleSignInCapabilities } from '@/features/auth/google-sign-in';
+import { getRegistrationHistory, registrationKeys } from '@/features/registration/api';
+import { RegistrationCourseOutcomes } from '@/features/registration/components/registration-history-card';
 import {
   Loader2,
   GraduationCap,
@@ -154,6 +156,12 @@ export default function StudentProfilePage() {
         return null;
       }
     },
+  });
+
+  const registrationHistory = useQuery({
+    queryKey: registrationKeys.history(),
+    queryFn: getRegistrationHistory,
+    enabled: activeTab === "academic",
   });
 
   const isEnglish = tCommon('search') === 'Search...';
@@ -711,6 +719,25 @@ export default function StudentProfilePage() {
             transition={{ duration: 0.25 }}
             className="space-y-6"
           >
+            {registrationHistory.data?.some(
+              (registration) => registration.courseOutcomes?.length,
+            ) && (
+              <Card className="space-y-3 border-border/70 bg-card/45 p-5">
+                <h3 className="font-bold">
+                  {isEnglish
+                    ? "Course outcomes by term"
+                    : "حالات المواد حسب الترم"}
+                </h3>
+                {registrationHistory.data.map((registration) => (
+                  <RegistrationCourseOutcomes
+                    key={registration._id}
+                    registration={registration}
+                    isEnglish={isEnglish}
+                    showTerm
+                  />
+                ))}
+              </Card>
+            )}
             {/* Grid 0: Cumulative Academic Standing & Credit Hours */}
             <Card className="rounded-2xl border border-primary/30 bg-linear-to-br from-card/80 via-card/50 to-primary/5 p-6 backdrop-blur-md shadow-md space-y-4">
               <div className="flex items-center justify-between border-b border-border/60 pb-3">

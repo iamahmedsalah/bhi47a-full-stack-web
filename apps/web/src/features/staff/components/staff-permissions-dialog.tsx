@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import {
   formatStaffDisplayName,
+  PERMISSIONS,
   type Permission,
 } from "@student-portal/shared";
 import { Button } from "@/components/ui/button";
@@ -36,7 +37,7 @@ export function StaffPermissionsDialog({
   const t = useTranslations("staff");
   const locale = useLocale();
   const [selected, setSelected] = useState<Permission[]>(
-    staff.permissions ?? [],
+    () => staff.permissions.filter((permission) => permission !== PERMISSIONS.CONTROL_COURSEWORK_RULES),
   );
 
   return (

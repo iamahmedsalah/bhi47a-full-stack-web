@@ -21,6 +21,7 @@ import {
 } from "@/lib/result-certificate";
 import {
   calculateGradeScale,
+  GRADE_SCALE,
   getGpaScale,
   type GradeStatus,
 } from "@student-portal/shared";
@@ -41,6 +42,7 @@ export interface StudentResultGrade {
     letterGrade: string;
   };
   grade?: number | null;
+  letterGrade?: string;
   maxGrade: number;
   status: GradeStatus;
   academicYear: string;
@@ -61,7 +63,7 @@ interface CourseGradesGroup {
   officialResult?: StudentResultGrade["officialResult"];
   midterm?: Pick<StudentResultGrade, "grade" | "maxGrade" | "status">;
   coursework?: Pick<StudentResultGrade, "grade" | "maxGrade" | "status">;
-  final?: Pick<StudentResultGrade, "grade" | "maxGrade" | "status">;
+  final?: Pick<StudentResultGrade, "grade" | "maxGrade" | "status" | "letterGrade">;
 }
 
 export interface StudentAcademicSummary {
@@ -268,6 +270,7 @@ export function StudentResultView({
         grade: g.grade,
         maxGrade: g.maxGrade,
         status: g.status,
+        letterGrade: g.officialResult?.letterGrade ?? g.letterGrade,
       };
     }
   });
@@ -374,8 +377,11 @@ export function StudentResultView({
       );
       const status =
         course.final?.status === "incomplete" ||
+        course.final?.status === "withdrawn" ||
         course.final?.status === "excused"
-          ? tControl(`states.${course.final.status}`)
+          ? tControl(course.final.status === "withdrawn" && course.final.letterGrade === "MW"
+              ? "states.military_withdrawal"
+              : `states.${course.final.status}`)
           : !course.final && course.midterm && !isAbsent && !isBanned
             ? tControl("midterm")
             : !outcome && !isAbsent && !isBanned
@@ -416,15 +422,17 @@ export function StudentResultView({
         status,
         creditHours: outcome ? course.creditHours : undefined,
         letterGrade:
-          outcome ||
-          course.final?.status === "incomplete" ||
-          course.final?.status === "banned"
-            ? course.final?.status === "incomplete"
-              ? "IC"
-              : course.final?.status === "banned"
-                ? "FX"
-                : (outcome?.letterGrade ?? courseScale.letter)
-            : undefined,
+          course.final?.status === "withdrawn"
+            ? course.final.letterGrade === "MW" ? "MW" : "W"
+            : outcome ||
+                course.final?.status === "incomplete" ||
+                course.final?.status === "banned"
+              ? course.final?.status === "incomplete"
+                ? "IC"
+                : course.final?.status === "banned"
+                  ? "FX"
+                  : (outcome?.letterGrade ?? courseScale.letter)
+              : undefined,
       };
     }),
   });
@@ -578,9 +586,12 @@ export function StudentResultView({
               "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30";
           } else if (
             course.final?.status === "incomplete" ||
+            course.final?.status === "withdrawn" ||
             course.final?.status === "excused"
           ) {
-            statusText = tControl(`states.${course.final.status}`);
+            statusText = tControl(course.final.status === "withdrawn" && course.final.letterGrade === "MW"
+              ? "states.military_withdrawal"
+              : `states.${course.final.status}`);
             statusBadgeClass =
               "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30";
           } else if (!outcome) {
@@ -605,32 +616,37 @@ export function StudentResultView({
                 : (course.final?.status ?? course.midterm?.status),
           );
 
+          const letter =
+            course.final?.status === "withdrawn"
+              ? course.final.letterGrade === "MW" ? "MW" : "W"
+              : course.final?.status === "incomplete"
+                ? "IC"
+                : course.final?.status === "banned"
+                  ? "FX"
+                  : outcome
+                    ? (outcome.letterGrade ?? scale.letter)
+                    : undefined;
+          const gradeBand = GRADE_SCALE.find((band) => band.letter === letter);
+          const letterLabel = gradeBand ? (isEnglish ? gradeBand.nameEn : gradeBand.nameAr) : undefined;
+
           let letterColor = "bg-secondary text-foreground border-border";
-          if (scale.letter.startsWith("A")) {
+          if (letter?.startsWith("A")) {
             letterColor =
               "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 font-black";
-          } else if (scale.letter.startsWith("B")) {
+          } else if (letter?.startsWith("B")) {
             letterColor =
               "bg-teal-500/15 text-teal-600 dark:text-teal-400 border-teal-500/30 font-bold";
-          } else if (scale.letter.startsWith("C")) {
+          } else if (letter?.startsWith("C")) {
             letterColor =
               "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 font-bold";
-          } else if (scale.letter.startsWith("D")) {
+          } else if (letter?.startsWith("D")) {
             letterColor =
               "bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30 font-bold";
-          } else if (scale.letter === "F" || scale.letter === "FX") {
+          } else if (letter === "F" || letter === "FX") {
             letterColor =
               "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30 font-black";
           }
 
-          const letter =
-            course.final?.status === "incomplete"
-              ? "IC"
-              : course.final?.status === "banned"
-                ? "FX"
-                : outcome
-                  ? (outcome.letterGrade ?? scale.letter)
-                  : undefined;
           return {
             course,
             outcome,
@@ -638,6 +654,7 @@ export function StudentResultView({
             statusText,
             statusBadgeClass,
             letter,
+            letterLabel,
             letterColor,
           };
         });
@@ -750,6 +767,7 @@ export function StudentResultView({
                     statusText,
                     statusBadgeClass,
                     letter,
+                    letterLabel,
                     letterColor,
                   }) => {
                     const onlyMidterm = Boolean(
@@ -818,6 +836,7 @@ export function StudentResultView({
                             <div className="flex min-w-0 flex-wrap items-center gap-1.5 @min-[320px]/results:justify-end">
                               {letter && (
                                 <bdi
+                                  title={letterLabel}
                                   className={`rounded-lg border px-2 py-1 font-mono text-xs ${letterColor}`}
                                 >
                                   {letter}
@@ -870,6 +889,7 @@ export function StudentResultView({
                                   >
                                     {outcome.percentage.toFixed(1)}%
                                   </bdi>
+                                  <GradePoints outcome={outcome} isEnglish={isEnglish} />
                                 </dd>
                               </div>
                             )}
@@ -979,6 +999,7 @@ export function StudentResultView({
                       statusText,
                       statusBadgeClass,
                       letter,
+                      letterLabel,
                       letterColor,
                     } = row;
                     return (
@@ -1089,6 +1110,7 @@ export function StudentResultView({
                           <div className="flex items-center justify-end gap-2">
                             {letter && (
                               <span
+                                title={letterLabel}
                                 className={`font-mono text-xs px-2.5 py-1 rounded-squircle border shadow-xs ${letterColor}`}
                               >
                                 {letter}
@@ -1100,6 +1122,7 @@ export function StudentResultView({
                               {statusText}
                             </span>
                           </div>
+                          {outcome && <GradePoints outcome={outcome} isEnglish={isEnglish} />}
                         </td>
                       </tr>
                     );
@@ -1111,6 +1134,17 @@ export function StudentResultView({
         );
       })}
     </div>
+  );
+}
+
+function GradePoints({ outcome, isEnglish }: {
+  outcome: NonNullable<ReturnType<typeof officialCourseOutcome>>;
+  isEnglish: boolean;
+}) {
+  return (
+    <p className="mt-1 text-xs text-muted-foreground">
+      {isEnglish ? "Points" : "النقاط"} <bdi className="font-mono">{outcome.passed ? outcome.gradePoints ?? "—" : "—"}</bdi>
+    </p>
   );
 }
 

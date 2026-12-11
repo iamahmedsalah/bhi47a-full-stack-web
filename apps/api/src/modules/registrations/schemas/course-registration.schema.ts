@@ -1,16 +1,43 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document, Types } from 'mongoose';
+import type { WithdrawalKind } from '@student-portal/shared';
 
 export type RegistrationSource = 'student' | 'advisor' | 'system';
 export type RegistrationStatus = 'pending' | 'approved' | 'rejected';
 
 export type CourseRegistrationDocument = CourseRegistration & Document;
 
+export interface ControlWithdrawalRequest {
+  kind?: WithdrawalKind;
+  requestId: Types.ObjectId;
+  courseId: Types.ObjectId;
+  courseCode: string;
+  courseName: string;
+  studentCode: string;
+  creditHours: number;
+  state: 'pending' | 'approved' | 'rejected';
+  operationId: string;
+  requestedBy: Types.ObjectId;
+  requestedAt: Date;
+  reason?: string;
+  decidedBy?: Types.ObjectId;
+  decidedAt?: Date;
+  removedMarks?: Array<{
+    component: string;
+    score: number;
+    status: string;
+    revision: number;
+  }>;
+}
+
 @Schema({
   collection: 'course_registrations',
   timestamps: true,
 })
 export class CourseRegistration {
+  @Prop({ type: [Object], default: undefined, select: false })
+  controlWithdrawals?: ControlWithdrawalRequest[];
+
   @Prop({
     type: [
       {
@@ -136,3 +163,11 @@ CourseRegistrationSchema.index({
   studentId: 1,
 });
 CourseRegistrationSchema.index({ studentId: 1, status: 1, createdAt: -1 });
+CourseRegistrationSchema.index(
+  { academicYear: 1, semester: 1, 'controlWithdrawals.courseId': 1 },
+  {
+    partialFilterExpression: {
+      'controlWithdrawals.courseId': { $exists: true },
+    },
+  },
+);

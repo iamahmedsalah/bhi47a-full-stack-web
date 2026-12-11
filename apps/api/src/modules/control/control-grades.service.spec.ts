@@ -72,7 +72,15 @@ function build(options: {
     endSession: jest.fn(),
   };
   const gradeModel = {
-    db: { startSession: jest.fn().mockResolvedValue(session) },
+    db: {
+      startSession: jest.fn().mockResolvedValue(session),
+      models: {},
+      db: {
+        collection: () => ({
+          find: () => ({ toArray: () => Promise.resolve([]) }),
+        }),
+      },
+    },
     find: jest.fn(() => chain(existing)),
     findOne: jest.fn(() => chain(existing[0] ?? null)),
     findOneAndUpdate: jest.fn(() => {
@@ -248,7 +256,7 @@ describe('ControlGradesService.applyChanges', () => {
       }),
     ).rejects.toBeInstanceOf(ConflictException);
   });
-  it.each(['excused', 'incomplete', 'withheld'] as const)(
+  it.each(['incomplete', 'withheld'] as const)(
     'rejects new midterm state %s even with state permission',
     async (status) => {
       const ctx = build({ caps: { canManageStates: true } });
@@ -436,7 +444,7 @@ describe('ControlGradesService.applyChanges', () => {
     });
   });
 
-  it.each(['banned', 'incomplete', 'excused', 'withheld'] as const)(
+  it.each(['banned', 'incomplete', 'withheld'] as const)(
     'saves %s without a reason while retaining state permissions',
     async (status) => {
       const score = status === 'withheld' ? 12 : undefined;
@@ -464,7 +472,7 @@ describe('ControlGradesService.applyChanges', () => {
     },
   );
   it('requires control.states.manage but permits excused without a reason', async () => {
-    const denied = build({ component: 'final' });
+    const denied = build({});
     const deniedRes = await denied.service.applyChanges(
       denied.user,
       denied.sheetId,
@@ -484,7 +492,6 @@ describe('ControlGradesService.applyChanges', () => {
     });
 
     const noReason = build({
-      component: 'final',
       caps: { canManageStates: true },
     });
     const noReasonRes = await noReason.service.applyChanges(
@@ -496,7 +503,7 @@ describe('ControlGradesService.applyChanges', () => {
     );
     expect(noReasonRes.results[0].result).toBe('ok');
 
-    const ok = build({ component: 'final', caps: { canManageStates: true } });
+    const ok = build({ caps: { canManageStates: true } });
     const okRes = await ok.service.applyChanges(ok.user, ok.sheetId, {
       changes: [
         ok.change({
@@ -507,6 +514,17 @@ describe('ControlGradesService.applyChanges', () => {
       ],
     });
     expect(okRes.results[0].result).toBe('ok');
+  });
+
+  it('rejects a new excused final grade even with state permission', async () => {
+    const ctx = build({ component: 'final', caps: { canManageStates: true } });
+    await expect(
+      ctx.service.applyChanges(ctx.user, ctx.sheetId, {
+        changes: [ctx.change({ score: null, status: 'excused' })],
+      }),
+    ).resolves.toMatchObject({
+      results: [{ result: 'invalid', code: 'final_status' }],
+    });
   });
 
   it('blocks editing a published grade without the permission', async () => {

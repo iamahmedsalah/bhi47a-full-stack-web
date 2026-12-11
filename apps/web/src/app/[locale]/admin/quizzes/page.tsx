@@ -2,6 +2,7 @@
 import { useHydrated } from "@/hooks/use-hydrated";
 
 import React, { useState, useMemo, Suspense } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import { useTranslations } from 'next-intl';
 import type { QuizReleaseMode } from '@student-portal/shared';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -18,6 +19,7 @@ import { QuizResumeSetting } from '@/features/quizzes/components/quiz-resume-set
 import { QuizRetryState } from '@/features/quizzes/components/quiz-retry-state';
 import { ProtectedQuestionImage } from '@/features/quizzes/components/protected-question-image';
 import { QuizSections } from '@/features/quizzes/components/quiz-sections';
+import { QuizAnswerSheetSummary } from '@/features/quizzes/components/quiz-answer-sheet-summary';
 import { releaseStatus } from '@/features/quizzes/release-utils';
 import { localizedTrueFalse, quizOptionLetter } from '@/features/quizzes/quiz-options';
 import { useQuizReleaseRefresh } from '@/features/quizzes/use-quiz-release-refresh';
@@ -1137,10 +1139,15 @@ function StudentSubmissionDetailDialog({
   const questions = submission.assignedQuestions?.length ? submission.assignedQuestions
     : (quiz.questions ?? []).filter((q) => !quiz.randomizeQuestions || answersMap.has(q.id) || (q._id && answersMap.has(String(q._id))));
 
+  const getAnswer = (question: (typeof questions)[number], index: number) =>
+    answersMap.get(question.id) || (question._id && answersMap.get(String(question._id))) ||
+    (!isV2 ? submission.answers?.[index] : undefined);
+
   const handleDownloadImage = async () => {
-    if (!printSheetRef.current) return;
+    if (isExportingImage) return;
     try {
-      setIsExportingImage(true);
+      // Capture requires a mounted DOM node before the export starts.
+      flushSync(() => setIsExportingImage(true));
       const studentIdentifier = submission.studentCode || 'student';
       const cleanTitle = (quiz.title || 'quiz').replace(/[/\\?%*:|"<>]/g, '_');
       const filename = `quiz-submission-${studentIdentifier}-${cleanTitle}.png`;
@@ -1167,6 +1174,105 @@ function StudentSubmissionDetailDialog({
     : submission.studentNameEn || submission.studentName || submission.studentNameAr;
 
   const correctAnswersCount = (submission.answers || []).filter((a) => a.isCorrect).length;
+
+  const renderOverview = (forImage = false) => (
+    <>
+      <div className={`flex justify-between gap-4 p-4 rounded-xl border border-white/10 bg-secondary/30 ${forImage ? "items-center" : "flex-col sm:flex-row sm:items-center"}`}>
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-bold text-foreground">
+              {studentDisplayName}
+            </span>
+            <span className="font-mono text-xs px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+              {submission.studentCode}
+            </span>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {quiz.courseCode} · {isAr ? quiz.courseNameAr || quiz.courseName : quiz.courseName}
+          </p>
+          <p className="text-xs text-primary font-medium">
+            {quiz.title}
+          </p>
+        </div>
+
+        <div className={`flex flex-wrap gap-1 text-xs text-muted-foreground ${forImage ? "flex-col items-end" : "sm:flex-col sm:items-end"}`}>
+          <div className="flex items-center gap-1.5">
+            <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
+            <span>
+              {new Date(submission.submittedAt).toLocaleDateString(
+                isAr ? 'ar-EG' : 'en-GB',
+                {
+                  weekday: 'short',
+                  year: 'numeric',
+                  month: 'short',
+                  day: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  timeZone: 'Africa/Cairo',
+                },
+              )}
+            </span>
+          </div>
+          {submission.durationSeconds > 0 && (
+            <div className="flex items-center gap-1.5 font-mono">
+              <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+              <span>
+                {Math.floor(submission.durationSeconds / 60)} {isAr ? 'دقيقة' : 'min'}{' '}
+                {submission.durationSeconds % 60} {isAr ? 'ثانية' : 'sec'}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className={`grid gap-3 ${forImage ? "grid-cols-4" : "grid-cols-2 sm:grid-cols-4"}`}>
+        <div className="rounded-xl border border-white/10 bg-secondary/40 p-3 text-center">
+          <span className="text-[11px] font-medium text-muted-foreground">
+            {isAr ? 'الدرجة المحصلة' : 'Score'}
+          </span>
+          <div className="mt-1 text-xl font-bold font-mono text-primary">
+            {submission.score} <span className="text-xs text-muted-foreground">/ {submission.totalMarks}</span>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-white/10 bg-secondary/40 p-3 text-center">
+          <span className="text-[11px] font-medium text-muted-foreground">
+            {isAr ? 'النسبة المئوية' : 'Percentage'}
+          </span>
+          <div className="mt-1 text-xl font-bold font-mono text-foreground">
+            {submission.percentage}%
+          </div>
+        </div>
+
+        <div
+          className={`rounded-xl border p-3 text-center ${
+            submission.isPassed
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
+              : 'border-rose-500/30 bg-rose-500/10 text-rose-400'
+          }`}
+        >
+          <span className="text-[11px] font-medium">
+            {isAr ? 'النتيجة النهائية' : 'Result'}
+          </span>
+          <div className="mt-1 text-lg font-bold">
+            {submission.isPassed
+              ? isAr ? 'ناجح' : 'Passed'
+              : isAr ? 'راسب' : 'Failed'}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-white/10 bg-secondary/40 p-3 text-center">
+          <span className="text-[11px] font-medium text-muted-foreground">
+            {isAr ? 'الأسئلة الصحيحة' : 'Correct Answers'}
+          </span>
+          <div className="mt-1 text-xl font-bold font-mono text-emerald-500">
+            {correctAnswersCount}{' '}
+            <span className="text-xs text-muted-foreground">/ {questions.length}</span>
+          </div>
+        </div>
+      </div>
+    </>
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1216,107 +1322,10 @@ function StudentSubmissionDetailDialog({
           </div>
         </DialogHeader>
 
-        {/* Printable / Capturable Container */}
         <div
-          ref={printSheetRef}
           className="space-y-6 pt-3 bg-card/60 p-5 rounded-2xl border border-white/10"
         >
-          {/* Header Card for exported image / sheet */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border border-white/10 bg-secondary/30">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-bold text-foreground">
-                  {studentDisplayName}
-                </span>
-                <span className="font-mono text-xs px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
-                  {submission.studentCode}
-                </span>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {quiz.courseCode} · {isAr ? quiz.courseNameAr || quiz.courseName : quiz.courseName}
-              </p>
-              <p className="text-xs text-primary font-medium">
-                {quiz.title}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap sm:flex-col sm:items-end gap-1 text-xs text-muted-foreground">
-              <div className="flex items-center gap-1.5">
-                <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-                <span>
-                  {new Date(submission.submittedAt).toLocaleDateString(
-                    isAr ? 'ar-EG' : 'en-GB',
-                    {
-                      weekday: 'short',
-                      year: 'numeric',
-                      month: 'short',
-                      day: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      timeZone: 'Africa/Cairo',
-                    },
-                  )}
-                </span>
-              </div>
-              {submission.durationSeconds > 0 && (
-                <div className="flex items-center gap-1.5 font-mono">
-                  <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span>
-                    {Math.floor(submission.durationSeconds / 60)} {isAr ? 'دقيقة' : 'min'}{' '}
-                    {submission.durationSeconds % 60} {isAr ? 'ثانية' : 'sec'}
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* KPI Score Cards */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-xl border border-white/10 bg-secondary/40 p-3 text-center">
-              <span className="text-[11px] font-medium text-muted-foreground">
-                {isAr ? 'الدرجة المحصلة' : 'Score'}
-              </span>
-              <div className="mt-1 text-xl font-bold font-mono text-primary">
-                {submission.score} <span className="text-xs text-muted-foreground">/ {submission.totalMarks}</span>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-secondary/40 p-3 text-center">
-              <span className="text-[11px] font-medium text-muted-foreground">
-                {isAr ? 'النسبة المئوية' : 'Percentage'}
-              </span>
-              <div className="mt-1 text-xl font-bold font-mono text-foreground">
-                {submission.percentage}%
-              </div>
-            </div>
-
-            <div
-              className={`rounded-xl border p-3 text-center ${
-                submission.isPassed
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
-                  : 'border-rose-500/30 bg-rose-500/10 text-rose-400'
-              }`}
-            >
-              <span className="text-[11px] font-medium">
-                {isAr ? 'النتيجة النهائية' : 'Result'}
-              </span>
-              <div className="mt-1 text-lg font-bold">
-                {submission.isPassed
-                  ? isAr ? 'ناجح' : 'Passed'
-                  : isAr ? 'راسب' : 'Failed'}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-secondary/40 p-3 text-center">
-              <span className="text-[11px] font-medium text-muted-foreground">
-                {isAr ? 'الأسئلة الصحيحة' : 'Correct Answers'}
-              </span>
-              <div className="mt-1 text-xl font-bold font-mono text-emerald-500">
-                {correctAnswersCount}{' '}
-                <span className="text-xs text-muted-foreground">/ {questions.length}</span>
-              </div>
-            </div>
-          </div>
+          {renderOverview()}
 
           {/* Questions & Student Answers */}
           <div className="space-y-4">
@@ -1338,10 +1347,7 @@ function StudentSubmissionDetailDialog({
               </p>
             ) : (
               <QuizSections questions={questions} version={quiz.presentationVersion} isAr={isAr} renderQuestion={(q, idx, displayNumber) => {
-                const answer =
-                  answersMap.get(q.id) ||
-                  answersMap.get(q._id?.toString() || '') ||
-                  (!isV2 ? submission.answers?.[idx] : undefined);
+                const answer = getAnswer(q, idx);
                 const isAnswered =
                   answer &&
                   typeof answer.selectedOptionIndex === 'number' &&
@@ -1484,6 +1490,16 @@ function StudentSubmissionDetailDialog({
           </div>
         </div>
       </DialogContent>
+      {isExportingImage && createPortal(
+        <div aria-hidden="true" className="pointer-events-none fixed start-[-10000px] top-0">
+          <div ref={printSheetRef} data-quiz-answer-sheet dir={isAr ? 'rtl' : 'ltr'}
+            className="w-[960px] space-y-5 rounded-2xl border border-white/10 bg-card p-5 text-foreground">
+            {renderOverview(true)}
+            <QuizAnswerSheetSummary questions={questions} isV2={isV2} isAr={isAr} getAnswer={getAnswer} />
+          </div>
+        </div>,
+        document.body,
+      )}
     </Dialog>
   );
 }

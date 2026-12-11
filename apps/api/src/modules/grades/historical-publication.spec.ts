@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { Types } from 'mongoose';
 import { validate } from 'class-validator';
-import { PERMISSIONS } from '@student-portal/shared';
+import { OFFICIAL_POINTS_SCALE_VERSION, PERMISSIONS } from '@student-portal/shared';
 import { HistoricalPublicationService } from './historical-publication.service';
 import { HistoricalPublicationController } from './historical-publication.controller';
 import { PublishHistoricalGradesDto } from './dto/grade.dto';
@@ -262,8 +262,26 @@ describe('historical publication', () => {
         controlManaged: { $ne: true },
         _id: { $in: f.marks().map((m) => m._id) },
       }),
-      { $set: { isPublished: true } },
-      { session: f.session },
+      [
+        {
+          $set: {
+            isPublished: true,
+            officialPointsScaleVersion: {
+              $cond: [
+                {
+                  $and: [
+                    { $ne: ['$isPublished', true] },
+                    { $eq: ['$examType', 'final'] },
+                  ],
+                },
+                OFFICIAL_POINTS_SCALE_VERSION,
+                { $ifNull: ['$officialPointsScaleVersion', '$$REMOVE'] },
+              ],
+            },
+          },
+        },
+      ],
+      { session: f.session, updatePipeline: true },
     );
     expect(f.store.insertOne).toHaveBeenCalledWith(
       expect.objectContaining({

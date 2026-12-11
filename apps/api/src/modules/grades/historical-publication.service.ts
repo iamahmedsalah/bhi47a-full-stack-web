@@ -8,7 +8,10 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import type { ClientSession } from 'mongoose';
-import { validateHistoricalGrade } from '@student-portal/shared';
+import {
+  OFFICIAL_POINTS_SCALE_VERSION,
+  validateHistoricalGrade,
+} from '@student-portal/shared';
 import { Grade } from './schemas/grade.schema';
 import type { GradeDocument } from './schemas/grade.schema';
 import { StudentProfile } from '../students/schemas/student-profile.schema';
@@ -291,8 +294,26 @@ export class HistoricalPublicationService {
             controlManaged: { $ne: true },
             cleared: { $ne: true },
           },
-          { $set: { isPublished: true } },
-          { session },
+          [
+            {
+              $set: {
+                isPublished: true,
+                officialPointsScaleVersion: {
+                  $cond: [
+                    {
+                      $and: [
+                        { $ne: ['$isPublished', true] },
+                        { $eq: ['$examType', 'final'] },
+                      ],
+                    },
+                    OFFICIAL_POINTS_SCALE_VERSION,
+                    { $ifNull: ['$officialPointsScaleVersion', '$$REMOVE'] },
+                  ],
+                },
+              },
+            },
+          ],
+          { session, updatePipeline: true },
         );
         if (updated.matchedCount !== ids.length)
           throw new ConflictException('Grades changed; preview again');

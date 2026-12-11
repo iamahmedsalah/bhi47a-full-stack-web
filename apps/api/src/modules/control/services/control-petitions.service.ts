@@ -193,7 +193,12 @@ export class ControlPetitionsService {
         !MIDTERM_STATES.includes(proposedStatus)
       ) {
         throw new BadRequestException(
-          'الميدتيرم يقبل حالات (حاضر / غائب / محروم) فقط',
+          'الميدتيرم يقبل حالات (حاضر / غائب / محروم / بعذر) فقط',
+        );
+      }
+      if (sheet.component === 'final' && proposedStatus === 'excused') {
+        throw new BadRequestException(
+          'حالة بعذر للرصد في الميدتيرم فقط / Excused is a midterm status',
         );
       }
 
@@ -798,6 +803,7 @@ export class ControlPetitionsService {
             };
 
             const unsetPayload: Record<string, unknown> = {
+              ...(petition.component === 'coursework' ? { courseworkCalculation: '' } : {}),
               ...(!keepApproved ? { controlApprovedRev: '' } : {}),
               ...(petition.component !== 'coursework' ||
               score === null ||

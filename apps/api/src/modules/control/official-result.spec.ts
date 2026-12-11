@@ -5,6 +5,7 @@ import {
 import {
   DEFAULT_RESULT_POLICY,
   evaluateOfficialResult,
+  regradeSavedOfficialResult,
 } from './utils/official-result.util';
 import { mergeAcademicCourseProgress } from '../registrations/utils/academic-course-progress.util';
 
@@ -19,6 +20,93 @@ const marks = {
   final: { score: 48, status: 'present' },
 };
 describe('Official Control course results', () => {
+  it.each([
+    ['standard', 'W'],
+    ['military', 'MW'],
+  ] as const)(
+    'publishes %s withdrawal without awarding a total or GPA points',
+    (withdrawalKind, letterGrade) => {
+      expect(
+        evaluateOfficialResult(
+          components,
+          {
+            ...marks,
+            final: { score: null, status: 'withdrawn', withdrawalKind },
+          },
+          DEFAULT_RESULT_POLICY,
+        ),
+      ).toMatchObject({
+        official: false,
+        total: null,
+        percentage: null,
+        gradePoints: null,
+        letterGrade,
+      });
+    },
+  );
+
+  it.each([
+    [95, 'A+', 4],
+    [94.99, 'A+', 4],
+    [90, 'A+', 4],
+    [89.99, 'A', 3.7],
+    [85, 'A', 3.7],
+    [84.99, 'B+', 3.3],
+    [80, 'B+', 3.3],
+    [79.99, 'B', 3],
+    [72, 'C+', 2.7],
+    [71.99, 'C+', 2.7],
+    [65, 'C', 2.4],
+    [64.99, 'D+', 2.3],
+    [55, 'D', 2],
+    [54.99, 'D', 2],
+    [50, 'D', 2],
+    [49.99, 'F', 0],
+  ])(
+    'calculates the official letter and points for %p marks out of 100',
+    (total, letterGrade, gradePoints) => {
+      const result = evaluateOfficialResult(
+        components,
+        {
+          coursework: { status: 'present', score: 20 },
+          midterm: { status: 'present', score: 20 },
+          final: { status: 'present', score: total - 40 },
+        },
+        DEFAULT_RESULT_POLICY,
+      );
+      expect(result).toMatchObject({
+        total,
+        totalMax: 100,
+        letterGrade,
+        gradePoints,
+      });
+    },
+  );
+
+  it('only regrades saved eligible totals out of 100 and preserves components', () => {
+    const previous = {
+      ...evaluateOfficialResult(components, marks, DEFAULT_RESULT_POLICY),
+      letterGrade: 'B',
+      gradePoints: 3,
+    };
+    expect(regradeSavedOfficialResult(previous)).toMatchObject({
+      total: 80,
+      totalMax: 100,
+      gradePoints: 3.3,
+      letterGrade: 'B+',
+      components: previous.components,
+    });
+    expect(
+      regradeSavedOfficialResult({ ...previous, totalMax: 105 }),
+    ).toBeNull();
+    expect(
+      regradeSavedOfficialResult({
+        ...previous,
+        passed: false,
+        letterGrade: 'FX',
+      }),
+    ).toBeNull();
+  });
   it('can release an explicit IC status without a numeric outcome or GPA points', () => {
     const result = evaluateOfficialResult(
       components,

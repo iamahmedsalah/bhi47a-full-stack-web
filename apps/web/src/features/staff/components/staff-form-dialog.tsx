@@ -245,7 +245,7 @@ function StaffFormDialogState({
       gradeEntryCourseIds: staff ? undefined : [],
       controlCourseScopes: staff?.controlCourseScopes ?? [],
       permissions: staff
-        ? staff.permissions ?? []
+        ? staff.permissions.filter((permission) => permission !== PERMISSIONS.CONTROL_COURSEWORK_RULES)
         : [...STAFF_TYPE_DEFAULT_PERMISSIONS[initialStaffType]],
     });
   }, [form, open, staff, allowedStaffTypes]);

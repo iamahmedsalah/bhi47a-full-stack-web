@@ -18,6 +18,15 @@ export interface ControlRolePreset {
 
 export const CONTROL_PERMISSION_SUBGROUPS: readonly ControlPermissionSubgroup[] = [
   {
+    key: "coursework",
+    titleAr: "أعمال السنة",
+    titleEn: "Coursework",
+    permissions: [
+      PERMISSIONS.CONTROL_COURSEWORK_PREVIEW,
+      PERMISSIONS.CONTROL_COURSEWORK_APPLY,
+    ],
+  },
+  {
     key: "access_and_scope",
     titleAr: "١. الدخول والعرض والنطاق",
     titleEn: "1. Access, View & Course Scope",
@@ -350,6 +359,8 @@ export const STAFF_PERMISSION_GROUPS: ReadonlyArray<{
   {
     key: "control",
     permissions: [
+      PERMISSIONS.CONTROL_COURSEWORK_PREVIEW,
+      PERMISSIONS.CONTROL_COURSEWORK_APPLY,
       PERMISSIONS.CONTROL_ACCESS,
       PERMISSIONS.CONTROL_SHEETS_VIEW,
       PERMISSIONS.CONTROL_SCOPE_ALL,

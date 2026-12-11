@@ -10,6 +10,17 @@ export const GRADE_STATUSES = {
   INCOMPLETE: 'incomplete',
 } as const;
 
-export type GradeStatus = (typeof GRADE_STATUSES)[keyof typeof GRADE_STATUSES];
+/** Withdrawn is a published enrollment outcome, not an editable grade record. */
+export type GradeStatus =
+  | (typeof GRADE_STATUSES)[keyof typeof GRADE_STATUSES]
+  | 'withdrawn';
 
 export const GRADE_STATUS_VALUES: GradeStatus[] = Object.values(GRADE_STATUSES);
+
+export const WITHDRAWAL_KINDS = ['standard', 'military'] as const;
+export type WithdrawalKind = (typeof WITHDRAWAL_KINDS)[number];
+export type WithdrawalCode = 'W' | 'MW';
+
+export function withdrawalCode(kind?: WithdrawalKind): WithdrawalCode {
+  return kind === 'military' ? 'MW' : 'W';
+}
