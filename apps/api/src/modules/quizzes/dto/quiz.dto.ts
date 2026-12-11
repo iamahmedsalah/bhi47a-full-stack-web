@@ -6,12 +6,14 @@ import {
   IsOptional,
   IsArray,
   IsNumber,
+  IsObject,
   IsBoolean,
   IsEnum,
   IsIn,
   Min,
   Max,
   ValidateNested,
+  ValidateIf,
   IsDateString,
   IsMongoId,
   MaxLength,
@@ -22,8 +24,19 @@ import { Type } from 'class-transformer';
 import {
   QUIZ_RELEASE_MODES,
   QUIZ_QUESTION_MARKS,
+  type QuizQuestionMarkDefaults,
   type QuizReleaseMode,
 } from '@student-portal/shared';
+
+export class QuizQuestionMarkDefaultsDto implements QuizQuestionMarkDefaults {
+  @Type(() => Object)
+  @IsIn(QUIZ_QUESTION_MARKS)
+  mcq!: number;
+
+  @Type(() => Object)
+  @IsIn(QUIZ_QUESTION_MARKS)
+  true_false!: number;
+}
 
 export class QuizDeliveryQuotaDto {
   @IsIn(['mcq', 'true_false'])
@@ -112,6 +125,13 @@ export class QuizQuestionDto {
 }
 
 export class CreateQuizDto {
+  @ApiPropertyOptional({ type: QuizQuestionMarkDefaultsDto })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => QuizQuestionMarkDefaultsDto)
+  questionMarkDefaults?: QuizQuestionMarkDefaultsDto;
+
   @IsOptional()
   @IsIn([2])
   presentationVersion?: 2;
@@ -240,10 +260,21 @@ export class CreateQuizDto {
 }
 
 export class UpdateQuizDto {
+  @ApiPropertyOptional({ type: QuizQuestionMarkDefaultsDto })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsObject()
+  @ValidateNested()
+  @Type(() => QuizQuestionMarkDefaultsDto)
+  questionMarkDefaults?: QuizQuestionMarkDefaultsDto;
+
   @IsOptional()
   @IsInt()
   @Min(0)
   revision?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  returnToDraft?: boolean;
 
   @IsOptional()
   @IsArray()

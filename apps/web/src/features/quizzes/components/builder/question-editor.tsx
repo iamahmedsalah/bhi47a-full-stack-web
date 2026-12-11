@@ -9,17 +9,19 @@ import { Progress } from '@/components/ui/progress';
 import { Textarea } from '@/components/ui/textarea';
 import { getApiErrorMessage } from '@/lib/api';
 import { bankImagePath, uploadQuizImage, type QuizQuestion } from '../../api';
+import { quizOptionLetter } from '../../quiz-options';
 import { CorrectAnswerRadio } from '../correct-answer-radio';
 import { ProtectedQuestionImage } from '../protected-question-image';
 import { QuizRetryState } from '../quiz-retry-state';
+import { QUIZ_DISMISS_CLASS } from '../quiz-action-styles';
 
 export const QUIZ_MARKS_ERROR_AR = 'درجة السؤال لازم تكون من ٠٫٢٥ إلى ٥ بزيادة ربع درجة.';
 const IMAGE_ACCEPT = [...QUIZ_IMAGE_MIME_TYPES, ...QUIZ_IMAGE_EXTENSIONS.map((ext) => `.${ext}`)].join(',');
 
-export function emptyQuestion(type: QuizQuestion['type'], id: string, isAr: boolean): QuizQuestion {
+export function emptyQuestion(type: QuizQuestion['type'], id: string, isAr: boolean, points = 1): QuizQuestion {
   return {
-    id, type, text: '', points: 1, correctOptionIndex: -1, source: 'manual',
-    options: type === 'mcq' ? ['', ''] : isAr ? ['صح', 'خطأ'] : ['True', 'False'],
+    id, type, text: '', points, correctOptionIndex: -1, source: 'manual',
+    options: type === 'mcq' ? ['', '', '', ''] : isAr ? ['صح', 'خطأ'] : ['True', 'False'],
   };
 }
 
@@ -52,12 +54,14 @@ export function QuestionEditor({
   const [pending, setPending] = useState<{ index: number | null; url: string; progress: number }>();
   const [error, setError] = useState<{ index: number | null; message: string; file?: File }>();
   const [dragTarget, setDragTarget] = useState<number | null>();
+  const [removedCorrectAnswer, setRemovedCorrectAnswer] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const uploadTarget = useRef<number | null>(null);
   const uploading = useRef(false);
   const currentQuestion = useRef(question);
   const label = (en: string, ar: string) => isAr ? ar : en;
   const issue = showErrors ? questionIssue(question) : undefined;
+  const missingCorrect = issue?.field === 'question-correct' || (removedCorrectAnswer && question.correctOptionIndex === -1);
   const marksInvalid = !isQuizQuestionMark(question.points);
   const marksId = `question-points-${question.id}`;
   const change = (values: Partial<QuizQuestion>) => {
@@ -101,6 +105,7 @@ export function QuestionEditor({
   };
 
   function removeOption(index: number) {
+    if (question.correctOptionIndex === index) setRemovedCorrectAnswer(true);
     change({
       options: question.options.filter((_, option) => option !== index),
       optionImages: question.optionImages?.filter((image) => image.optionIndex !== index)
@@ -140,7 +145,7 @@ export function QuestionEditor({
           {index === null && !imageId ? <UploadCloud className="size-4" aria-hidden="true" /> : <ImagePlus className="size-4" aria-hidden="true" />}
           {imageId ? label('Replace image', 'استبدال الصورة') : index === null ? title : label('Add image', 'إضافة صورة')}
         </Button>
-        {imageId && <Button type="button" variant="outline" size="icon" className="size-11 shrink-0 border-destructive/35 bg-destructive/10 text-destructive hover:border-destructive/60 hover:bg-destructive/20 hover:text-destructive" disabled={Boolean(pending)}
+        {imageId && <Button type="button" variant="outline" size="icon" className={`size-11 shrink-0 border-destructive/35 hover:border-destructive/60 ${QUIZ_DISMISS_CLASS}`} disabled={Boolean(pending)}
           aria-label={`${label('Remove image', 'إزالة الصورة')} · ${title}`} title={label('Remove image', 'إزالة الصورة')}
           onClick={() => change(index === null ? { imageId: undefined } : { optionImages: question.optionImages?.filter((image) => image.optionIndex !== index) })}>
           <X className="size-4" aria-hidden="true" />
@@ -192,9 +197,10 @@ export function QuestionEditor({
               label={isAr ? `الاختيار الصحيح ${index + 1}` : `Correct option ${index + 1}`}
               checked={question.correctOptionIndex === index}
               onChange={() => change({ correctOptionIndex: index })}
-              describedBy={issue?.field === 'question-correct' ? `missing-correct-${question.id}` : undefined}
-              invalid={issue?.field === 'question-correct'}
+              describedBy={missingCorrect ? `missing-correct-${question.id}` : undefined}
+              invalid={missingCorrect}
             />
+            {question.type === 'mcq' && <bdi aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-bold text-foreground">{quizOptionLetter(index, isAr)}</bdi>}
             <Input
               id={`question-options-${question.id}-${index}`}
               aria-label={isAr ? `الاختيار ${index + 1}` : `Option ${index + 1}`}
@@ -204,7 +210,7 @@ export function QuestionEditor({
               value={option}
               onChange={(event) => change({ options: question.options.map((item, i) => i === index ? event.target.value : item) })}
             />
-            {question.type === 'mcq' && question.options.length > 2 && <Button type="button" variant="ghost" size="icon" className="size-8"
+            {question.type === 'mcq' && question.options.length > 2 && <Button type="button" variant="ghost" size="icon" className={`size-8 shrink-0 ${QUIZ_DISMISS_CLASS}`}
               disabled={Boolean(pending)} onClick={() => removeOption(index)}
               aria-label={label(`Remove option ${index + 1}`, `إزالة الاختيار ${index + 1}`)}><X className="size-4" aria-hidden="true" /></Button>}
             </div>
@@ -212,7 +218,7 @@ export function QuestionEditor({
           </div>
         ))}
         </div>
-        {issue?.field === 'question-correct' && <p id={`missing-correct-${question.id}`} className="text-xs text-destructive">
+        {missingCorrect && <p id={`missing-correct-${question.id}`} className="text-xs text-destructive">
           {label('Select the correct answer.', 'حدد الإجابة الصحيحة.')}
         </p>}
         {question.type === 'mcq' && question.options.length < 4 && <Button type="button" variant="outline" size="sm"

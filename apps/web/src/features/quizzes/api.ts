@@ -1,6 +1,6 @@
 import api from '@/lib/api';
 import type { ApiEnvelope } from '@/lib/api';
-import type { QuizImageMimeType, QuizReleaseMode } from '@student-portal/shared';
+import type { QuizImageMimeType, QuizQuestionMarkDefaults, QuizReleaseMode } from '@student-portal/shared';
 import {
   downloadFileBlob,
   EXCEL_MIME_TYPE,
@@ -28,10 +28,12 @@ export interface QuizQuestion {
 
 export interface QuizItem {
   presentationVersion?: 2;
+  contentEditState?: 'draft' | 'published_unused' | 'history_locked';
   draftKey?: string;
   revision?: number;
   publishedAt?: string;
   deliveryQuotas?: QuizDeliveryQuota[];
+  questionMarkDefaults?: QuizQuestionMarkDefaults;
   randomizeQuestions?: boolean;
   mcqCount?: number;
   trueFalseCount?: number;
@@ -261,9 +263,13 @@ export async function createQuiz(payload: Partial<QuizItem>) {
   return res.data;
 }
 
-export async function updateQuiz(id: string, payload: Partial<QuizItem>) {
+export async function updateQuiz(id: string, payload: Partial<QuizItem> & { returnToDraft?: boolean }) {
   const res = await api.patch<QuizItem>(`/admin/quizzes/${id}`, payload);
   return res.data;
+}
+
+export function quizContentState(quiz: Pick<QuizItem, 'contentEditState' | 'isPublished' | 'publishedAt'> | undefined) {
+  return quiz?.contentEditState ?? (quiz?.publishedAt ? 'history_locked' : quiz?.isPublished ? 'published_unused' : 'draft');
 }
 
 export async function getQuizDeletionSummary(id: string) {

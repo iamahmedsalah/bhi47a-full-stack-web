@@ -2,6 +2,7 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document, Types } from 'mongoose';
 import {
   QUIZ_RELEASE_MODES,
+  type QuizQuestionMarkDefaults,
   type QuizReleaseMode,
 } from '@student-portal/shared';
 
@@ -82,6 +83,12 @@ export class Quiz {
 
   @Prop({ type: Array, default: undefined })
   deliveryQuotas?: QuizDeliveryQuota[];
+
+  @Prop({
+    type: { _id: false, mcq: Number, true_false: Number },
+    default: undefined,
+  })
+  questionMarkDefaults?: QuizQuestionMarkDefaults;
 
   @Prop({
     trim: true,

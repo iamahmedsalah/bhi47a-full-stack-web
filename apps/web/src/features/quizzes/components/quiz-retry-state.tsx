@@ -19,7 +19,7 @@ export function QuizRetryState({ isAr, message, onRetry, retrying = false, compa
       </div>
       <p role="alert" className={cn('leading-relaxed text-foreground', compact ? 'text-xs' : 'text-sm')}>{message}</p>
       <Button type="button" size={compact ? 'sm' : 'default'} variant="outline" className={compact ? undefined : 'min-h-11'} disabled={retrying} onClick={onRetry}>
-        <RetryIcon className={retrying ? 'size-4 motion-safe:animate-spin' : 'size-4 text-primary'} aria-hidden="true" />
+        <RetryIcon className={cn('size-4', retrying && 'motion-safe:animate-spin')} aria-hidden="true" />
         {retrying ? (isAr ? 'جاري إعادة المحاولة…' : 'Retrying…') : (isAr ? 'إعادة المحاولة' : 'Retry')}
       </Button>
     </div>

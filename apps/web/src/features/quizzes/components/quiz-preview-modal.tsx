@@ -29,6 +29,7 @@ import type { QuizItem } from '../api';
 import { bankImagePath } from '../api';
 import { QuizSections } from './quiz-sections';
 import { AuthorQuizQuestionCard } from './quiz-question-card';
+import { localizedTrueFalse, quizOptionLetter } from '../quiz-options';
 import { ProtectedQuestionImage } from './protected-question-image';
 
 export interface QuizPreviewModalProps {
@@ -76,14 +77,6 @@ export function QuizPreviewModal({
 
   const formattedStart = formatDateTime(quiz.startsAt || quiz.open_at);
   const formattedEnd = formatDateTime(quiz.endsAt || quiz.close_at);
-
-  const getOptionLetter = (index: number) => {
-    if (isAr) {
-      const letters = ['أ', 'ب', 'ج', 'د', 'هـ', 'و'];
-      return letters[index] || String(index + 1);
-    }
-    return String.fromCharCode(65 + index); // A, B, C, D
-  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -292,20 +285,18 @@ export function QuizPreviewModal({
                                   : 'border-border/60 bg-background/50 text-foreground/80'
                               }`}
                             >
-                              <span
+                              {(q.type === 'mcq' || isCorrect) && <bdi
                                 className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
                                   isCorrect
                                     ? 'bg-emerald-500 text-white'
                                     : 'bg-muted text-muted-foreground'
                                 }`}
                               >
-                                {isCorrect ? (
+                                {q.type === 'mcq' ? quizOptionLetter(optIndex, isAr) : (
                                   <Check className="h-3 w-3 stroke-[3]" />
-                                ) : (
-                                  getOptionLetter(optIndex)
                                 )}
-                              </span>
-                              <span className="flex-1 break-words">{opt}</span>
+                              </bdi>}
+                              <span className="flex-1 break-words">{q.type === 'mcq' ? opt : localizedTrueFalse(opt, isAr)}</span>
                               {isCorrect && (
                                 <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                                   {isAr ? 'الإجابة الصحيحة' : 'Correct'}

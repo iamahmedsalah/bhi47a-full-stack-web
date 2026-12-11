@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import * as CheckboxPrimitive from "@radix-ui/react-checkbox";
-import { Check } from "lucide-react";
+import { Check, Minus } from "lucide-react";
 import { cn } from "@/lib/cn";
 
 export function Checkbox({
@@ -17,8 +17,9 @@ export function Checkbox({
       )}
       {...props}
     >
-      <CheckboxPrimitive.Indicator className="flex items-center justify-center text-current">
-        <Check className="h-3 w-3 stroke-[2.5]" />
+      <CheckboxPrimitive.Indicator className="group flex items-center justify-center text-current data-[state=indeterminate]:text-primary">
+        <Check className="h-3 w-3 stroke-[2.5] group-data-[state=indeterminate]:hidden" aria-hidden="true" />
+        <Minus className="hidden h-3 w-3 stroke-[2.5] group-data-[state=indeterminate]:block" aria-hidden="true" />
       </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>
   );

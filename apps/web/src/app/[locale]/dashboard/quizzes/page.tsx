@@ -8,13 +8,14 @@ import { useQuizReleaseRefresh } from '@/features/quizzes/use-quiz-release-refre
 import { useRealtime } from '@/hooks/use-realtime';
 import { ProtectedQuestionImage } from '@/features/quizzes/components/protected-question-image';
 import { QuizQuestionCard } from '@/features/quizzes/components/quiz-question-card';
+import { localizedTrueFalse, quizOptionLetter } from '@/features/quizzes/quiz-options';
 import { QuizRetryState } from '@/features/quizzes/components/quiz-retry-state';
 import { QuizSections } from '@/features/quizzes/components/quiz-sections';
 import { cn } from '@/lib/cn';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { LoadingState, EmptyState } from '@/components/ui/feedback';
-import { FileText, ChevronDown, ChevronUp, CheckCircle2, XCircle, Award, Calendar, Clock, Play, HelpCircle, AlertTriangle, RotateCcw, Check, Loader2, ShieldAlert, Eye, Lightbulb, AlertCircle, ListChecks, Laptop, Smartphone, Tablet, MonitorSmartphone } from 'lucide-react';
+import { FileText, ChevronDown, ChevronUp, CheckCircle2, X, XCircle, Award, Calendar, Clock, Play, HelpCircle, AlertTriangle, RotateCcw, Check, Loader2, ShieldAlert, Eye, Lightbulb, AlertCircle, ListChecks, Laptop, Smartphone, Tablet, MonitorSmartphone } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
 import {
@@ -126,7 +127,8 @@ const QuizQuestionItem = React.memo(function QuizQuestionItem({
               >
                 {isSelected && <Check className="h-3 w-3" />}
               </div>
-              <span>{opt}</span>
+              {question.type === 'mcq' && <bdi aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-background/65 text-xs font-bold text-foreground">{quizOptionLetter(optIndex, isAr)}</bdi>}
+              <span className="min-w-0 break-words">{question.type === 'mcq' ? opt : localizedTrueFalse(opt, isAr)}</span>
             </button>
           );
         })}
@@ -340,6 +342,11 @@ function TakeQuizModal({
   });
 
   const attemptData = attemptQuery.data;
+  const attemptErrorCode = attemptQuery.isError ? getApiErrorDetails(attemptQuery.error).code : undefined;
+  const availabilityChanged = attemptErrorCode === 'QUIZ_REVISION_CONFLICT' || attemptErrorCode === 'QUIZ_UNAVAILABLE';
+  useEffect(() => {
+    if (availabilityChanged) void queryClient.invalidateQueries({ queryKey: ['student-online-quizzes'] });
+  }, [availabilityChanged, queryClient]);
   const quiz = attemptData?.quiz;
   const allowResume = (attemptData?.allowResume ?? attemptData?.quiz?.allowResume) !== false;
   const attemptStatusQuery = useQuery({
@@ -938,7 +945,9 @@ function TakeQuizModal({
                   : (isAr ? 'تعذر فتح الاختبار' : 'Unable to Open Quiz')}
               </h3>
               <p className="text-xs text-rose-400 font-semibold max-w-md mx-auto">
-                {getApiErrorMessage(attemptQuery.error)}
+                {availabilityChanged ? (isAr ? 'إتاحة الكويز اتغيّرت. راجع جدول الكويزات للمواعيد الحالية.' : 'Quiz availability changed. Check the quiz list for the current schedule.')
+                  : attemptErrorCode === 'QUIZ_CLIENT_UPDATE_REQUIRED' ? (isAr ? 'حدّث صفحة الكويزات قبل بدء المحاولة.' : 'Reload the quiz page before starting an attempt.')
+                    : getApiErrorMessage(attemptQuery.error)}
               </p>
               {!allowResume && (
                 <p className="text-[11px] text-muted-foreground mt-1 max-w-sm mx-auto">
@@ -1484,7 +1493,7 @@ function QuizReviewModal({
                             )}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
-                              <span
+                              {(q.type === 'mcq' || isCorrectOption || isStudentChoice) && <bdi
                                 className={cn(
                                   'flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold font-mono border',
                                   isCorrectOption
@@ -1494,11 +1503,10 @@ function QuizReviewModal({
                                       : 'border-border text-muted-foreground',
                                 )}
                               >
-                                {review.quiz.presentationVersion === 2
-                                  ? isCorrectOption && <Check className="size-3" aria-hidden="true" />
-                                  : String.fromCharCode(65 + optIdx)}
-                              </span>
-                              <span className="break-words">{opt}</span>
+                                {q.type === 'mcq' ? quizOptionLetter(optIdx, isAr)
+                                  : isCorrectOption ? <Check className="size-3" aria-hidden="true" /> : <X className="size-3" aria-hidden="true" />}
+                              </bdi>}
+                              <span className="break-words">{q.type === 'mcq' ? opt : localizedTrueFalse(opt, isAr)}</span>
                             </div>
 
                             <div className="flex items-center gap-1.5 shrink-0">
@@ -1768,6 +1776,10 @@ export default function StudentQuizzesPage() {
     };
   }), [lastBoundaryTime, studentSnapshot]);
   const visibleQuizzes = onlineQuizzes.filter((quiz) => !quiz.isEnded || quiz.isSubmitted || quiz.attemptStatus);
+  const quizToStart = confirmStartQuiz
+    ? visibleQuizzes.find((quiz) => quiz._id === confirmStartQuiz._id && canOpenQuiz(quiz))
+    : undefined;
+  if (confirmStartQuiz && studentSnapshot && !quizToStart) setConfirmStartQuiz(null);
   const resultModalQuiz = onlineQuizzes.find((quiz) => quiz._id === resultModalQuizId) ?? null;
   const historyItems = useMemo(() => historyQuery.data || [], [historyQuery.data]);
 
@@ -2536,16 +2548,15 @@ export default function StudentQuizzesPage() {
 
       {/* Quiz Start Instructions Dialog */}
       <QuizStartInstructionDialog
-        quiz={confirmStartQuiz}
-        open={Boolean(confirmStartQuiz && visibleQuizzes.some((quiz) =>
-          quiz._id === confirmStartQuiz._id && canOpenQuiz(quiz)))}
+        quiz={quizToStart ?? null}
+        open={Boolean(quizToStart)}
         onOpenChange={(op) => !op && setConfirmStartQuiz(null)}
         onConfirmStart={() => {
-          if (confirmStartQuiz) {
+          if (quizToStart) {
             queryClient.removeQueries({
-              queryKey: ['start-quiz-attempt', confirmStartQuiz._id],
+              queryKey: ['start-quiz-attempt', quizToStart._id],
             });
-            setTakingQuizId(confirmStartQuiz._id);
+            setTakingQuizId(quizToStart._id);
             setConfirmStartQuiz(null);
           }
         }}

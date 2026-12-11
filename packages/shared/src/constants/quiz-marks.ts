@@ -7,6 +7,8 @@ export const QUIZ_QUESTION_MARKS = Array.from(
 
 export const QUIZ_MARKS_ERROR = 'Question marks must be between 0.25 and 5 in steps of 0.25';
 
+export type QuizQuestionMarkDefaults = { mcq: number; true_false: number };
+
 export function isQuizQuestionMark(value: number): boolean {
   return QUIZ_QUESTION_MARKS.includes(value);
 }

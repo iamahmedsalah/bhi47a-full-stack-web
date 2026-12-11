@@ -7,7 +7,7 @@ import type { QuizReleaseMode } from '@student-portal/shared';
 import { Checkbox } from '@/components/ui/checkbox';
 import { toCairoDateTimeLocal as toDateTimeLocal, cairoDateTimeToIso } from '@/lib/cairo-time';
 import { replaceImportedQuestions } from '@/features/quizzes/import-utils';
-import { bankImagePath, getQuizAnalytics, getQuizAttemptSummary, getQuizCourseOptions } from '@/features/quizzes/api';
+import { bankImagePath, getQuizAnalytics, getQuizAttemptSummary, getQuizCourseOptions, quizContentState } from '@/features/quizzes/api';
 import { useRealtime } from '@/hooks/use-realtime';
 import { QuizBuilder } from '@/features/quizzes/components/builder/quiz-builder';
 import { CorrectAnswerRadio } from '@/features/quizzes/components/correct-answer-radio';
@@ -19,6 +19,7 @@ import { QuizRetryState } from '@/features/quizzes/components/quiz-retry-state';
 import { ProtectedQuestionImage } from '@/features/quizzes/components/protected-question-image';
 import { QuizSections } from '@/features/quizzes/components/quiz-sections';
 import { releaseStatus } from '@/features/quizzes/release-utils';
+import { localizedTrueFalse, quizOptionLetter } from '@/features/quizzes/quiz-options';
 import { useQuizReleaseRefresh } from '@/features/quizzes/use-quiz-release-refresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -30,6 +31,10 @@ import {
   Loader2,
   Users,
   Clock,
+  ClockAlert,
+  Hourglass,
+  LogOut,
+  PencilLine,
   CheckCircle2,
   XCircle,
   MoreVertical,
@@ -65,7 +70,7 @@ import {
 import { useAuth } from '@/providers/auth-provider';
 import { PermissionGuard } from '@/components/ui/permission-guard';
 import { PERMISSIONS } from '@student-portal/shared';
-import { getApiErrorMessage } from '@/lib/api';
+import { getApiErrorDetails, getApiErrorMessage } from '@/lib/api';
 
 import { exportElementToPng } from '@/lib/export-utils';
 
@@ -1034,6 +1039,9 @@ function QuizFormDialog({
                                 })
                               }
                             />
+                            <bdi aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-bold text-foreground">
+                              {quizOptionLetter(optIndex, isAr)}
+                            </bdi>
                             <Input
                               type="text"
                               value={opt || ''}
@@ -1066,7 +1074,7 @@ function QuizFormDialog({
                                 })
                               }
                             />
-                            <span className="font-semibold">{opt}</span>
+                            <span className="font-semibold">{localizedTrueFalse(opt, isAr)}</span>
                           </label>
                         ))}
                       </div>
@@ -1445,10 +1453,10 @@ function StudentSubmissionDetailDialog({
                             className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${optStyles}`}
                           >
                             <div className="flex items-center gap-2">
-                              {!isV2 && <span className="font-mono text-[11px] text-muted-foreground/80 font-bold">
-                                {String.fromCharCode(65 + optIdx)}.
-                              </span>}
-                              <span>{opt}</span>
+                              {q.type === 'mcq' && <bdi className="font-mono text-[11px] text-muted-foreground font-bold">
+                                {quizOptionLetter(optIdx, isAr)}
+                              </bdi>}
+                              <span>{q.type === 'mcq' ? opt : localizedTrueFalse(opt, isAr)}</span>
                             </div>
                             {badge}
                             {imageId && <div className="min-w-0 basis-full">
@@ -1513,6 +1521,21 @@ function SubmissionsModal({
     refetchInterval: connected ? 60_000 : 20_000,
   });
   const liveAttempts = attemptSummary.data;
+  const completedAttempts = liveAttempts ? liveAttempts.submitted + liveAttempts.timedOut + liveAttempts.terminated : undefined;
+  const completedSnapshot = React.useRef<{ quizId: string; count: number } | undefined>(undefined);
+  React.useEffect(() => {
+    if (!open || !quizId) {
+      completedSnapshot.current = undefined;
+      return;
+    }
+    if (completedAttempts === undefined) return;
+    const previous = completedSnapshot.current;
+    completedSnapshot.current = { quizId, count: completedAttempts };
+    if (previous?.quizId === quizId && previous.count === completedAttempts) return;
+    const options = { cancelRefetch: previous?.quizId === quizId };
+    void queryClient.invalidateQueries({ queryKey: ['quiz-submissions', quizId], exact: true }, options);
+    void queryClient.invalidateQueries({ queryKey: ['quiz-section-analytics', quizId], exact: true }, options);
+  }, [open, quizId, completedAttempts, queryClient]);
   const submissionsQuery = useQuery({
     queryKey: ['quiz-submissions', quiz?._id],
     queryFn: () => getQuizSubmissions(quiz!._id),
@@ -1527,13 +1550,22 @@ function SubmissionsModal({
   });
 
   const activeQuiz = fullQuizQuery.data || quiz;
+  const submissions = useMemo(() => submissionsQuery.data || [], [submissionsQuery.data]);
+  const canAnalyzeQuestions = useMemo(() => {
+    if (activeQuiz?.presentationVersion === 2) return true;
+    const ids = new Set(activeQuiz?.questions?.map((question) => question.id));
+    return ids.size > 0 && submissions.length > 0 && submissions.every((submission) => {
+      const graded = new Set(submission.answers?.map((answer) => answer.questionId));
+      return graded.size > 0 && [...graded].every((id) => ids.has(id))
+        && (activeQuiz?.randomizeQuestions || graded.size === ids.size);
+    });
+  }, [activeQuiz, submissions]);
   const analytics = useQuery({
     queryKey: ['quiz-section-analytics', quiz?._id],
     queryFn: () => getQuizAnalytics(quiz!._id),
-    enabled: Boolean(open && activeTab === 'analytics' && quiz?.presentationVersion === 2),
+    enabled: Boolean(open && activeTab === 'analytics' && quizId && canAnalyzeQuestions),
   });
-
-  const submissions = useMemo(() => submissionsQuery.data || [], [submissionsQuery.data]);
+  const attemptNumber = new Intl.NumberFormat(isAr ? 'ar-EG' : 'en-GB');
 
   const total = submissions.length;
   const passed = submissions.filter((s) => s.isPassed).length;
@@ -1710,23 +1742,34 @@ function SubmissionsModal({
         </DialogHeader>
 
         {liveAttempts && (
-          <dl className="grid grid-cols-2 gap-2 rounded-xl border border-border p-3 text-sm sm:grid-cols-3">
+          <dl aria-label={isAr ? 'حالات محاولات الكويز' : 'Quiz attempt statuses'} className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 lg:grid-cols-6">
             {[
-              [isAr ? 'بدأوا' : 'Started', liveAttempts.started],
-              [isAr ? 'قيد الحل' : 'In progress', liveAttempts.inProgress],
-              [isAr ? 'جارٍ إنهاؤها' : 'Finalizing', liveAttempts.finalizing],
-              [isAr ? 'سلّموا' : 'Submitted', liveAttempts.submitted],
-              [isAr ? 'انتهى الوقت' : 'Timed out', liveAttempts.timedOut],
-              [isAr ? 'انتهت بالخروج' : 'Ended by exit', liveAttempts.terminated],
-            ].map(([label, count]) => (
-              <div className="flex justify-between gap-2 px-2 py-1" key={label}>
-                <dt className="text-muted-foreground">{label}</dt>
-                <dd className="font-medium tabular-nums">{count}</dd>
+              { label: isAr ? 'إجمالي من بدأوا' : 'Total started', count: liveAttempts.started, icon: Users,
+                tone: 'border-border bg-secondary/40 text-foreground' },
+              { label: isAr ? 'قيد الحل' : 'In progress', count: liveAttempts.inProgress, icon: PencilLine,
+                tone: 'border-sky-500/25 bg-sky-500/10 text-sky-300 [html[data-theme=light]_&]:text-sky-800' },
+              { label: isAr ? 'جارٍ تأكيد التسليم' : 'Finalizing', count: liveAttempts.finalizing, icon: Hourglass,
+                tone: 'border-amber-500/25 bg-amber-500/10 text-amber-300 [html[data-theme=light]_&]:text-amber-800' },
+              { label: isAr ? 'سلّموا' : 'Submitted', count: liveAttempts.submitted, icon: CheckCircle2,
+                tone: 'border-[#10b981]/25 bg-[#10b981]/10 text-[#86efac] [html[data-theme=light]_&]:text-[#166534]' },
+              { label: isAr ? 'انتهى الوقت' : 'Timed out', count: liveAttempts.timedOut, icon: ClockAlert,
+                tone: 'border-orange-500/25 bg-orange-500/10 text-orange-300 [html[data-theme=light]_&]:text-orange-800' },
+              { label: isAr ? 'انتهت بالخروج' : 'Ended by exit', count: liveAttempts.terminated, icon: LogOut,
+                tone: 'border-rose-500/25 bg-rose-500/10 text-rose-300 [html[data-theme=light]_&]:text-rose-800' },
+            ].map(({ label, count, icon: Icon, tone }) => (
+              <div className={`flex min-w-0 flex-col gap-1.5 rounded-xl border px-3 py-2.5 ${tone}`} key={label}>
+                <dt className="flex items-start gap-1.5 text-xs font-medium leading-snug"><Icon className="size-4 shrink-0" aria-hidden="true" />{label}</dt>
+                <dd className="text-lg font-bold tabular-nums leading-none"><bdi>{attemptNumber.format(count)}</bdi></dd>
               </div>
             ))}
           </dl>
         )}
-        {submissionsQuery.isLoading ? (
+        {!liveAttempts && attemptSummary.isError && <QuizRetryState isAr={isAr} compact message={getApiErrorMessage(attemptSummary.error)}
+          retrying={attemptSummary.isFetching} onRetry={() => void attemptSummary.refetch()} />}
+        {submissionsQuery.isError && !submissionsQuery.data ? (
+          <QuizRetryState isAr={isAr} message={getApiErrorMessage(submissionsQuery.error)}
+            retrying={submissionsQuery.isFetching} onRetry={() => void submissionsQuery.refetch()} />
+        ) : submissionsQuery.isLoading ? (
           <div className="flex h-64 items-center justify-center">
             <Loader2 className="h-8 w-8 animate-spin text-primary" />
           </div>
@@ -1806,12 +1849,16 @@ function SubmissionsModal({
               </div>
             </div>
 
-            {quiz?.presentationVersion === 2 && (
+            {fullQuizQuery.isLoading && quiz?.presentationVersion !== 2 ? (
+              <p role="status" className="text-sm text-muted-foreground">{isAr ? 'جاري تحميل أسئلة الاختبار…' : 'Loading quiz questions…'}</p>
+            ) : canAnalyzeQuestions ? (
               analytics.data ? <QuizSectionAnalytics analytics={analytics.data} isAr={isAr} /> :
               analytics.isError ? <QuizRetryState isAr={isAr} compact message={getApiErrorMessage(analytics.error)}
                 retrying={analytics.isFetching} onRetry={() => void analytics.refetch()} /> :
               <p role="status" className="text-sm">{isAr ? 'جاري تحميل تحليل الأقسام…' : 'Loading section analysis…'}</p>
-            )}
+            ) : <p className="rounded-xl border border-border p-4 text-sm text-muted-foreground">
+              {isAr ? 'تفاصيل الإجابات في التسليمات دي غير كافية لتحليل الأسئلة.' : 'These submissions do not have enough recorded answer details for question analysis.'}
+            </p>}
 
             {/* Recharts Visualizations */}
             <div className="grid gap-6 sm:grid-cols-2">
@@ -2161,6 +2208,7 @@ function AdminQuizzesContent() {
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [previewQuiz, setPreviewQuiz] = useState<QuizItem | null>(null);
   const [, setLoadingQuizId] = useState<string | null>(null);
+  const [changingPublication, setChangingPublication] = useState(false);
   const editId = searchParams?.get('edit');
   const requestedEditor = !builder && canWrite && editId ? { courseId: '', quizId: editId } : undefined;
   const openEditor = builder ?? requestedEditor;
@@ -2191,6 +2239,20 @@ function AdminQuizzesContent() {
     setActiveTab('builder');
   }
 
+  function refreshQuizViews(updated: QuizItem) {
+    queryClient.setQueryData(['quiz-builder', user?._id, updated._id], updated);
+    queryClient.setQueryData(['quiz-full-details', updated._id], updated);
+    queryClient.setQueriesData<Awaited<ReturnType<typeof listQuizzes>>>(
+      { queryKey: ['admin-quizzes'], predicate: ({ queryKey }) => queryKey[4] === user?._id },
+      (current) => {
+        if (!current) return current;
+        const items = current.items.map((item) => item._id === updated._id ? { ...item, ...updated } : item);
+        return { ...current, items, quizzes: items };
+      },
+    );
+    void queryClient.invalidateQueries({ queryKey: ['admin-quizzes'] });
+  }
+
   const handleOpenEdit = async (quiz: QuizItem) => {
     try {
       setLoadingQuizId(quiz._id);
@@ -2198,6 +2260,13 @@ function AdminQuizzesContent() {
       if (!(full.canEdit ?? user?.role === 'admin')) return;
       if (full.presentationVersion === 2) {
         queryClient.setQueryData(['quiz-builder', user?._id, full._id], full);
+        const contentState = quizContentState(full);
+        if (contentState !== 'draft') {
+          toast.error(contentState === 'history_locked'
+            ? (isAr ? 'تعديل المحتوى مقفول لأن طالب بدأ محاولة.' : 'Quiz content is locked because a student started an attempt.')
+            : (isAr ? 'رجّع الكويز لمسودة قبل تعديل المحتوى.' : 'Return the quiz to draft before editing its content.'));
+          return;
+        }
         openBuilder({ courseId: full.courseId, quizId: full._id });
         return;
       }
@@ -2276,26 +2345,51 @@ function AdminQuizzesContent() {
   };
 
   const handleTogglePublish = async (quiz: QuizItem) => {
-    if (quiz.presentationVersion === 2 && !quiz.publishedAt) {
-      await handleOpenEdit(quiz);
-      return;
-    }
+    if (changingPublication) return;
+    const v2 = quiz.presentationVersion === 2;
+    const contentState = quizContentState(quiz);
+    const returnToDraft = v2 && quiz.isPublished && contentState === 'published_unused';
+    setChangingPublication(true);
     try {
-      await updateQuiz(quiz._id, { isPublished: !quiz.isPublished });
+      const updated = await updateQuiz(quiz._id, {
+        isPublished: !quiz.isPublished,
+        ...(v2 ? { revision: quiz.revision ?? 0 } : {}),
+        ...(returnToDraft ? { returnToDraft: true } : {}),
+      });
+      refreshQuizViews(updated);
       toast.success(
-        quiz.isPublished
+        returnToDraft ? (isAr ? 'الكويز رجع لمسودة تقدر تعدّلها' : 'Quiz returned to an editable draft') : quiz.isPublished
           ? isAr ? 'تم إيقاف نشر الاختبار' : 'Quiz unpublished'
           : isAr ? 'تم نشر الاختبار للطلاب' : 'Quiz published',
       );
-      void queryClient.invalidateQueries({ queryKey: ['admin-quizzes'] });
     } catch (err) {
-      toast.error(getApiErrorMessage(err));
+      const details = getApiErrorDetails(err);
+      if (v2 && details.statusCode === 409) {
+        const current = await getQuiz(quiz._id).catch(() => undefined);
+        if (current) refreshQuizViews(current);
+        else void queryClient.invalidateQueries({ queryKey: ['admin-quizzes'] });
+      }
+      if (v2 && !quiz.isPublished && details.statusCode === 400) {
+        toast.error(isAr ? 'تعذّر نشر الاختبار. راجع المسودة.' : 'Quiz could not be published. Review the draft.', {
+          description: details.message,
+        });
+        return;
+      }
+      toast.error(details.code === 'QUIZ_HAS_ATTEMPT_HISTORY'
+        ? (isAr ? 'طالب بدأ محاولة، ومحتوى الكويز بقى مقفول.' : 'A student started an attempt. The quiz content is locked.')
+        : details.code === 'QUIZ_REVISION_CONFLICT'
+          ? (isAr ? 'حالة الكويز اتغيّرت. راجع الحالة الحالية وحاول تاني.' : 'The quiz changed. Check its current status and try again.')
+          : details.code === 'QUIZ_AVAILABILITY_LOCKED'
+            ? (isAr ? 'تعذّر تغيير النشر أثناء فترة إتاحة الاختبار للطلاب.' : 'Publication cannot change while the quiz is open to students.')
+            : details.message);
+    } finally {
+      setChangingPublication(false);
     }
   };
 
   const handleTogglePublishResults = async (quiz: QuizItem) => {
     try {
-      await updateQuiz(quiz._id, { resultsReleaseMode: 'manual', publishResults: !quiz.resultsAvailable });
+      const updated = await updateQuiz(quiz._id, { resultsReleaseMode: 'manual', publishResults: !quiz.resultsAvailable });
       toast.success(
         quiz.resultsAvailable
           ? isAr
@@ -2305,7 +2399,7 @@ function AdminQuizzesContent() {
             ? 'تم إعلان ونشر نتائج ودرجات الاختبار للطلاب'
             : 'Quiz results published to students',
       );
-      void queryClient.invalidateQueries({ queryKey: ['admin-quizzes'] });
+      refreshQuizViews(updated);
     } catch (err) {
       toast.error(getApiErrorMessage(err));
     }
@@ -2314,7 +2408,7 @@ function AdminQuizzesContent() {
   const handleToggleAllowReview = async (quiz: QuizItem) => {
     try {
       const nextReview = quiz.reviewReleaseMode === 'after_close' ? false : quiz.allowReview === false;
-      await updateQuiz(quiz._id, { reviewReleaseMode: 'manual', allowReview: nextReview });
+      const updated = await updateQuiz(quiz._id, { reviewReleaseMode: 'manual', allowReview: nextReview });
       toast.success(
         nextReview
           ? isAr
@@ -2324,7 +2418,7 @@ function AdminQuizzesContent() {
             ? 'تم تعطيل وحجب مراجعة الإجابات عن الطلاب'
             : 'Model answers review disabled for students',
       );
-      void queryClient.invalidateQueries({ queryKey: ['admin-quizzes'] });
+      refreshQuizViews(updated);
     } catch (err) {
       toast.error(getApiErrorMessage(err));
     }
@@ -2461,7 +2555,10 @@ function AdminQuizzesContent() {
         <TableCell className="p-4 text-center">
           <div className="flex flex-col items-center gap-1.5">
             <StatusBadge
-              label={quiz.isPublished ? (isAr ? 'منشور' : 'Published') : (isAr ? 'مسودة' : 'Draft')}
+              label={quiz.isPublished ? (isAr ? 'منشور' : 'Published')
+                : quiz.presentationVersion === 2 && quizContentState(quiz) === 'history_locked'
+                  ? (isAr ? 'غير منشور · المحتوى مقفول' : 'Unpublished · Content locked')
+                  : (isAr ? 'مسودة' : 'Draft')}
               variant={quiz.isPublished ? 'success' : 'neutral'}
             />
             {(['results', 'review'] as const).map((kind) => {
@@ -2536,12 +2633,15 @@ function AdminQuizzesContent() {
                     </DropdownMenu.Item>
                     <DropdownMenu.Item
                       onClick={() => handleTogglePublish(quiz)}
+                      disabled={changingPublication}
                       className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium cursor-pointer outline-none hover:bg-secondary/60 transition-colors"
                     >
                       {quiz.isPublished ? (
                         <>
                           <XCircle className="h-3.5 w-3.5 text-amber-400" />
-                          <span>{isAr ? 'تحويل إلى مسودة' : 'Unpublish'}</span>
+                          <span>{quiz.presentationVersion !== 2 ? (isAr ? 'تحويل إلى مسودة' : 'Unpublish')
+                            : quizContentState(quiz) === 'published_unused' ? (isAr ? 'إيقاف النشر والرجوع لمسودة' : 'Return to draft')
+                              : (isAr ? 'إيقاف النشر' : 'Unpublish')}</span>
                         </>
                       ) : (
                         <>
@@ -2668,7 +2768,6 @@ function AdminQuizzesContent() {
         <QuizBuilder initialCourseId={openEditor.courseId} quizId={openEditor.quizId} workspace={{
           onOpenDraft: (quizId) => setBuilder({ ...openEditor, quizId }),
           onPublish: () => { showList(); setBuilder(undefined); setBuilderDirty(false); },
-          onBack: showList,
           onDirtyChange: setBuilderDirty,
         }} />
       </TabsContent>}

@@ -1,8 +1,9 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, CheckCircle2, Database, Download, FileSpreadsheet, ImagePlus, LoaderCircle, Pencil, Plus, Replace, RotateCcw, Save, Trash2, TriangleAlert, UploadCloud, X } from 'lucide-react';
+import { Archive, CheckCircle2, Database, Download, Eye, FileSpreadsheet, ImagePlus, ListChecks, ListFilter, ListOrdered, LoaderCircle, MoreVertical, Pencil, PencilLine, Plus, Replace, RotateCcw, Save, Search, Trash2, TriangleAlert, UploadCloud, UserRound, X, type LucideIcon } from 'lucide-react';
 import { QUIZ_MARKS_ERROR } from '@student-portal/shared';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -11,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { getApiErrorMessage } from '@/lib/api';
 import {
   archiveBankQuestion, commitBankImport, deleteBankQuestion, downloadQuestionsTemplate, listBankQuestions, previewBankImport, restoreBankQuestion, saveBankQuestion, selectBankQuestions, uploadQuizImage,
@@ -18,6 +20,23 @@ import {
 } from '../../api';
 import { emptyQuestion, invalidQuestion, QuestionEditor, QUIZ_MARKS_ERROR_AR } from './question-editor';
 import { QuizRetryState } from '../quiz-retry-state';
+import { QUIZ_DISMISS_CLASS } from '../quiz-action-styles';
+
+function BankSelectionAction({ label, icon: Icon, disabled, dismiss = false, onClick }: {
+  label: string; icon: LucideIcon; disabled: boolean; dismiss?: boolean; onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button type="button" size="icon" variant="outline" className={dismiss ? QUIZ_DISMISS_CLASS : undefined}
+          aria-label={label} disabled={disabled} onClick={onClick}>
+          <Icon aria-hidden="true" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
 
 const importErrorsAr: Record<string, string> = {
   [QUIZ_MARKS_ERROR]: QUIZ_MARKS_ERROR_AR,
@@ -30,10 +49,20 @@ const importErrorsAr: Record<string, string> = {
   'Enter 2 to 4 distinct answer options': 'اكتب من اختيارين لأربعة اختيارات مختلفة.',
 };
 
-export function QuestionBankPicker({ courseId, isAdmin, isAr, onAdd, onUploading, capacity, excludeIds }: {
-  courseId: string; isAdmin: boolean; isAr: boolean; onAdd: (questions: QuizQuestion[]) => void;
+const bankQuestionTypes = {
+  all: { icon: ListFilter, label: 'All types', labelAr: 'كل الأنواع' },
+  mcq: { icon: ListOrdered, label: 'Multiple choice', labelAr: 'اختيار من متعدد' },
+  true_false: { icon: ListChecks, label: 'True or false', labelAr: 'صح أم خطأ' },
+};
+
+const bankActionClass = 'flex min-h-10 cursor-pointer items-center gap-2 rounded-lg px-3 text-sm outline-none data-highlighted:bg-accent';
+
+export function QuestionBankPicker({ courseId, isAdmin, isAr, onAdd, onUploading, capacity, excludeIds, selected, setSelected }: {
+  courseId: string; isAdmin: boolean; isAr: boolean; onAdd: (questions: QuizQuestion[]) => boolean;
   capacity: number; excludeIds: string[];
   onUploading: (uploading: boolean) => void;
+  selected: Record<string, BankQuestion>;
+  setSelected: Dispatch<SetStateAction<Record<string, BankQuestion>>>;
 }) {
   const label = (en: string, ar: string) => isAr ? ar : en;
   const client = useQueryClient();
@@ -44,7 +73,7 @@ export function QuestionBankPicker({ courseId, isAdmin, isAr, onAdd, onUploading
   const [page, setPage] = useState(1);
   const [bankStatus, setBankStatus] = useState<BankQuestionStatus>('active');
   const archived = bankStatus === 'archived';
-  const [selected, setSelected] = useState<Record<string, BankQuestion>>({});
+  const [showSelected, setShowSelected] = useState(false);
   const [editing, setEditing] = useState<QuizQuestion>();
   const [editId, setEditId] = useState<string>();
   const [message, setMessage] = useState('');
@@ -59,8 +88,34 @@ export function QuestionBankPicker({ courseId, isAdmin, isAr, onAdd, onUploading
   });
   const excluded = new Set(excludeIds);
   const selectedQuestions = Object.values(selected).filter((item) => !excluded.has(item._id));
+  const pageQuestions = (query.data?.items ?? []).filter((item) => !excluded.has(item._id));
+  const selectedOnPage = pageQuestions.filter((item) => selected[item._id]).length;
+  const pageChecked = pageQuestions.length > 0 && selectedOnPage === pageQuestions.length;
+  const pointsFormatter = new Intl.NumberFormat(isAr ? 'ar-EG' : 'en', { maximumFractionDigits: 2 });
+  const dateFormatter = new Intl.DateTimeFormat(isAr ? 'ar-EG' : 'en-GB', { dateStyle: 'medium', timeZone: 'Africa/Cairo' });
   const selectionVersion = useRef(0);
-  const resetSelection = () => { selectionVersion.current++; setSelected({}); setPage(1); setMessage(''); };
+  useEffect(() => {
+    const version = selectionVersion;
+    return () => { version.current++; };
+  }, []);
+  const resetPage = () => { selectionVersion.current++; setPage(1); setMessage(''); };
+
+  function togglePage() {
+    const pageIds = new Set(pageQuestions.map((item) => item._id));
+    if (pageChecked) {
+      setSelected((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => !pageIds.has(id))));
+      setMessage('');
+      return;
+    }
+    const remaining = capacity - selectedQuestions.length;
+    if (pageQuestions.length - selectedOnPage > remaining) {
+      setMessage(label(`${Math.max(0, remaining)} spaces left. Select fewer questions or clear some of the selection.`,
+        `المتاح ${Math.max(0, remaining)} سؤال. حدّد أسئلة أقل أو ألغِ جزء من التحديد.`));
+      return;
+    }
+    setSelected((previous) => ({ ...previous, ...Object.fromEntries(pageQuestions.map((item) => [item._id, item])) }));
+    setMessage('');
+  }
 
   async function mutate(work: () => Promise<void>, refresh = true) {
     setBusy(true);
@@ -75,136 +130,215 @@ export function QuestionBankPicker({ courseId, isAdmin, isAr, onAdd, onUploading
     }
   }
 
+  function selectAllMatching() {
+    return mutate(async () => {
+      const remaining = capacity - selectedQuestions.length;
+      if (remaining <= 0) {
+        setMessage(label('No space left. Clear some selected questions to add more.', 'مفيش مساحة لأسئلة إضافية. ألغِ تحديد بعض الأسئلة علشان تضيف غيرها.'));
+        return;
+      }
+      const version = selectionVersion.current;
+      const skip = [...new Set([...excludeIds, ...selectedQuestions.map((item) => item._id)])];
+      const result = await selectBankQuestions(courseId, filters, remaining, skip).catch((cause: unknown) => {
+        if (version === selectionVersion.current) throw cause;
+        return undefined;
+      });
+      if (!result || version !== selectionVersion.current) return;
+      if (result.exceedsCapacity) {
+        setMessage(label(`There are ${result.total} more matching questions and space for ${remaining}. Narrow the filters or select fewer questions.`, `فيه ${result.total} سؤال مطابق إضافي والمتاح ${remaining}. ضيّق الفلاتر أو حدّد أسئلة أقل.`));
+        return;
+      }
+      setSelected((previous) => ({ ...previous, ...Object.fromEntries(result.items.map((item) => [item._id, item])) }));
+    }, false);
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2" role="group" aria-label={label('Question status', 'حالة الأسئلة')}>
         <Button type="button" size="sm" variant={archived ? 'outline' : 'default'} aria-pressed={!archived}
-          disabled={busy || uploading} onClick={() => { setBankStatus('active'); resetSelection(); }}>
+          disabled={busy || uploading} onClick={() => { setBankStatus('active'); resetPage(); }}>
           <Database className="size-4" aria-hidden="true" />{label('Active questions', 'الأسئلة النشطة')}
         </Button>
         <Button type="button" size="sm" variant={archived ? 'default' : 'outline'} aria-pressed={archived}
-          disabled={busy || uploading} onClick={() => { setBankStatus('archived'); resetSelection(); setEditing(undefined); }}>
+          disabled={busy || uploading} onClick={() => { setBankStatus('archived'); resetPage(); setEditing(undefined); }}>
           <Archive className="size-4" aria-hidden="true" />{label('Archived questions', 'الأسئلة المؤرشفة')}
         </Button>
       </div>
-      <div className="grid gap-2 sm:grid-cols-[1fr_auto_auto]">
+      <div className="grid items-center gap-2 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         <form onSubmit={(event) => {
           event.preventDefault();
           const value = new FormData(event.currentTarget).get('search');
           setSearch(typeof value === 'string' ? value.trim() : '');
-          resetSelection();
-        }} className="flex gap-2">
-          <Input name="search" aria-label={label('Search question text', 'ابحث بنص السؤال')} maxLength={100} placeholder={label('Search question text', 'ابحث بنص السؤال')} />
-          <Button type="submit" variant="outline">{label('Search', 'بحث')}</Button>
+          resetPage();
+        }} className="flex min-w-0 gap-2">
+          <Input name="search" className="min-w-0" aria-label={label('Search question text', 'ابحث بنص السؤال')} maxLength={100} placeholder={label('Search question text', 'ابحث بنص السؤال')} />
+          <Button type="submit" variant="outline" className="shrink-0 whitespace-nowrap"><Search aria-hidden="true" />{label('Search', 'بحث')}</Button>
         </form>
-        <Select value={type} onValueChange={(value) => { setType(value as typeof type); resetSelection(); }}>
-          <SelectTrigger aria-label={label('Question type', 'نوع السؤال')}><SelectValue /></SelectTrigger>
+        <Select value={type} onValueChange={(value) => { setType(value as typeof type); resetPage(); }}>
+          <SelectTrigger className="min-w-44" aria-label={label('Question type', 'نوع السؤال')}><SelectValue /></SelectTrigger>
           <SelectContent dir={isAr ? 'rtl' : 'ltr'}>
-            <SelectItem value="all">{label('All types', 'كل الأنواع')}</SelectItem>
-            <SelectItem value="mcq">{label('Multiple choice', 'اختيار من متعدد')}</SelectItem>
-            <SelectItem value="true_false">{label('True or false', 'صح أم خطأ')}</SelectItem>
+            {Object.entries(bankQuestionTypes).map(([value, { icon: Icon, label: en, labelAr }]) => <SelectItem key={value} value={value}>
+              <span className="inline-flex items-center gap-2"><Icon className="size-4 shrink-0" aria-hidden="true" />{label(en, labelAr)}</span>
+            </SelectItem>)}
           </SelectContent>
         </Select>
-        <Button variant="outline" disabled={archived} onClick={() => {
+        <Button variant="outline" className="md:justify-self-end" disabled={archived} onClick={() => {
           setEditing(emptyQuestion(type === 'true_false' ? type : 'mcq', crypto.randomUUID(), isAr));
           setEditId(undefined);
         }}><Plus className="size-4" aria-hidden />{label('New bank question', 'سؤال جديد في البنك')}</Button>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="flex items-center gap-2 text-sm">
-          <Checkbox checked={onlyMine} onCheckedChange={(checked) => { setOnlyMine(checked === true); resetSelection(); }} />
+          <Checkbox checked={onlyMine} onCheckedChange={(checked) => { setOnlyMine(checked === true); resetPage(); }} />
           {label('My questions', 'أسئلتي')}
         </label>
-        <Select value={sort} onValueChange={(value) => { setSort(value === 'oldest' ? 'oldest' : 'newest'); setPage(1); }}>
-          <SelectTrigger className="w-auto" aria-label={label('Sort questions', 'ترتيب الأسئلة')}><SelectValue /></SelectTrigger>
-          <SelectContent dir={isAr ? 'rtl' : 'ltr'}>
-            <SelectItem value="newest">{label('Newest first', 'الأحدث أولًا')}</SelectItem>
-            <SelectItem value="oldest">{label('Oldest first', 'الأقدم أولًا')}</SelectItem>
-          </SelectContent>
-        </Select>
+        <div className="w-full sm:w-auto sm:min-w-36">
+          <Select value={sort} onValueChange={(value) => { setSort(value === 'oldest' ? 'oldest' : 'newest'); resetPage(); }}>
+            <SelectTrigger aria-label={label('Sort questions', 'ترتيب الأسئلة')}><SelectValue /></SelectTrigger>
+            <SelectContent dir={isAr ? 'rtl' : 'ltr'}>
+              <SelectItem value="newest">{label('Newest first', 'الأحدث أولًا')}</SelectItem>
+              <SelectItem value="oldest">{label('Oldest first', 'الأقدم أولًا')}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
       </div>
       {archived && <p className="text-sm text-muted-foreground">
         {label('Archived questions are permanently removed after 45 days. Restore a question to cancel its removal.', 'الأسئلة المؤرشفة بتتحذف نهائيًا بعد ٤٥ يومًا. استرداد السؤال يلغي الحذف المجدول.')}
       </p>}
       {!archived && <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" disabled={busy || query.isPending || !capacity || !query.data?.total} onClick={() => void mutate(async () => {
-          const version = selectionVersion.current;
-          const result = await selectBankQuestions(courseId, filters, capacity, excludeIds);
-          if (version !== selectionVersion.current) return;
-          if (result.exceedsCapacity) {
-            setMessage(label(`There are ${result.total} matching questions and space for ${capacity}. Narrow the filters or select fewer questions.`, `فيه ${result.total} سؤال مطابق والمتاح ${capacity}. ضيّق الفلاتر أو حدّد أسئلة أقل.`));
-            return;
-          }
-          setSelected(Object.fromEntries(result.items.map((item) => [item._id, item])));
-        }, false)}>{label('Select all matching questions', 'اختيار كل النتائج المطابقة')}</Button>
-        <Button variant="ghost" disabled={busy || !selectedQuestions.length} onClick={() => setSelected({})}>{label('Clear selection', 'إلغاء التحديد')}</Button>
-        <span className="text-xs text-muted-foreground">{label('Selected', 'المحدد')} <bdi>{selectedQuestions.length}</bdi></span>
+        <TooltipProvider delayDuration={200}>
+          <BankSelectionAction label={label('Select all matching questions', 'اختيار كل النتائج المطابقة')} icon={ListChecks}
+            disabled={busy || query.isPending || !query.data?.total} onClick={() => void selectAllMatching()} />
+          <BankSelectionAction label={label('View selection', 'عرض المحدد')} icon={Eye}
+            disabled={!selectedQuestions.length} onClick={() => setShowSelected(true)} />
+          <BankSelectionAction label={label('Clear selection', 'إلغاء التحديد')} icon={X} dismiss
+            disabled={busy || !selectedQuestions.length} onClick={() => { setSelected({}); setMessage(''); }} />
+        </TooltipProvider>
+        <span role="status" className="text-sm text-muted-foreground">{label('Selected', 'المحدد')} <bdi className="font-semibold tabular-nums text-foreground">{pointsFormatter.format(selectedQuestions.length)}</bdi>
+          {' · '}{label('On this page', 'في الصفحة')} <bdi className="tabular-nums">{pointsFormatter.format(selectedOnPage)}</bdi></span>
       </div>}
       {query.isPending && <div role="status" className="flex min-h-40 items-center justify-center gap-2 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-5 motion-safe:animate-spin" />{label('Loading questions…', 'جاري تحميل الأسئلة…')}</div>}
       {query.isError && <QuizRetryState isAr={isAr} message={getApiErrorMessage(query.error)}
         retrying={query.isFetching} onRetry={() => void query.refetch()} compact />}
       {query.data?.items.length === 0 && <p className="text-sm text-muted-foreground">{label('No matching questions.', 'لا توجد أسئلة مطابقة.')}</p>}
-      <ul className="divide-y divide-border rounded-xl border border-border">
-        {query.data?.items.map((item) => (
-          <li key={item._id} className="flex items-center gap-2 p-3">
-            {!archived && <Checkbox disabled={busy || excluded.has(item._id) || (!selected[item._id] && selectedQuestions.length >= capacity)} checked={Boolean(selected[item._id])} aria-label={item.text} onCheckedChange={(checked) => {
-              setSelected((previous) => {
-                const next = { ...previous };
-                if (checked) next[item._id] = item;
-                else delete next[item._id];
-                return next;
-              });
-            }} />}
-            <div className="min-w-0 flex-1 break-words text-sm">
-              <p>{item.text}</p>
-              <p className="text-xs text-muted-foreground">
-                <bdi>{(isAr ? item.creatorNameAr || item.creatorNameEn : item.creatorNameEn || item.creatorNameAr) || label('Author unavailable', 'اسم صاحب السؤال غير متاح')}</bdi>
-                {' · '}{item.source === 'excel' ? 'Excel' : label('Manual entry', 'إدخال يدوي')}
-              </p>
-              {archived && item.purgeAt && <p className="text-xs text-muted-foreground">
-                {label('Scheduled deletion', 'موعد الحذف')} <time dateTime={item.purgeAt}>{new Intl.DateTimeFormat(isAr ? 'ar-EG' : 'en-GB', { dateStyle: 'medium', timeZone: 'Africa/Cairo' }).format(new Date(item.purgeAt))}</time>
-              </p>}
+      {Boolean(query.data?.items.length) && <div className="overflow-hidden rounded-xl border border-border">
+        {!archived && <div className="flex items-center gap-3 border-b border-border bg-muted/35 px-3 py-2">
+          <label className="inline-flex min-h-10 cursor-pointer items-center gap-2.5 text-sm font-medium">
+            <Checkbox checked={pageChecked ? true : selectedOnPage > 0 ? 'indeterminate' : false} disabled={busy || !pageQuestions.length} onCheckedChange={togglePage} />
+            {label('Select questions on this page', 'تحديد أسئلة الصفحة')}
+          </label>
+        </div>}
+      <ul className="divide-y divide-border" aria-label={label('Question bank results', 'نتائج بنك الأسئلة')}>
+        {query.data?.items.map((item) => {
+          const alreadyAdded = excluded.has(item._id);
+          const questionType = bankQuestionTypes[item.type];
+          const TypeIcon = questionType.icon;
+          const SourceIcon = item.source === 'excel' ? FileSpreadsheet : PencilLine;
+          return <li key={item._id} data-selected={Boolean(selected[item._id]) || undefined}
+            className="flex items-start gap-2.5 px-3 py-3 odd:bg-card/30 hover:bg-muted/30 data-[selected=true]:bg-primary/5 sm:items-center sm:gap-4">
+            {!archived && <label className="flex min-h-10 min-w-8 shrink-0 items-center justify-center">
+              <Checkbox disabled={busy || alreadyAdded || (!selected[item._id] && selectedQuestions.length >= capacity)} checked={!alreadyAdded && Boolean(selected[item._id])} aria-label={item.text} onCheckedChange={(checked) => {
+                setSelected((previous) => {
+                  const next = { ...previous };
+                  if (checked) next[item._id] = item;
+                  else delete next[item._id];
+                  return next;
+                });
+              }} />
+            </label>}
+            <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-4">
+              <div className="min-w-0 space-y-1.5">
+                <p className="text-sm font-medium leading-relaxed [overflow-wrap:anywhere]"><bdi>{item.text}</bdi></p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5"><UserRound aria-hidden="true" className="size-3.5 shrink-0" />
+                    <span className="sr-only">{label('Added by', 'أضافه')}</span>
+                    <bdi>{(isAr ? item.creatorNameAr || item.creatorNameEn : item.creatorNameEn || item.creatorNameAr) || label('Author unavailable', 'اسم صاحب السؤال غير متاح')}</bdi>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5"><SourceIcon aria-hidden="true" className="size-3.5" />{item.source === 'excel' ? <bdi>Excel</bdi> : label('Manual entry', 'إدخال يدوي')}</span>
+                  {archived && item.purgeAt && <span>{label('Scheduled deletion', 'موعد الحذف')} <time dateTime={item.purgeAt}>{dateFormatter.format(new Date(item.purgeAt))}</time></span>}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+                <span className={`inline-flex items-center gap-1.5 rounded-squircle px-2 py-1 text-xs font-semibold ${item.type === 'mcq' ? 'bg-primary/10 text-primary' : 'bg-violet-500/10 text-violet-300 [html[data-theme=light]_&]:text-violet-800'}`}>
+                  <TypeIcon aria-hidden="true" className="size-3.5" /><bdi aria-hidden="true">{item.type === 'mcq' ? 'MCQ' : 'TF'}</bdi>
+                  <span className="sr-only">{label(questionType.label, questionType.labelAr)}</span>
+                </span>
+                <span className="rounded-squircle border border-border bg-muted/35 px-2 py-1 text-xs font-semibold tabular-nums"><bdi>{pointsFormatter.format(item.points)}</bdi> {label('pts', 'درجة')}</span>
+                {!archived && alreadyAdded && <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><CheckCircle2 className="size-3.5" aria-hidden="true" />{label('In this quiz', 'مضاف للكويز')}</span>}
+              </div>
             </div>
-            <span className="text-xs tabular-nums text-muted-foreground">{item.points}</span>
-            {item.canEdit && archived && <Button type="button" size="sm" variant="outline" disabled={busy}
-              onClick={() => void mutate(async () => {
-                await restoreBankQuestion(courseId, item._id);
-                if (page > 1 && query.data?.items.length === 1) setPage(page - 1);
-                setMessage(label('Question restored.', 'تم استرداد السؤال.'));
-              })}><RotateCcw className="size-4" aria-hidden="true" />{label('Restore question', 'استرداد السؤال')}</Button>}
-            {item.canEdit && !archived && <>
-              <Button size="icon" variant="ghost" aria-label={label('Edit bank question', 'تعديل سؤال البنك')} title={label('Edit bank question', 'تعديل سؤال البنك')} onClick={() => {
-                setEditing({ ...item, id: item._id });
-                setEditId(item._id);
-              }}><Pencil className="size-4" aria-hidden /></Button>
-              <Button size="icon" variant="ghost" aria-label={label('Archive question', 'أرشفة السؤال')} title={label('Archive question', 'أرشفة السؤال')} onClick={() => setArchive(item)}>
-                <Archive className="size-4" aria-hidden />
-              </Button>
-            </>}
-            {isAdmin && <Button type="button" size="icon" variant="ghost" className="text-danger"
-              aria-label={label('Permanently delete question', 'حذف السؤال نهائيًا')} onClick={() => setPermanent(item)}>
-              <Trash2 className="size-4" aria-hidden />
-            </Button>}
-          </li>
-        ))}
+            {(item.canEdit || isAdmin) && <DropdownMenu.Root dir={isAr ? 'rtl' : 'ltr'}>
+              <DropdownMenu.Trigger asChild>
+                <Button type="button" size="icon" variant="ghost" className="size-10 shrink-0" aria-label={label('Question actions', 'إجراءات السؤال')} disabled={busy}>
+                  <MoreVertical aria-hidden="true" />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content align="end" sideOffset={4}
+                  className="z-50 min-w-44 rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+                  onCloseAutoFocus={(event) => { if (editing || archive || permanent) event.preventDefault(); }}>
+                  {item.canEdit && archived && <DropdownMenu.Item className={bankActionClass} onSelect={() => void mutate(async () => {
+                    await restoreBankQuestion(courseId, item._id);
+                    if (page > 1 && query.data?.items.length === 1) setPage(page - 1);
+                    setMessage(label('Question restored.', 'تم استرداد السؤال.'));
+                  })}><RotateCcw className="size-4" aria-hidden="true" />{label('Restore question', 'استرداد السؤال')}</DropdownMenu.Item>}
+                  {item.canEdit && !archived && <>
+                    <DropdownMenu.Item className={bankActionClass} onSelect={() => {
+                      setMessage('');
+                      setEditing({ ...item, id: item._id });
+                      setEditId(item._id);
+                    }}><Pencil className="size-4" aria-hidden="true" />{label('Edit bank question', 'تعديل سؤال البنك')}</DropdownMenu.Item>
+                    <DropdownMenu.Item className={bankActionClass} onSelect={() => setArchive(item)}>
+                      <Archive className="size-4" aria-hidden="true" />{label('Archive question', 'أرشفة السؤال')}
+                    </DropdownMenu.Item>
+                  </>}
+                  {isAdmin && <>
+                    {item.canEdit && <DropdownMenu.Separator className="my-1 h-px bg-border" />}
+                    <DropdownMenu.Item className={`${bankActionClass} text-destructive`} onSelect={() => setPermanent(item)}>
+                      <Trash2 className="size-4" aria-hidden="true" />{label('Permanently delete question', 'حذف السؤال نهائيًا')}
+                    </DropdownMenu.Item>
+                  </>}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>}
+          </li>;
+        })}
       </ul>
+      </div>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Button variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>{label('Previous', 'السابق')}</Button>
-          <span className="text-xs">{page} / {Math.max(1, query.data?.totalPages ?? 1)}</span>
+          <bdi dir="ltr" className="text-xs tabular-nums">{pointsFormatter.format(page)} / {pointsFormatter.format(Math.max(1, query.data?.totalPages ?? 1))}</bdi>
           <Button variant="outline" disabled={page >= (query.data?.totalPages ?? 1)} onClick={() => setPage(page + 1)}>{label('Next', 'التالي')}</Button>
         </div>
         {!archived && <Button disabled={busy || !selectedQuestions.length || selectedQuestions.length > capacity} onClick={() => {
-          onAdd(selectedQuestions.map((question) => ({
+          if (onAdd(selectedQuestions.map((question) => ({
             id: crypto.randomUUID(), bankQuestionId: question._id, type: question.type, text: question.text,
             options: question.options, points: question.points, correctOptionIndex: question.correctOptionIndex,
             explanation: question.explanation, imageId: question.imageId, optionImages: question.optionImages, source: question.source,
-          })));
-          setSelected({});
+          })))) setSelected({});
         }}>{label('Add selected to quiz', 'إضافة المحدد للاختبار')} ({selectedQuestions.length})</Button>}
       </div>
+      <Dialog open={showSelected && !archived} onOpenChange={setShowSelected}>
+        <DialogContent dir={isAr ? 'rtl' : 'ltr'} className="max-h-[85dvh] max-w-lg overflow-y-auto" closeButtonClassName={QUIZ_DISMISS_CLASS}>
+          <DialogHeader>
+            <DialogTitle>{label('Selected bank questions', 'أسئلة البنك المحددة')}</DialogTitle>
+            <DialogDescription>{label('Your selection includes questions from all pages and filters.', 'التحديد بيشمل الأسئلة من كل الصفحات والفلاتر.')}</DialogDescription>
+          </DialogHeader>
+          {selectedQuestions.length ? <ul className="divide-y divide-border">
+            {selectedQuestions.map((item) => <li key={item._id} className="flex min-w-0 items-center gap-2 py-2 text-sm">
+              <bdi className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.text}</bdi>
+              <Button type="button" variant="ghost" size="icon" disabled={busy} className={`shrink-0 ${QUIZ_DISMISS_CLASS}`}
+                aria-label={`${label('Deselect', 'إلغاء تحديد')} ${item.text}`}
+                onClick={() => setSelected((previous) => { const next = { ...previous }; delete next[item._id]; return next; })}>
+                <X aria-hidden="true" />
+              </Button>
+            </li>)}
+          </ul> : <p className="text-sm text-muted-foreground">{label('No selected questions.', 'مفيش أسئلة محددة.')}</p>}
+        </DialogContent>
+      </Dialog>
       <Dialog open={!archived && Boolean(editing)} onOpenChange={(open) => { if (!open && !uploading && !busy) setEditing(undefined); }}>
-        {editing && <DialogContent dir={isAr ? 'rtl' : 'ltr'} className="max-h-[90vh] max-w-3xl overflow-y-auto">
+        {editing && <DialogContent dir={isAr ? 'rtl' : 'ltr'} className="max-h-[90vh] max-w-3xl overflow-y-auto" closeButtonClassName={QUIZ_DISMISS_CLASS}>
           <DialogHeader>
             <DialogTitle>{editId ? label('Edit bank question', 'تعديل سؤال البنك') : label('New bank question', 'سؤال جديد في البنك')}</DialogTitle>
             <DialogDescription>{label('Saved quizzes keep their original question content.', 'الكويزات المحفوظة بتحتفظ بمحتوى السؤال الأصلي.')}</DialogDescription>
@@ -216,7 +350,7 @@ export function QuestionBankPicker({ courseId, isAdmin, isAr, onAdd, onUploading
               <SelectItem value="true_false">{label('True or false', 'صح أم خطأ')}</SelectItem>
             </SelectContent>
           </Select>}
-          <QuestionEditor key={editing.id} question={editing} courseId={courseId} isAr={isAr} onChange={setEditing} onUploading={(value) => {
+          <QuestionEditor key={`${editing.id}:${editing.type}`} question={editing} courseId={courseId} isAr={isAr} onChange={setEditing} onUploading={(value) => {
             setUploading(value);
             onUploading(value);
           }} />
@@ -425,7 +559,7 @@ export function ExcelImportPreview({ courseId, isAr, onApply, onUploading }: {
           : <span className="font-semibold">{label('Drop a file here or click to choose', 'اسحب الملف هنا أو اضغط للاختيار')}</span>}
         <span className="text-xs text-muted-foreground">{file ? label('Click to choose another file', 'اضغط لاختيار ملف تاني') : <bdi dir="ltr">.xlsx, .csv</bdi>}</span>
       </button>
-      {file && !operation && <Button type="button" variant="ghost" size="icon" className="absolute end-2 top-2"
+      {file && !operation && <Button type="button" variant="ghost" size="icon" className={`absolute end-2 top-2 ${QUIZ_DISMISS_CLASS}`}
         title={label('Remove file', 'إزالة الملف')} aria-label={label('Remove file', 'إزالة الملف')} onClick={clearFile}>
         <X className="size-4" aria-hidden="true" />
       </Button>}

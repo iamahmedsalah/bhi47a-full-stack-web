@@ -8,6 +8,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import api from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { QuizRetryState } from './quiz-retry-state';
+import { QUIZ_DISMISS_CLASS } from './quiz-action-styles';
 
 const FIT = 100;
 const MAX_ZOOM = 300;
@@ -115,7 +116,7 @@ export function ProtectedQuestionImage({ path, isAr, alt, compact = false, class
           </span>
         </button>
       </DialogTrigger>
-      <DialogContent flush dir={isAr ? 'rtl' : 'ltr'} className="h-[min(90dvh,42rem)] max-w-3xl">
+      <DialogContent flush dir={isAr ? 'rtl' : 'ltr'} className="h-[min(90dvh,42rem)] max-w-3xl" closeButtonClassName={QUIZ_DISMISS_CLASS}>
         <DialogHeader>
           <DialogTitle>{previewLabel}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

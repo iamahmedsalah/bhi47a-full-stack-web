@@ -1,5 +1,6 @@
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { QuizAnalytics } from '../api';
+import { QuizQuestionAnalytics } from './quiz-question-analytics';
 
 export function QuizSectionAnalytics({ analytics, isAr }: { analytics: QuizAnalytics; isAr: boolean }) {
   const text = (en: string, ar: string) => isAr ? ar : en;
@@ -40,19 +41,6 @@ export function QuizSectionAnalytics({ analytics, isAr }: { analytics: QuizAnaly
         </div>)}
       </dl>
     </section>
-    <details className="rounded-xl border border-border p-4">
-      <summary className="cursor-pointer text-sm font-semibold">{text('Question analysis', 'تحليل الأسئلة')}</summary>
-      <ul className="mt-3 max-h-80 divide-y divide-border overflow-y-auto">
-        {analytics.questions.map((question) => <li key={question.id} className="space-y-1 py-2 text-sm">
-          <p>{question.text}</p>
-          <p className="text-xs text-muted-foreground">
-            {question.type === 'mcq' ? text('MCQ', 'اختيار من متعدد') : text('True or false', 'صح أم خطأ')} · {question.points} {text('marks', 'درجة')} ·
-            {' '}{question.assigned} {text('assigned', 'استلموا السؤال')} · {question.correct} {text('correct', 'صحيح')} ·
-            {' '}{question.incorrect} {text('incorrect', 'خطأ')} · {question.unanswered} {text('unanswered', 'بلا إجابة')} ·
-            {' '}{question.assigned ? `${number.format(question.accuracy)}% ${text('accuracy', 'دقة')}` : '—'}
-          </p>
-        </li>)}
-      </ul>
-    </details>
+    <QuizQuestionAnalytics questions={analytics.questions} isAr={isAr} />
   </div>;
 }

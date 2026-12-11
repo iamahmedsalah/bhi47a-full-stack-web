@@ -202,6 +202,207 @@ describe('Durable quiz finalization', () => {
     return { attempt, studentId: String(studentId) };
   }
 
+  it('returns an open V2 quiz to draft until a student starts, with an atomic race and a durable history lock', async () => {
+    const actor: AuthenticatedUser = {
+      _id: String(new Types.ObjectId()),
+      name: 'Quiz lifecycle admin',
+      role: 'admin',
+      permissions: [],
+      mustChangePassword: false,
+      tokenVersion: 0,
+    };
+    const student = String(await enroll());
+    const clientId = randomUUID();
+    const generatedIds: Types.ObjectId[] = [];
+    const createPublished = async () => {
+      const draft = await service.create(actor, {
+        courseId: String(courseId),
+        presentationVersion: 2,
+        draftKey: randomUUID(),
+        title: 'Open V2 quiz',
+        durationMinutes: 5,
+        resultsReleaseMode: 'manual',
+        questionMarkDefaults: { mcq: 1.5, true_false: 0.5 },
+        questions: [
+          {
+            id: randomUUID(),
+            type: 'mcq',
+            text: 'Select the first',
+            options: ['one', 'two'],
+            correctOptionIndex: 0,
+            points: 1,
+          },
+          {
+            id: randomUUID(),
+            type: 'true_false',
+            text: 'Confirm the value',
+            options: ['True', 'False'],
+            correctOptionIndex: 0,
+            points: 0.5,
+          },
+        ],
+      });
+      generatedIds.push(draft._id);
+      return service.update(String(draft._id), actor, {
+        revision: draft.revision,
+        isPublished: true,
+      });
+    };
+    try {
+      const published = await createPublished();
+      const id = String(published._id);
+      const request = {
+        isPublished: false,
+        returnToDraft: true,
+        revision: published.revision,
+      };
+      expect(await service.getManagementQuiz(id, actor)).toMatchObject({
+        contentEditState: 'published_unused',
+        questionMarkDefaults: { mcq: 1.5, true_false: 0.5 },
+      });
+      await expect(service.getQuizForTaking(id, student)).rejects.toMatchObject(
+        { response: { code: 'QUIZ_CLIENT_UPDATE_REQUIRED' } },
+      );
+      await expect(service.startQuizAttempt(id, student)).rejects.toMatchObject(
+        { response: { code: 'QUIZ_CLIENT_UPDATE_REQUIRED' } },
+      );
+      expect(await attempts.countDocuments({ quizId: published._id })).toBe(0);
+      await expect(
+        service.update(
+          id,
+          { ...actor, role: 'staff', permissions: ['quizzes.write'] },
+          request,
+        ),
+      ).rejects.toThrow('cannot access');
+      const returned = await service.update(id, actor, request);
+      expect(await service.getManagementQuiz(id, actor)).toMatchObject({
+        contentEditState: 'draft',
+        isPublished: false,
+        publishedAt: published.publishedAt,
+      });
+      await expect(
+        service.startQuizAttempt(id, student, clientId, undefined, 2),
+      ).rejects.toMatchObject({ response: { code: 'QUIZ_UNAVAILABLE' } });
+      await expect(
+        service.update(id, actor, { ...request, revision: published.revision }),
+      ).rejects.toMatchObject({ response: { code: 'QUIZ_REVISION_CONFLICT' } });
+      const when = new Date(Date.now() + 60_000).toISOString();
+      const originalTrueFalse = returned.questions[1];
+      const updated = await service.update(id, actor, {
+        revision: returned.revision,
+        title: 'Renamed',
+        startsAt: when,
+        allowResume: false,
+        questionMarkDefaults: { mcq: 1.5, true_false: 0.25 },
+        randomizeQuestions: true,
+        deliveryQuotas: [
+          { type: 'mcq', points: 1, count: 1 },
+          { type: 'true_false', points: 0.25, count: 1 },
+        ],
+        questions: [
+          { ...returned.questions[0], text: 'Choose one' },
+          { ...originalTrueFalse, points: 0.25 },
+        ],
+      });
+      expect(updated).toMatchObject({
+        title: 'Renamed',
+        startsAt: new Date(when),
+        allowResume: false,
+        questionMarkDefaults: { mcq: 1.5, true_false: 0.25 },
+        totalMarks: 1.25,
+        questions: [
+          expect.objectContaining({ text: 'Choose one' }),
+          expect.objectContaining({
+            points: 0.25,
+            bankQuestionId: originalTrueFalse.bankQuestionId,
+          }),
+        ],
+      });
+      expect(await service.getManagementQuiz(id, actor)).toMatchObject({
+        questionMarkDefaults: { mcq: 1.5, true_false: 0.25 },
+      });
+      expect(
+        await connection
+          .model(QuestionBankQuestion.name)
+          .findById(originalTrueFalse.bankQuestionId)
+          .lean(),
+      ).toMatchObject({ points: 0.5 });
+      const republished = await service.update(id, actor, {
+        revision: updated.revision,
+        isPublished: true,
+      });
+      expect(republished.publishedAt).toEqual(published.publishedAt);
+
+      const inUse = await createPublished();
+      await service.startQuizAttempt(
+        String(inUse._id),
+        student,
+        clientId,
+        undefined,
+        2,
+      );
+      expect(await submissions.countDocuments({ quizId: inUse._id })).toBe(0);
+      await expect(
+        service.update(String(inUse._id), actor, {
+          revision: inUse.revision,
+          questionMarkDefaults: { mcq: 0.25, true_false: 0.25 },
+        }),
+      ).rejects.toMatchObject({
+        response: { code: 'QUIZ_HAS_ATTEMPT_HISTORY' },
+      });
+      await expect(
+        service.update(String(inUse._id), actor, {
+          ...request,
+          revision: inUse.revision,
+        }),
+      ).rejects.toMatchObject({
+        response: { code: 'QUIZ_HAS_ATTEMPT_HISTORY' },
+      });
+      await attempts.deleteMany({ quizId: inUse._id });
+      expect(
+        await service.getManagementQuiz(String(inUse._id), actor),
+      ).toMatchObject({ contentEditState: 'history_locked' });
+      await expect(
+        service.update(String(inUse._id), actor, {
+          title: 'No edits after admission',
+        }),
+      ).rejects.toMatchObject({
+        response: { code: 'QUIZ_HAS_ATTEMPT_HISTORY' },
+      });
+
+      const competing = await createPublished();
+      const competingId = String(competing._id);
+      const race = await Promise.allSettled([
+        service.startQuizAttempt(competingId, student, clientId, undefined, 2),
+        service.update(competingId, actor, {
+          ...request,
+          revision: competing.revision,
+        }),
+      ]);
+      expect(race.filter(({ status }) => status === 'fulfilled')).toHaveLength(
+        1,
+      );
+      const started = race[0].status === 'fulfilled';
+      expect(await attempts.countDocuments({ quizId: competing._id })).toBe(
+        started ? 1 : 0,
+      );
+      expect(await service.getManagementQuiz(competingId, actor)).toMatchObject(
+        {
+          isPublished: started,
+          contentEditState: started ? 'history_locked' : 'draft',
+        },
+      );
+    } finally {
+      await attempts.deleteMany({ quizId: { $in: generatedIds } });
+      await connection
+        .model(Quiz.name)
+        .deleteMany({ _id: { $in: generatedIds } });
+      await connection
+        .model(QuestionBankQuestion.name)
+        .deleteMany({ createdBy: new Types.ObjectId(actor._id) });
+    }
+  });
+
   it('transfers the saved flexible attempt and rejects updates from the previous client', async () => {
     const { attempt, studentId } = await seed(60_000);
     const phone = randomUUID();
@@ -470,7 +671,7 @@ describe('Durable quiz finalization', () => {
       expect(edited).toMatchObject({ totalMarks: 0.75, passingMarks: 0.375 });
       await expect(
         service.update(draftId, actor, { revision: 0, title: 'Stale edit' }),
-      ).rejects.toThrow('updated elsewhere');
+      ).rejects.toMatchObject({ response: { code: 'QUIZ_REVISION_CONFLICT' } });
       const published = await service.update(draftId, actor, {
         revision: edited.revision,
         isPublished: true,
@@ -565,11 +766,24 @@ describe('Durable quiz finalization', () => {
       ).toBeNull();
       await expect(
         service.update(draftId, actor, { title: 'Edit after publication' }),
-      ).rejects.toThrow('locked after publishing');
+      ).rejects.toMatchObject({ response: { code: 'QUIZ_CONTENT_PUBLISHED' } });
 
+      const clientId = randomUUID();
       const attemptsStarted = await Promise.all([
-        service.startQuizAttempt(draftId, String(studentId)),
-        service.startQuizAttempt(draftId, String(studentId)),
+        service.startQuizAttempt(
+          draftId,
+          String(studentId),
+          clientId,
+          undefined,
+          2,
+        ),
+        service.startQuizAttempt(
+          draftId,
+          String(studentId),
+          clientId,
+          undefined,
+          2,
+        ),
       ]);
       expect(attemptsStarted[0].attemptId).toEqual(
         attemptsStarted[1].attemptId,
@@ -606,7 +820,10 @@ describe('Durable quiz finalization', () => {
       );
       try {
         await expect(
-          service.submitQuiz(draftId, String(studentId), { answers: selected }),
+          service.submitQuiz(draftId, String(studentId), {
+            answers: selected,
+            clientId,
+          }),
         ).rejects.toMatchObject({
           response: expect.objectContaining({
             code: 'QUIZ_FINALIZATION_PENDING',
@@ -620,6 +837,7 @@ describe('Durable quiz finalization', () => {
         service.getMyQuizSubmission(draftId, String(studentId)),
       ).resolves.toBeNull();
       const submitted = await service.submitQuiz(draftId, String(studentId), {
+        clientId,
         answers: [{ questionId: multipleChoice.id, selectedOptionIndex: 0 }],
       });
       expect(submitted.score).toBeUndefined();

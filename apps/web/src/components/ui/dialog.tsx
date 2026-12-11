@@ -246,12 +246,13 @@ interface DialogContentProps
    * without automatic child partitioning.
    */
   flush?: boolean;
+  closeButtonClassName?: string;
 }
 
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
->(({ className, children, flush = false, ...props }, ref) => {
+>(({ className, children, flush = false, closeButtonClassName, ...props }, ref) => {
   const isExplicitFlush = flush || /\bp-0\b/.test(className ?? "");
   const contentClassName = isExplicitFlush
     ? className
@@ -269,7 +270,7 @@ const DialogContent = React.forwardRef<
         {...props}
       >
         {isExplicitFlush ? children : partitionDialogChildren(children)}
-        <DialogPrimitive.Close className="absolute end-2 top-2 z-30 flex size-11 items-center justify-center rounded-squircle text-muted-foreground opacity-80 ring-offset-background transition-all hover:bg-muted/60 hover:text-foreground hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none cursor-pointer sm:end-4 sm:top-4 sm:size-8">
+        <DialogPrimitive.Close className={cn("absolute end-2 top-2 z-30 flex size-11 items-center justify-center rounded-squircle text-muted-foreground opacity-80 ring-offset-background transition-all hover:bg-muted/60 hover:text-foreground hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none cursor-pointer sm:end-4 sm:top-4 sm:size-8", closeButtonClassName)}>
           <X className="h-4 w-4" />
           <span className="sr-only">Close</span>
         </DialogPrimitive.Close>

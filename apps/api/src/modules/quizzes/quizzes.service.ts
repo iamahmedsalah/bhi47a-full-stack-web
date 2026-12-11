@@ -100,6 +100,15 @@ export interface QuizListItem extends Record<string, unknown> {
   updatedAt?: Date;
 }
 
+function quizContentEditState(
+  quiz: Pick<Quiz, 'presentationVersion' | 'isPublished'>,
+  hasHistory: boolean,
+) {
+  if (quiz.presentationVersion !== 2) return undefined;
+  if (hasHistory) return 'history_locked' as const;
+  return quiz.isPublished ? ('published_unused' as const) : ('draft' as const);
+}
+
 import { MetricsService } from '../../core/metrics/metrics.service';
 import { CacheService } from '../../core/cache/cache.service';
 import {
@@ -288,6 +297,10 @@ export class QuizzesService {
 
     if (dto.presentationVersion === 2)
       return this.createBuilderDraft(user, dto, course);
+    if (dto.questionMarkDefaults !== undefined)
+      throw new BadRequestException(
+        'Question mark defaults require Quiz Builder V2',
+      );
     if (!dto.title.trim()) throw new BadRequestException('Enter a quiz title');
     this.validateLegacyQuestions(dto.questions);
 
@@ -472,6 +485,76 @@ export class QuizzesService {
     }
   }
 
+  private async hasQuizAttemptHistory(
+    quiz: Pick<QuizDocument, '_id' | 'attemptAdmissionVersion'>,
+    session: ClientSession | null = null,
+  ) {
+    if ((quiz.attemptAdmissionVersion ?? 0) > 0) return true;
+    const filter = { quizId: quiz._id };
+    const attempt = this.attemptModel.exists(filter);
+    if (await (session ? attempt.session(session) : attempt)) return true;
+    const submission = this.submissionModel.exists(filter);
+    return Boolean(await (session ? submission.session(session) : submission));
+  }
+
+  private quizRevisionConflict() {
+    return new ConflictException({
+      code: 'QUIZ_REVISION_CONFLICT',
+      message: 'The quiz changed. Reload and try again.',
+    });
+  }
+
+  private quizHistoryConflict() {
+    return new ConflictException({
+      code: 'QUIZ_HAS_ATTEMPT_HISTORY',
+      message:
+        'Quiz content is locked because a student has started an attempt',
+    });
+  }
+
+  private async returnBuilderToDraft(quiz: QuizDocument, dto: UpdateQuizDto) {
+    const expectedRevision = dto.revision;
+    if (
+      dto.isPublished !== false ||
+      typeof expectedRevision !== 'number' ||
+      Object.keys(dto).some(
+        (field) =>
+          !['returnToDraft', 'isPublished', 'revision'].includes(field) &&
+          dto[field as keyof UpdateQuizDto] !== undefined,
+      )
+    ) {
+      throw new BadRequestException(
+        'Return the current revision to draft before editing its content',
+      );
+    }
+    return this.quizModel.db.transaction(async (session) => {
+      const current = await this.quizModel.findById(quiz._id).session(session);
+      if (!current || current.presentationVersion !== 2)
+        throw this.quizRevisionConflict();
+      if (await this.hasQuizAttemptHistory(current, session))
+        throw this.quizHistoryConflict();
+      if (!current.isPublished || (current.revision ?? 0) !== expectedRevision)
+        throw this.quizRevisionConflict();
+      const updated = await this.quizModel.findOneAndUpdate(
+        {
+          _id: current._id,
+          isPublished: true,
+          revision: current.revision ?? null,
+        },
+        {
+          $set: {
+            isPublished: false,
+            revision: expectedRevision + 1,
+            ...(current.publishedAt ? {} : { publishedAt: new Date() }),
+          },
+        },
+        { new: true, session },
+      );
+      if (!updated) throw this.quizRevisionConflict();
+      return updated;
+    });
+  }
+
   private async updateBuilderDraft(
     quiz: QuizDocument,
     user: AuthenticatedUser,
@@ -479,6 +562,7 @@ export class QuizzesService {
   ) {
     const {
       revision,
+      returnToDraft,
       courseId,
       open_at,
       close_at,
@@ -487,6 +571,7 @@ export class QuizzesService {
       questions,
       randomizeQuestions,
       deliveryQuotas,
+      questionMarkDefaults,
       title,
       titleAr,
       description,
@@ -494,12 +579,17 @@ export class QuizzesService {
       allowResume,
       ...release
     } = dto;
+    if (returnToDraft) return this.returnBuilderToDraft(quiz, dto);
     if (courseId !== undefined && courseId !== String(quiz.courseId)) {
       throw new BadRequestException(
         'The course cannot change after the draft is saved',
       );
     }
-    if (quiz.publishedAt) {
+    const hasHistory = await this.hasQuizAttemptHistory(quiz);
+    if (revision !== undefined && revision !== (quiz.revision ?? 0)) {
+      throw this.quizRevisionConflict();
+    }
+    if (quiz.isPublished || hasHistory) {
       if (
         [
           open_at,
@@ -509,6 +599,7 @@ export class QuizzesService {
           questions,
           randomizeQuestions,
           deliveryQuotas,
+          questionMarkDefaults,
           title,
           titleAr,
           description,
@@ -516,9 +607,11 @@ export class QuizzesService {
           allowResume,
         ].some((value) => value !== undefined)
       ) {
-        throw new ConflictException(
-          'The assessment is locked after publishing. Only availability and release settings can change.',
-        );
+        if (hasHistory) throw this.quizHistoryConflict();
+        throw new ConflictException({
+          code: 'QUIZ_CONTENT_PUBLISHED',
+          message: 'Return the published quiz to draft to edit its content',
+        });
       }
       if (
         release.isPublished !== undefined &&
@@ -535,32 +628,26 @@ export class QuizzesService {
               'Availability cannot change while students can take the quiz',
           });
       }
-      if (revision !== undefined && revision !== quiz.revision) {
-        throw new ConflictException({
-          code: 'QUIZ_REVISION_CONFLICT',
-          message: 'The quiz changed. Reload and try again.',
-        });
-      }
       this.validateReleaseSettings({ ...quiz.toObject(), ...release });
       const updated = await this.quizModel.findOneAndUpdate(
-        { _id: quiz._id, revision: quiz.revision ?? null },
-        quiz.revision == null
-          ? { $set: { ...release, revision: 1 } }
-          : { $set: release, $inc: { revision: 1 } },
+        {
+          _id: quiz._id,
+          isPublished: quiz.isPublished,
+          revision: quiz.revision ?? null,
+        },
+        {
+          $set: {
+            ...release,
+            revision: (quiz.revision ?? 0) + 1,
+            ...(!quiz.publishedAt && (quiz.isPublished || release.isPublished)
+              ? { publishedAt: new Date() }
+              : {}),
+          },
+        },
         { new: true },
       );
-      if (!updated)
-        throw new ConflictException({
-          code: 'QUIZ_REVISION_CONFLICT',
-          message: 'The quiz changed. Reload and try again.',
-        });
+      if (!updated) throw this.quizRevisionConflict();
       return updated;
-    }
-    if (revision !== undefined && revision !== quiz.revision) {
-      throw new ConflictException({
-        code: 'QUIZ_REVISION_CONFLICT',
-        message: 'This draft was updated elsewhere. Reload before saving.',
-      });
     }
     if (release.isPublished && revision === undefined)
       throw new BadRequestException(
@@ -616,8 +703,9 @@ export class QuizzesService {
       const updated = await this.quizModel.findOneAndUpdate(
         {
           _id: quiz._id,
-          revision: quiz.revision,
-          publishedAt: { $exists: false },
+          revision: quiz.revision ?? null,
+          isPublished: false,
+          attemptAdmissionVersion: { $in: [null, 0] },
         },
         {
           $set: {
@@ -632,19 +720,20 @@ export class QuizzesService {
             questions: snapshots,
             randomizeQuestions: effective.randomizeQuestions,
             deliveryQuotas: effective.deliveryQuotas,
+            ...(questionMarkDefaults === undefined
+              ? {}
+              : { questionMarkDefaults }),
             totalMarks,
             passingMarks: totalMarks / 2,
-            ...(release.isPublished ? { publishedAt: new Date() } : {}),
+            revision: (quiz.revision ?? 0) + 1,
+            ...(release.isPublished && !quiz.publishedAt
+              ? { publishedAt: new Date() }
+              : {}),
           },
-          $inc: { revision: 1 },
         },
         { new: true, session, runValidators: release.isPublished === true },
       );
-      if (!updated)
-        throw new ConflictException({
-          code: 'QUIZ_REVISION_CONFLICT',
-          message: 'This draft was updated elsewhere. Reload before saving.',
-        });
+      if (!updated) throw this.quizRevisionConflict();
       return updated;
     });
   }
@@ -691,7 +780,7 @@ export class QuizzesService {
       this.quizModel
         .find(filter)
         .select(
-          '_id title titleAr description courseId courseCode courseName courseNameAr courseNameEn creatorId creatorName isPublished durationMinutes totalMarks passingMarks startsAt endsAt allowReview allowResume publishResults resultsReleaseMode reviewReleaseMode randomizeQuestions mcqCount trueFalseCount presentationVersion publishedAt deliveryQuotas questions createdAt updatedAt',
+          '_id title titleAr description courseId courseCode courseName courseNameAr courseNameEn creatorId creatorName isPublished durationMinutes totalMarks passingMarks startsAt endsAt allowReview allowResume publishResults resultsReleaseMode reviewReleaseMode randomizeQuestions mcqCount trueFalseCount presentationVersion publishedAt revision attemptAdmissionVersion deliveryQuotas questions createdAt updatedAt',
         )
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -736,8 +825,19 @@ export class QuizzesService {
         ? coursesMap.get(q.courseId.toString())
         : undefined;
       const canEdit = this.canManageQuiz(course, user, q.creatorId);
+      const { attemptAdmissionVersion, ...details } = q;
+      const hasHistory =
+        (attemptAdmissionVersion ?? 0) > 0 ||
+        attemptedIds.has(String(q._id)) ||
+        countsMap.has(String(q._id));
       return {
-        ...q,
+        ...details,
+        ...(q.presentationVersion === 2
+          ? {
+              revision: q.revision ?? 0,
+              contentEditState: quizContentEditState(q, hasHistory),
+            }
+          : {}),
         ...this.creatorDisplayNames(
           q.creatorId && creators.get(String(q.creatorId)),
         ),
@@ -746,10 +846,7 @@ export class QuizzesService {
         canDelete:
           canEdit &&
           (user.role === 'admin' ||
-            (!q.isPublished &&
-              !q.publishedAt &&
-              !attemptedIds.has(String(q._id)) &&
-              !countsMap.has(String(q._id)))),
+            (!q.isPublished && !q.publishedAt && !hasHistory)),
         resultsReleaseMode: q.resultsReleaseMode ?? 'manual',
         reviewReleaseMode: q.reviewReleaseMode ?? 'manual',
         courseNameAr: q.courseNameAr || course?.nameAr || q.courseName,
@@ -891,15 +988,28 @@ export class QuizzesService {
     const creators = await this.loadQuizCreators(
       quiz.creatorId ? [String(quiz.creatorId)] : [],
     );
+    const hasHistory =
+      quiz.presentationVersion === 2
+        ? await this.hasQuizAttemptHistory(quiz)
+        : false;
     const canDelete =
       canEdit &&
       (user.role === 'admin' ||
         (!quiz.isPublished &&
           !quiz.publishedAt &&
-          !(await this.attemptModel.exists({ quizId: quiz._id })) &&
-          !(await this.submissionModel.exists({ quizId: quiz._id }))));
+          (quiz.presentationVersion === 2
+            ? !hasHistory
+            : !(await this.hasQuizAttemptHistory(quiz)))));
+    const { attemptAdmissionVersion: _admissionVersion, ...details } =
+      quiz.toObject();
     return {
-      ...quiz.toObject(),
+      ...details,
+      ...(quiz.presentationVersion === 2
+        ? {
+            revision: quiz.revision ?? 0,
+            contentEditState: quizContentEditState(quiz, hasHistory),
+          }
+        : {}),
       ...this.creatorDisplayNames(
         quiz.creatorId && creators.get(String(quiz.creatorId)),
       ),
@@ -959,6 +1069,14 @@ export class QuizzesService {
       const updated = await this.updateBuilderDraft(quiz, user, dto);
       return this.afterQuizUpdate(quiz, updated, user);
     }
+    if (dto.returnToDraft)
+      throw new BadRequestException(
+        'This action is available for Quiz Builder V2',
+      );
+    if (dto.questionMarkDefaults !== undefined)
+      throw new BadRequestException(
+        'Question mark defaults require Quiz Builder V2',
+      );
     const comparableQuestions = (questions: QuizQuestion[]) =>
       JSON.stringify(
         questions.map(
@@ -994,6 +1112,7 @@ export class QuizzesService {
     const updatePayload: Record<string, any> = { ...dto };
     delete updatePayload.courseId;
     delete updatePayload.revision;
+    delete updatePayload.returnToDraft;
     delete updatePayload.deliveryQuotas;
     if (!questionsChanged) delete updatePayload.questions;
     if (
@@ -1202,6 +1321,7 @@ export class QuizzesService {
       const hasHistory =
         quiz.isPublished ||
         quiz.publishedAt ||
+        (quiz.attemptAdmissionVersion ?? 0) > 0 ||
         records.attempts ||
         records.submissions;
       const confirmed =
@@ -1678,11 +1798,14 @@ export class QuizzesService {
       throw new ConflictException('لقد قمت بتقديم هذا الاختبار بالفعل');
     }
 
-    if (
-      quiz.randomizeQuestions ||
-      quiz.presentationVersion === 2 ||
-      quiz.allowResume === false
-    ) {
+    if (quiz.presentationVersion === 2) {
+      await this.assertQuizEnrollment(quiz.courseId, studentUserObjectId);
+      throw new ConflictException({
+        code: 'QUIZ_CLIENT_UPDATE_REQUIRED',
+        message: 'Reload the quiz page to start your attempt',
+      });
+    }
+    if (quiz.randomizeQuestions || quiz.allowResume === false) {
       return (await this.startQuizAttempt(quizId, studentUserId)).quiz;
     }
     await this.assertQuizEnrollment(quiz.courseId, studentUserObjectId);
@@ -1737,6 +1860,18 @@ export class QuizzesService {
       throw new ForbiddenException(
         'عفواً، لا يمكنك خوض الاختبار نظراً لحجب الحساب لعدم سداد المصروفات الدراسية. يرجى مراجعة شؤون الطلاب وإدارة المعهد.',
       );
+    }
+
+    if (
+      quiz.presentationVersion === 2 &&
+      (!quiz.isPublished ||
+        (quiz.startsAt && quiz.startsAt.getTime() > Date.now()) ||
+        (quiz.endsAt && quiz.endsAt.getTime() <= Date.now()))
+    ) {
+      throw new ForbiddenException({
+        code: 'QUIZ_UNAVAILABLE',
+        message: 'This quiz is unavailable right now',
+      });
     }
 
     if (!quiz.isPublished) {
@@ -1924,10 +2059,13 @@ export class QuizzesService {
 
     // New attempt creation
     const strictExitLimit = quiz.allowResume === false ? 1 : undefined;
-    if (strictExitLimit === 1 && (attemptProtocol !== 2 || !clientId)) {
+    if (
+      (quiz.presentationVersion === 2 || strictExitLimit === 1) &&
+      (attemptProtocol !== 2 || !clientId)
+    ) {
       throw new ConflictException({
         code: 'QUIZ_CLIENT_UPDATE_REQUIRED',
-        message: 'Reload the quiz page before starting this supervised attempt',
+        message: 'Reload the quiz page before starting this attempt',
       });
     }
     const durationMs = (quiz.durationMinutes || 15) * 60 * 1000;
@@ -1969,15 +2107,18 @@ export class QuizzesService {
             _id: quiz._id,
             isPublished: true,
             ...('updatedAt' in quiz ? { updatedAt: quiz.updatedAt } : {}),
-            $or: [{ endsAt: null }, { endsAt: { $gt: new Date() } }],
+            ...(quiz.presentationVersion === 2
+              ? { revision: quiz.revision ?? null }
+              : {}),
+            $and: [
+              { $or: [{ startsAt: null }, { startsAt: { $lte: new Date() } }] },
+              { $or: [{ endsAt: null }, { endsAt: { $gt: new Date() } }] },
+            ],
           },
           { $inc: { attemptAdmissionVersion: 1 } },
           { timestamps: false, session },
         );
-        if (!admitted.matchedCount)
-          throw new ConflictException(
-            'The quiz changed. Reload before starting.',
-          );
+        if (!admitted.matchedCount) throw this.quizRevisionConflict();
         await newAttempt.save({ session });
       });
     } catch (error) {

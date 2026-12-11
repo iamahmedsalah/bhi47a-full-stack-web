@@ -3,10 +3,11 @@
 import { Check } from 'lucide-react';
 import type { QuizQuestion } from '../api';
 import { bankImagePath } from '../api';
+import { localizedTrueFalse, quizOptionLetter } from '../quiz-options';
 import { ProtectedQuestionImage } from './protected-question-image';
 
 type QuestionCardProps = {
-  question: Pick<QuizQuestion, 'text' | 'points' | 'options'>;
+  question: Pick<QuizQuestion, 'type' | 'text' | 'points' | 'options'>;
   number?: string;
   isAr: boolean;
   imagePath?: string;
@@ -37,7 +38,8 @@ export function QuizQuestionCard({
           <span className={`flex size-5 shrink-0 items-center justify-center rounded-full border ${isCorrect || isSelected ? 'border-current' : 'border-muted-foreground/60'}`} aria-hidden="true">
             {(isCorrect || isSelected) && <Check className="size-3.5" />}
           </span>
-          <span className="min-w-0 break-words">{option || '—'}</span>
+          {question.type === 'mcq' && <bdi aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-background/65 text-xs font-bold text-foreground">{quizOptionLetter(index, isAr)}</bdi>}
+          <span className="min-w-0 break-words">{(question.type === 'mcq' ? option : localizedTrueFalse(option, isAr)) || '—'}</span>
           {isCorrect && <span className="sr-only">{isAr ? 'الإجابة الصحيحة' : 'Correct answer'}</span>}
         </>;
         const rowClass = 'flex min-h-11 w-full items-center gap-2.5 p-3 text-start text-sm';

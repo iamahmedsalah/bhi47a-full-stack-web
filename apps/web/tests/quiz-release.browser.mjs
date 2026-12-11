@@ -28,8 +28,13 @@ let saveDespiteSubmitFailure = false;
 let studentReceipt;
 let handoff;
 let strictExitFixture = false;
+let attemptCounts;
+let reportReads = 0;
+let analysisReads = 0;
 const submitRequests = [];
 const bankFixtureId = '300000000000000000000001';
+const bankOtherId = '300000000000000000000002';
+const bankThirdId = '300000000000000000000003';
 const base = {
   _id: fixtureId, title: 'Release fixture', courseId, courseCode: 'QR101', courseName: 'Course', courseNameAr: 'المقرر',
   isPublished: true, durationMinutes: 1, totalMarks: 2, passingMarks: 1,
@@ -41,6 +46,11 @@ const reviewQuestions = [
   { ...base.questions[0], points: 1.5, optionImages: [{ optionIndex: 1, imageId: '300000000000000000000002' }] },
   { id: 'q-tf', text: 'The statement is true', type: 'true_false', options: ['True', 'False'], correctOptionIndex: 0, points: 0.5 },
 ];
+const bankFixtures = [
+  { ...base.questions[0], _id: bankFixtureId, text: 'Question from the bank', source: 'excel' },
+  { ...reviewQuestions[1], _id: bankOtherId, text: 'Manual bank statement', source: 'manual' },
+  { ...base.questions[0], _id: bankThirdId, text: 'Question on page two', source: 'manual' },
+].map((question) => ({ ...question, creatorNameEn: 'Original author', creatorNameAr: 'صاحب السؤال', canEdit: true }));
 let settings;
 let importResult;
 let staffOnly = false;
@@ -56,6 +66,8 @@ let studentCalls = 0;
 const mutations = [];
 const reset = (delay = 120000) => {
   settings = { ...base, endsAt: new Date(Date.now() + delay).toISOString() };
+  attemptCounts = { started: 8, inProgress: 2, finalizing: 1, submitted: 3, timedOut: 1, terminated: 1 };
+  reportReads = 0; analysisReads = 0;
   studentCalls = 0; mutations.length = 0;
 };
 reset();
@@ -159,9 +171,12 @@ const server = http.createServer(async (req, res) => {
       }
       if (pathname === `/admin/courses/${courseId}/question-bank`) {
         const showArchived = url.searchParams.get('status') === 'archived';
-        const items = bankFixtureArchived === showArchived ? [{ ...base.questions[0], _id: bankFixtureId,
-          text: 'Question from the bank', creatorNameEn: 'Original author', creatorNameAr: 'صاحب السؤال', source: 'excel', canEdit: true }] : [];
-        res.end(JSON.stringify({ items, total: items.length, totalPages: 1 })); return;
+        const type = url.searchParams.get('type');
+        const hasType = type === 'mcq' || type === 'true_false';
+        const page = Number(url.searchParams.get('page')) || 1;
+        const matching = bankFixtures.filter((question) => (question._id === bankFixtureId && bankFixtureArchived) === showArchived && (!hasType || question.type === type));
+        const items = matching.slice((page - 1) * 2, page * 2);
+        res.end(JSON.stringify({ items, total: matching.length, totalPages: Math.ceil(matching.length / 2) })); return;
       }
       if (pathname === `/admin/courses/${courseId}/question-bank/${bankFixtureId}` && req.method === 'DELETE') {
         bankFixtureArchived = true;
@@ -273,22 +288,35 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify(studentReceipt ?? null)); return;
       }
       if (pathname === `/admin/quizzes/${fixtureId}/submissions`) {
+        reportReads++;
         res.end(JSON.stringify([{ _id: fixtureId, studentId: fixtureId, studentCode: 'TEST001', studentName: 'Synthetic student',
           score: 1.5, totalMarks: 2, percentage: 75, isPassed: true, submittedAt: new Date().toISOString(), durationSeconds: 8,
           assignedQuestions: reviewQuestions, answers: [{ questionId: 'q-tf', selectedOptionIndex: -1, isCorrect: false, pointsAwarded: 0 },
             { questionId: 'q1', selectedOptionIndex: 0, isCorrect: true, pointsAwarded: 1.5 }] }])); return;
       }
       if (pathname === `/admin/quizzes/${fixtureId}/analytics`) {
-        res.end(JSON.stringify({ total: 1, medianScore: 1.5, averageScore: 1.5, failRate: 0, questions: [],
+        analysisReads++;
+        const questions = [
+          { ...reviewQuestions[0], assigned: 4, correct: 2, incorrect: 1, unanswered: 1, accuracy: 50 },
+          { ...reviewQuestions[1], assigned: 1, correct: 0, incorrect: 0, unanswered: 1, accuracy: 0 },
+          ...Array.from({ length: 5 }, (_, index) => ({ ...reviewQuestions[0], id: `unassigned-${index}`, text: `Unassigned question ${index + 1}`,
+            assigned: 0, correct: 0, incorrect: 0, unanswered: 0, accuracy: 0 })),
+        ];
+        res.end(JSON.stringify({ total: 4, medianScore: 1.5, averageScore: 1.5, failRate: 0, questions,
           sections: [{ type: 'mcq', averagePercentage: 100, averageScore: 1.5, averagePossible: 1.5 },
             { type: 'true_false', averagePercentage: 0, averageScore: 0, averagePossible: 0.5 }] })); return;
+      }
+      if (pathname === `/admin/quizzes/${fixtureId}/attempt-summary`) {
+        res.end(JSON.stringify(attemptCounts)); return;
       }
       if (req.method === 'PATCH' || req.method === 'POST') {
         const chunks = [];for await (const chunk of req) chunks.push(chunk);
         const body = JSON.parse(Buffer.concat(chunks).toString());mutations.push(body);settings = { ...settings, ...body };
         if (body.presentationVersion === 2 || settings.presentationVersion === 2) {
           settings = { ...settings, canEdit: true, revision: req.method === 'POST' ? 0 : (settings.revision ?? 0) + 1 };
-          if (body.isPublished) settings.publishedAt = new Date().toISOString();
+          if (body.isPublished) settings.publishedAt ??= new Date().toISOString();
+          if (body.returnToDraft) settings.contentEditState = 'draft';
+          else if (body.isPublished && settings.contentEditState === 'draft') settings.contentEditState = 'published_unused';
         }
       }
       const current = state();
@@ -670,6 +698,8 @@ try {
     await panel.getByRole('button', { name: text('Preview question', 'معاينة السؤال'), exact: true }).click();
     const questionPreview = page.getByRole('dialog', { name: text('Preview question', 'معاينة السؤال') });
     await questionPreview.getByText(text('Correct answer', 'الإجابة الصحيحة'), { exact: true }).waitFor();
+    await questionPreview.getByText(text('A', 'أ'), { exact: true }).waitFor();
+    await questionPreview.getByText(text('B', 'ب'), { exact: true }).waitFor();
     await page.waitForFunction(() => {
       const images = [...document.querySelectorAll('[role="dialog"] img')];
       return images.length === 2 && images.every((image) => image.naturalWidth === 146);
@@ -693,22 +723,95 @@ try {
     const bankRow = panel.getByRole('listitem').filter({ hasText: 'Question from the bank' });
     await bankRow.getByText(text('Original author', 'صاحب السؤال'), { exact: true }).waitFor();
     await bankRow.getByText(/Excel/).waitFor();
+    await bankRow.getByText('MCQ', { exact: true }).waitFor();
+    const statement = panel.getByRole('listitem').filter({ hasText: 'Manual bank statement' });
+    await statement.getByText('TF', { exact: true }).waitFor();
+    await statement.getByText(text('Manual entry', 'إدخال يدوي'), { exact: true }).waitFor();
+    const pageSelection = panel.getByRole('checkbox', { name: text('Select questions on this page', 'تحديد أسئلة الصفحة'), exact: true });
+    const addSelected = (count) => panel.getByRole('button', { name: `${text('Add selected to quiz', 'إضافة المحدد للاختبار')} (${count})`, exact: true });
+    await bankRow.getByRole('checkbox').click();
+    assert.equal(await pageSelection.getAttribute('aria-checked'), 'mixed');
+    await pageSelection.click();
+    assert.equal(await pageSelection.getAttribute('aria-checked'), 'true');
+    await addSelected(2).waitFor();
+    await panel.getByRole('button', { name: text('Next', 'التالي'), exact: true }).click();
+    await panel.getByText('Question on page two', { exact: true }).waitFor();
+    assert.equal(await pageSelection.getAttribute('aria-checked'), 'false');
+    await pageSelection.click();
+    await addSelected(3).waitFor();
+    await pageSelection.click();
+    await addSelected(2).waitFor();
+    await panel.getByRole('button', { name: text('Question type', 'نوع السؤال'), exact: true }).click();
+    await page.getByRole('option', { name: text('True or false', 'صح أم خطأ'), exact: true }).click();
+    await statement.waitFor();
+    await addSelected(2).waitFor();
+    assert.equal(await pageSelection.getAttribute('aria-checked'), 'true');
+    await pageSelection.click();
+    await addSelected(1).waitFor();
+    const viewSelection = panel.getByRole('button', { name: text('View selection', 'عرض المحدد'), exact: true });
+    assert.equal(await viewSelection.innerText(), '', 'selection toolbar actions use icons with accessible names');
+    assert.equal(await viewSelection.locator('svg').count(), 1);
+    await viewSelection.focus();
+    await page.getByRole('tooltip', { name: text('View selection', 'عرض المحدد') }).waitFor();
+    await page.keyboard.press('Enter');
+    const selectedDialog = page.getByRole('dialog', { name: text('Selected bank questions', 'أسئلة البنك المحددة') });
+    await selectedDialog.getByText('Question from the bank', { exact: true }).waitFor();
+    assert.equal(await selectedDialog.getByRole('listitem').count(), 1);
+    const deselect = selectedDialog.getByRole('button', { name: text('Deselect Question from the bank', 'إلغاء تحديد Question from the bank'), exact: true });
+    const idleColor = await deselect.evaluate((button) => getComputedStyle(button).backgroundColor);
+    await deselect.hover();
+    await page.waitForFunction(({ button, idleColor }) => getComputedStyle(button).backgroundColor !== idleColor,
+      { button: await deselect.elementHandle(), idleColor });
+    await page.keyboard.press('Escape');
+    await panel.getByRole('button', { name: text('Question type', 'نوع السؤال'), exact: true }).click();
+    await page.getByRole('option', { name: text('All types', 'كل الأنواع'), exact: true }).click();
+    await bankRow.waitFor();
+    const allQuestions = panel.getByRole('button', { name: text('Select all matching questions', 'اختيار كل النتائج المطابقة'), exact: true });
+    const clearSelection = panel.getByRole('button', { name: text('Clear selection', 'إلغاء التحديد'), exact: true });
+    assert.equal(await allQuestions.innerText(), '');
+    assert.equal(await clearSelection.innerText(), '');
+    const selectionPath = `**/admin/courses/${courseId}/question-bank/selection`;
+    await page.route(selectionPath, (route) => route.fulfill({ json: { items: [], total: 501, exceedsCapacity: true } }), { times: 1 });
+    await allQuestions.click();
+    await panel.getByText(/501/).waitFor();
+    await addSelected(1).waitFor();
+    await page.route(selectionPath, (route) => {
+      const { excludeIds, capacity } = route.request().postDataJSON();
+      assert.ok(excludeIds.includes(bankFixtureId));
+      assert.equal(capacity, 498);
+      return route.fulfill({ json: { items: bankFixtures.filter(({ _id }) => !excludeIds.includes(_id)), total: 2, exceedsCapacity: false } });
+    }, { times: 1 });
+    await allQuestions.click();
+    await addSelected(3).waitFor();
     const mineRequest = page.waitForRequest((request) => new URL(request.url()).searchParams.get('mine') === '1');
     await panel.getByRole('checkbox', { name: text('My questions', 'أسئلتي'), exact: true }).click();
     await mineRequest;
-    await bankRow.getByRole('button', { name: text('Edit bank question', 'تعديل سؤال البنك'), exact: true }).click();
+    await addSelected(3).waitFor();
+    await panel.getByRole('button', { name: text('Manual entry', 'إدخال يدوي'), exact: true }).click();
+    await panel.getByRole('button', { name: text('Question bank', 'بنك الأسئلة'), exact: true }).click();
+    await addSelected(3).waitFor();
+    const bankAction = async (row, en, ar) => {
+      await row.getByRole('button', { name: text('Question actions', 'إجراءات السؤال'), exact: true }).click();
+      await page.getByRole('menuitem', { name: text(en, ar), exact: true }).click();
+    };
+    await bankAction(bankRow, 'Edit bank question', 'تعديل سؤال البنك');
     await page.getByRole('dialog', { name: text('Edit bank question', 'تعديل سؤال البنك'), exact: true }).waitFor();
     await page.keyboard.press('Escape');
-    await bankRow.getByRole('button', { name: text('Archive question', 'أرشفة السؤال'), exact: true }).click();
+    await bankAction(bankRow, 'Archive question', 'أرشفة السؤال');
     await page.getByRole('alertdialog').getByRole('button', { name: text('Archive', 'أرشفة'), exact: true }).click();
     await bankRow.waitFor({ state: 'hidden' });
     await panel.getByRole('button', { name: text('Archived questions', 'الأسئلة المؤرشفة'), exact: true }).click();
     await bankRow.waitFor();
     assert.equal(await bankRow.getByRole('checkbox').count(), 0);
-    await bankRow.getByRole('button', { name: text('Restore question', 'استرداد السؤال'), exact: true }).click();
+    await bankAction(bankRow, 'Restore question', 'استرداد السؤال');
     await bankRow.waitFor({ state: 'hidden' });
     await panel.getByRole('button', { name: text('Active questions', 'الأسئلة النشطة'), exact: true }).click();
     await bankRow.waitFor();
+    await panel.getByRole('button', { name: text('New bank question', 'سؤال جديد في البنك'), exact: true }).click();
+    const newBankQuestion = page.getByRole('dialog', { name: text('New bank question', 'سؤال جديد في البنك'), exact: true });
+    await newBankQuestion.getByRole('textbox', { name: text('Option 4', 'الاختيار 4'), exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await panel.screenshot({ path: path.join(output, `question-bank-${locale}.png`) });
     await panel.getByRole('button', { name: text('Settings', 'الإعدادات'), exact: true }).click();
     const resume = panel.getByRole('switch', { name: text('Allow students to resume', 'السماح للطلاب بالاستئناف') });
     await resume.click();
@@ -745,7 +848,9 @@ try {
     assert.equal(await randomToggle.getAttribute('aria-pressed'), 'false');
     await randomToggle.click();
     const inputs = page.getByRole('group', { name: text('Question delivery', 'توزيع الأسئلة') }).getByRole('spinbutton');
-    assert.equal(await inputs.count(), 0, 'empty pools have no editable mark rows');
+    assert.equal(await inputs.count(), 2, 'random delivery has one input per question type');
+    assert.equal(await inputs.first().isDisabled(), true, 'an empty pool has no editable draw count');
+    assert.equal(await inputs.last().isDisabled(), true);
     await step('Fixed', 'ثابت').click();
     await marks.click();
     await page.getByRole('menuitemradio', { name: locale === 'ar' ? 'إتاحة تلقائية بعد إغلاق الاختبار' : 'Release automatically after closing', exact: true }).click();
@@ -762,6 +867,18 @@ try {
     const option = page.getByLabel(text('Option 1', 'الاختيار 1'), { exact: true });
     const firstAnswer = page.getByRole('radio', { name: text('Correct option 1', 'الاختيار الصحيح 1'), exact: true });
     const secondAnswer = page.getByRole('radio', { name: text('Correct option 2', 'الاختيار الصحيح 2'), exact: true });
+    const options = page.getByRole('textbox', { name: new RegExp(text('^Option [1-4]$', '^الاختيار [1-4]$')) });
+    assert.equal(await options.count(), 4, 'a new MCQ starts with four options');
+    const letters = [];
+    for (const input of await options.all()) letters.push(await input.locator('..').locator('bdi').textContent());
+    assert.deepEqual(letters, arabic ? ['أ', 'ب', 'ج', 'د'] : ['A', 'B', 'C', 'D']);
+    await secondAnswer.click();
+    await step('Remove option 1', 'إزالة الاختيار 1').click();
+    assert.equal(await firstAnswer.isChecked(), true, 'the selected answer follows the reindexed option');
+    await step('Remove option 1', 'إزالة الاختيار 1').click();
+    await page.getByText(text('Select the correct answer.', 'حدد الإجابة الصحيحة.'), { exact: true }).waitFor();
+    assert.equal(await options.count(), 2);
+    assert.equal(await step('Remove option 1', 'إزالة الاختيار 1').count(), 0, 'at least two options are required');
     const draftKey = 'quiz-builder-v2:fixture-admin:new';
     await question.fill('Question in progress');
     for (const invalid of ['0', '-0.25', '0.3', '5.25']) {
@@ -785,6 +902,7 @@ try {
     await summaryToggle.click();
     const summaryValues = await summary.locator('dd').allTextContents();
     assert.deepEqual(summaryValues, ['QR101', '1', '1', '2', '6.25', text('Fixed', 'ثابت')]);
+    assert.equal(await summary.locator('dt > svg[aria-hidden="true"]').count(), 6);
     await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
     for (const footerButton of [step('Save draft', 'حفظ المسودة'), step('Next step', 'الخطوة التالية')]) {
       assert.equal(await footerButton.evaluate((button) => {
@@ -795,10 +913,10 @@ try {
     await summaryToggle.click();
     await step('Settings', 'الإعدادات').click();
     await randomToggle.click();
-    assert.equal(await inputs.count(), 2, 'only represented marks are counted');
-    const oldQuota = page.locator('[id="builder-quota-mcq-1.25"]');
-    await oldQuota.fill('1');
-    await page.locator('[id="builder-quota-true_false-5"]').fill('1');
+    assert.equal(await inputs.count(), 2, 'different marks across types still use only two draw inputs');
+    const choiceDraw = page.locator('#builder-draw-mcq');
+    await choiceDraw.fill('1');
+    await page.locator('#builder-draw-true_false').fill('1');
     await summaryToggle.click();
     await summary.getByText('6.25', { exact: true }).waitFor();
     await page.screenshot({path:path.join(output, `randomization-${locale}.png`), fullPage:true});
@@ -807,11 +925,13 @@ try {
     await page.getByRole('button', { name: /Question in progress/ }).click();
     await questionMarks.fill('1.5');
     await step('Settings', 'الإعدادات').click();
-    assert.equal(await oldQuota.getAttribute('aria-invalid'), 'true');
+    assert.equal(await choiceDraw.getAttribute('aria-invalid'), 'true');
+    await page.getByText(text('Apply the mark again or set the draw count again.', 'طبّق الدرجة أو حدّد عدد السحب من جديد.'), { exact: true }).waitFor();
+    await choiceDraw.fill('2');
     await page.getByText(text('The requested count exceeds availability.', 'العدد المطلوب أكبر من المتاح.'), { exact: true }).waitFor();
-    await page.locator('[id="builder-quota-mcq-1.5"]').fill('1');
-    await oldQuota.fill('0');
-    await oldQuota.waitFor({ state: 'hidden' });
+    await choiceDraw.fill('1');
+    assert.equal(await choiceDraw.getAttribute('aria-invalid'), 'false');
+    assert.equal(await inputs.count(), 2);
     await step('Fixed', 'ثابت').click();
     await step('Questions', 'الأسئلة').click();
 
@@ -882,6 +1002,8 @@ try {
     const retryBox = await retry.boundingBox();
     const rootBox = await page.locator('#root').boundingBox();
     assert.ok(Math.abs(retryBox.x + retryBox.width / 2 - (rootBox.x + rootBox.width / 2)) < 2, 'retry is centered within the builder layout');
+    await retry.hover();
+    assert.equal(await retry.evaluate((button) => getComputedStyle(button.querySelector('svg')).color === getComputedStyle(button).color), true);
     const retryResponse = Promise.withResolvers();
     const assignedCourses = '**/staff/me/assigned-courses**';
     const waitToRespond = async (route) => { await retryResponse.promise; await route.continue(); };
@@ -1020,16 +1142,57 @@ try {
     assert.ok((await chart.boundingBox()).y > (await cards.boundingBox()).y, 'the chart comes after the colored KPI cards');
     assert.equal(await page.getByText(text('Median score', 'وسيط الدرجات'), { exact: true }).count(), 0);
     await chart.screenshot({ path: path.join(output, `section-analytics-${locale}.png`) });
+    const attemptCards = page.locator(`dl[aria-label="${text('Quiz attempt statuses', 'حالات محاولات الكويز')}"]`);
+    assert.deepEqual(await attemptCards.locator('dd').allTextContents(), locale === 'ar' ? ['٨', '٢', '١', '٣', '١', '١'] : ['8', '2', '1', '3', '1', '1']);
+    if (locale === 'en') {
+      const beforeReport = reportReads;
+      const beforeAnalysis = analysisReads;
+      const feed = page.waitForResponse((response) => response.url().endsWith(`/admin/quizzes/${fixtureId}/submissions`));
+      const chartResponse = page.waitForResponse((response) => response.url().endsWith(`/admin/quizzes/${fixtureId}/analytics`));
+      attemptCounts = { ...attemptCounts, inProgress: 1, submitted: 4 };
+      await page.evaluate((id) => window.quizQueryClient.refetchQueries({ queryKey: ['quiz-attempt-summary', id] }), fixtureId);
+      await Promise.all([feed, chartResponse]);
+      assert.ok(reportReads > beforeReport && analysisReads > beforeAnalysis);
+    }
+    await page.getByText(text('Question analysis', 'تحليل الأسئلة'), { exact: true }).click();
+    const questionAnalysis = page.locator('details').filter({ has: page.getByText(text('Question analysis', 'تحليل الأسئلة'), { exact: true }) });
+    await questionAnalysis.locator('.recharts-bar-rectangle').first().waitFor();
+    const mixedResults = questionAnalysis.locator('ol > li').filter({ hasText: 'Two plus two?' });
+    const number = new Intl.NumberFormat(locale === 'ar' ? 'ar-EG' : 'en-GB');
+    const percent = new Intl.NumberFormat(locale === 'ar' ? 'ar-EG' : 'en-GB', { style: 'percent' });
+    await mixedResults.getByText(`${number.format(2)} (${percent.format(0.5)})`, { exact: true }).waitFor();
+    assert.equal(await mixedResults.getByText(`${number.format(1)} (${percent.format(0.25)})`, { exact: true }).count(), 2);
+    assert.equal(await questionAnalysis.getByText(text('Not assigned to any student in these submissions', 'لم يُسند لأي طالب في التسليمات دي'), { exact: true }).count(), 4);
+    await questionAnalysis.getByRole('button', { name: text('Next', 'التالي'), exact: true }).click();
+    await questionAnalysis.getByText('Unassigned question 5', { exact: true }).waitFor();
+    assert.equal(await questionAnalysis.locator('.recharts-bar-rectangle').count(), 0);
+    await questionAnalysis.getByRole('button', { name: text('Filter question analysis', 'فلترة تحليل الأسئلة'), exact: true }).click();
+    await page.getByRole('option', { name: text('True or false', 'صح أم خطأ'), exact: true }).click();
+    await questionAnalysis.getByText('The statement is true', { exact: true }).waitFor();
+    assert.equal(await questionAnalysis.getByText('Two plus two?', { exact: true }).count(), 0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await questionAnalysis.locator('.recharts-bar-rectangle').first().waitFor();
+    assert.ok(await questionAnalysis.evaluate((section) => section.scrollWidth <= section.clientWidth + 1));
+    await questionAnalysis.screenshot({ path: path.join(output, `question-analytics-${locale}.png`) });
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.getByRole('button', { name: new RegExp(text('Student Submissions', 'قائمة تسليمات الطلاب')) }).click();
     await page.getByRole('button', { name: text('View Answers', 'عرض الإجابات'), exact: true }).click();
     const review = page.getByRole('dialog', { name: new RegExp(text('Student Submission Details', 'تفاصيل إجابات الطالب')) });
     const mcq = review.getByRole('region', { name: text('Question 1 — Choose the Correct Answer', 'السؤال الأول — اختر الإجابة الصحيحة') });
     const tf = review.getByRole('region', { name: text('Question 2 — True or False', 'السؤال الثاني — صح أم خطأ') });
     await mcq.getByText('1.1', { exact: true }).waitFor();
+    await mcq.getByText(text('A', 'أ'), { exact: true }).waitFor();
     await mcq.getByText(text('Student Answer (Correct)', 'إجابة الطالب (صحيحة)'), { exact: true }).waitFor();
     await tf.getByText('2.1', { exact: true }).waitFor();
     await tf.getByText(text('Unanswered', 'لم يُجب'), { exact: true }).waitFor();
   }
+  reset();
+  settings.questions = reviewQuestions;
+  await page.goto(`${address}/en/admin/quizzes`);
+  await page.getByRole('row').filter({ hasText: base.title }).getByRole('button', { name: 'Quiz actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'View Analytics & Submissions' }).click();
+  await page.getByText('Question analysis', { exact: true }).click();
+  await page.locator('details').filter({ has: page.getByText('Question analysis', { exact: true }) }).locator('.recharts-bar-rectangle').first().waitFor();
   for (const locale of ['ar', 'en']) {
     const text = (en, ar) => locale === 'ar' ? ar : en;
     const mobile = await browser.newPage({ viewport: { width: 390, height: 740 }, isMobile: true, hasTouch: true });
@@ -1047,6 +1210,10 @@ try {
       await mobile.getByRole('button', { name: text('Start Quiz Now', 'ابدأ الاختبار الآن'), exact: true }).tap();
       await mobile.getByRole('button', { name: text('I Understand & Start Quiz', 'أوافق وأبدأ الاختبار الآن'), exact: true }).tap();
       const answer = mobile.getByRole('button', { name: '5', exact: true });
+      const firstOption = mobile.getByRole('button', { name: '4', exact: true });
+      await firstOption.getByText(text('A', 'أ'), { exact: true }).waitFor();
+      await answer.getByText(text('B', 'ب'), { exact: true }).waitFor();
+      assert.ok((await firstOption.boundingBox()).y < (await answer.boundingBox()).y, 'touch options are stacked in reading order');
       await answer.tap();
       const optionImage = mobile.getByRole('button', { name: text('Preview image · Option 2 image', 'معاينة الصورة · صورة الاختيار 2'), exact: true });
       await optionImage.tap();
@@ -1191,6 +1358,197 @@ try {
     await offlinePage.close();
   }
   studentImageAttempt = false;
+  for (const locale of ['en', 'ar']) {
+    const text = (en, ar) => locale === 'ar' ? ar : en;
+    reset();
+    settings = {
+      ...settings, presentationVersion: 2, publishedAt: new Date().toISOString(), revision: 4, canEdit: true,
+      contentEditState: 'published_unused',
+      questions: [
+        ...reviewQuestions,
+        { ...base.questions[0], id: 'q-second', text: 'Second choice question', points: 1 },
+        { ...base.questions[0], id: 'q-third', text: 'Third choice question', points: 0.25 },
+      ],
+      randomizeQuestions: true,
+      deliveryQuotas: [
+        { type: 'mcq', points: 1.5, count: 1 },
+        { type: 'mcq', points: 1, count: 1 },
+        { type: 'true_false', points: 0.5, count: 1 },
+      ],
+    };
+    await page.goto(`${address}/${locale}/admin/quizzes`);
+    const row = page.getByRole('row').filter({ hasText: base.title });
+    const menu = row.getByRole('button', { name: text('Quiz actions', 'إجراءات الاختبار'), exact: true });
+    await menu.click();
+    await page.getByRole('menuitem', { name: text('Edit Quiz', 'تعديل الاختبار'), exact: true }).click();
+    const editor = page.getByRole('tabpanel', { name: text('Quiz Builder', 'تحرير كويز') });
+    const toasts = page.locator('[data-sonner-toast]');
+    const listTab = page.getByRole('tab', { name: text('Quiz List', 'جدول الكويزات'), exact: true });
+    const builderTab = page.getByRole('tab', { name: text('Quiz Builder', 'تحرير كويز'), exact: true });
+    await toasts.getByText(text('Return the quiz to draft before editing its content.', 'رجّع الكويز لمسودة قبل تعديل المحتوى.'), { exact: true }).waitFor();
+    assert.equal(await editor.count(), 0);
+    await menu.click();
+    await page.getByRole('menuitem', { name: text('Return to draft', 'إيقاف النشر والرجوع لمسودة'), exact: true }).click();
+    await toasts.getByText(text('Quiz returned to an editable draft', 'الكويز رجع لمسودة تقدر تعدّلها'), { exact: true }).waitFor();
+    assert.deepEqual(mutations[0], { isPublished: false, revision: 4, returnToDraft: true });
+    assert.equal(await listTab.getAttribute('aria-selected'), 'true');
+    assert.equal(await editor.count(), 0, 'returning to draft leaves the editor closed');
+    assert.ok(settings.publishedAt);
+    await menu.click();
+    await page.getByRole('menuitem', { name: text('Edit Quiz', 'تعديل الاختبار'), exact: true }).click();
+    const title = editor.getByLabel(text('Quiz title', 'عنوان الاختبار'), { exact: true });
+    await title.waitFor();
+    assert.equal(await editor.getByRole('button', { name: text('Questions', 'الأسئلة'), exact: true }).isEnabled(), true);
+    assert.equal(await editor.getByRole('button', { name: text('Back to quiz list', 'الرجوع لجدول الكويزات') }).count(), 0);
+    await title.fill('Editable again');
+    await listTab.click();
+    await builderTab.click();
+    assert.equal(await title.inputValue(), 'Editable again');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const settingsStep = editor.getByRole('button', { name: text('Settings', 'الإعدادات'), exact: true });
+    await settingsStep.click();
+    const marks = editor.getByRole('group', { name: text('Question marks', 'درجات الأسئلة'), exact: true });
+    const choice = marks.getByRole('region', { name: text('Multiple choice', 'اختيار من متعدد'), exact: true });
+    const defaultMark = choice.getByLabel(text('Marks per question', 'الدرجة لكل سؤال'), { exact: true });
+    const apply = choice.getByRole('button', { name: text('Apply mark', 'تطبيق الدرجة'), exact: true });
+    assert.equal(await choice.getByRole('spinbutton').count(), 1, 'the mark panel has no draw count');
+    const choiceDraw = editor.locator('#builder-draw-mcq');
+    const trueFalseDraw = editor.locator('#builder-draw-true_false');
+    assert.equal(await choiceDraw.inputValue(), '2', 'existing mark buckets are summed for display');
+    assert.equal(await choiceDraw.isDisabled(), true, 'mixed marks require explicit unification before a new draw count');
+    assert.equal(await trueFalseDraw.isEnabled(), true);
+    assert.equal(await defaultMark.inputValue(), '1');
+    await defaultMark.fill('0.3');
+    assert.equal(await defaultMark.getAttribute('aria-invalid'), 'true');
+    assert.equal(await apply.isDisabled(), true);
+    await editor.getByRole('button', { name: text('Save draft', 'حفظ المسودة'), exact: true }).click();
+    assert.equal(mutations.length, 1, 'an invalid default cannot be saved');
+    await choice.getByRole('button', { name: text('Half mark', 'نصف درجة'), exact: true }).click();
+    await apply.click();
+    assert.equal(await choiceDraw.isEnabled(), true);
+    assert.equal(await choiceDraw.inputValue(), '2');
+    await choiceDraw.fill('4');
+    assert.equal(await choiceDraw.getAttribute('aria-invalid'), 'true');
+    await choiceDraw.fill('2');
+    await choice.getByRole('button', { name: text('Quarter mark', 'ربع درجة'), exact: true }).click();
+    await apply.click();
+    assert.equal(await choiceDraw.inputValue(), '2');
+    assert.equal(await trueFalseDraw.inputValue(), '1');
+    const trueFalseMarks = marks.getByRole('region', { name: text('True or false', 'صح أم خطأ'), exact: true });
+    await trueFalseMarks.getByLabel(text('Marks per question', 'الدرجة لكل سؤال'), { exact: true }).fill('0.75');
+    await trueFalseMarks.getByRole('button', { name: text('Apply mark', 'تطبيق الدرجة'), exact: true }).click();
+    assert.equal(await choiceDraw.inputValue(), '2', 'applying the other type keeps the first draw count');
+    assert.equal(await trueFalseDraw.inputValue(), '1');
+    await editor.getByRole('button', { name: text('Questions', 'الأسئلة'), exact: true }).click();
+    await editor.getByRole('button', { name: text('Add MCQ', 'إضافة اختيار من متعدد'), exact: true }).click();
+    const questionMark = editor.getByLabel(text('Question marks', 'درجة السؤال'), { exact: true });
+    assert.equal(await questionMark.inputValue(), '0.25');
+    await editor.getByRole('button', { name: text('Remove from quiz', 'إزالة من الكويز'), exact: true }).click();
+    await editor.getByRole('button', { name: /Second choice question/ }).click();
+    await questionMark.fill('1.25');
+
+    const quizPath = `**/admin/quizzes/${fixtureId}`;
+    const rejectSave = (route) => route.request().method() === 'PATCH'
+      ? route.fulfill({ status: 409, json: { code: 'QUIZ_REVISION_CONFLICT', message: 'Revision changed' } })
+      : route.continue();
+    await page.route(quizPath, rejectSave);
+    const saveNotice = page.locator('[data-sonner-toast]').getByText(text('Changes saved', 'تم حفظ التعديلات الجديدة'), { exact: true });
+    await editor.getByRole('button', { name: text('Save draft', 'حفظ المسودة'), exact: true }).click();
+    await editor.getByText(text('The quiz changed elsewhere. Your edits are still here. Try saving again.', 'الكويز اتعدّل من مكان تاني. تغييراتك لسه موجودة. جرّب الحفظ تاني.'), { exact: true }).waitFor();
+    assert.equal(await questionMark.inputValue(), '1.25');
+    assert.equal(await saveNotice.count(), 0);
+    await page.unroute(quizPath, rejectSave);
+    await editor.getByRole('button', { name: text('Save draft', 'حفظ المسودة'), exact: true }).click();
+    await editor.getByText(text('Draft saved', 'تم حفظ المسودة'), { exact: true }).waitFor();
+    await saveNotice.waitFor();
+    assert.equal(await saveNotice.count(), 1);
+    assert.equal(mutations.at(-1).revision, 5);
+    assert.equal(mutations.at(-1).title, 'Editable again');
+    assert.deepEqual(mutations.at(-1).questionMarkDefaults, { mcq: 0.25, true_false: 0.75 });
+    assert.deepEqual(mutations.at(-1).deliveryQuotas, [
+      { type: 'mcq', points: 0.25, count: 2 },
+      { type: 'true_false', points: 0.75, count: 1 },
+    ]);
+    assert.deepEqual(mutations.at(-1).questions.map(({ points }) => points), [0.25, 0.75, 1.25, 0.25]);
+    await page.goto(`${address}/${locale}/admin/quizzes?edit=${fixtureId}`);
+    await settingsStep.click();
+    assert.equal(await defaultMark.inputValue(), '0.25');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await listTab.click();
+    const rejectPublish = (route) => route.request().method() === 'PATCH'
+      ? route.fulfill({ status: 400, json: { message: 'Quiz is missing a valid schedule' } })
+      : route.continue();
+    await page.route(quizPath, rejectPublish);
+    const choosePublish = () => page.getByRole('menuitem', { name: text('Publish', 'نشر للطلاب'), exact: true }).click();
+    const publishNotice = toasts.getByText(text('Quiz published', 'تم نشر الاختبار للطلاب'), { exact: true });
+    const editedMenu = page.getByRole('row').filter({ hasText: 'Editable again' }).getByRole('button', { name: text('Quiz actions', 'إجراءات الاختبار'), exact: true });
+    await editedMenu.click();
+    await choosePublish();
+    await toasts.getByText(text('Quiz could not be published. Review the draft.', 'تعذّر نشر الاختبار. راجع المسودة.'), { exact: true }).waitFor();
+    await toasts.getByText('Quiz is missing a valid schedule', { exact: true }).waitFor();
+    assert.equal(await publishNotice.count(), 0);
+    assert.equal(await listTab.getAttribute('aria-selected'), 'true');
+    await page.unroute(quizPath, rejectPublish);
+    await editedMenu.click();
+    await choosePublish();
+    await publishNotice.waitFor();
+    assert.deepEqual(mutations.at(-1), { isPublished: true, revision: 6 });
+    assert.equal(await listTab.getAttribute('aria-selected'), 'true');
+    assert.equal(await editor.isVisible(), false);
+
+    reset();
+    settings = { ...settings, presentationVersion: 2, publishedAt: new Date().toISOString(), revision: 7, canEdit: true, contentEditState: 'published_unused' };
+    const race = async (route) => {
+      if (route.request().method() !== 'PATCH') return route.continue();
+      settings.contentEditState = 'history_locked';
+      return route.fulfill({ status: 409, json: { code: 'QUIZ_HAS_ATTEMPT_HISTORY', message: 'Quiz content locked' } });
+    };
+    await page.route(quizPath, race);
+    await page.goto(`${address}/${locale}/admin/quizzes`);
+    await menu.click();
+    await page.getByRole('menuitem', { name: text('Return to draft', 'إيقاف النشر والرجوع لمسودة'), exact: true }).click();
+    await page.getByText(text('A student started an attempt. The quiz content is locked.', 'طالب بدأ محاولة، ومحتوى الكويز بقى مقفول.'), { exact: true }).waitFor();
+    await menu.click();
+    assert.equal(await page.getByRole('menuitem', { name: text('Return to draft', 'إيقاف النشر والرجوع لمسودة'), exact: true }).count(), 0);
+    await page.getByRole('menuitem', { name: text('Edit Quiz', 'تعديل الاختبار'), exact: true }).click();
+    const lockedNotice = toasts.getByText(text('Quiz content is locked because a student started an attempt.', 'تعديل المحتوى مقفول لأن طالب بدأ محاولة.'), { exact: true });
+    await lockedNotice.waitFor();
+    assert.equal(await editor.count(), 0);
+    await page.unroute(quizPath, race);
+    settings.endsAt = new Date(Date.now() - 1_000).toISOString();
+    await menu.click();
+    await page.getByRole('menuitem', { name: text('Unpublish', 'إيقاف النشر'), exact: true }).click();
+    await toasts.getByText(text('Quiz unpublished', 'تم إيقاف نشر الاختبار'), { exact: true }).waitFor();
+    assert.deepEqual(mutations.at(-1), { isPublished: false, revision: 7 });
+    await page.reload();
+    await menu.click();
+    await page.getByRole('menuitem', { name: text('Edit Quiz', 'تعديل الاختبار'), exact: true }).click();
+    await lockedNotice.waitFor();
+    assert.equal(await editor.count(), 0, 'unpublishing a quiz with attempts does not unlock editing');
+  }
+
+  reset();
+  let openAfterRefresh = true;
+  const lostAvailability = await browser.newPage();
+  try {
+    await lostAvailability.route('**/students/me/quizzes', (route) => route.fulfill({ json: {
+      success: true, timestamp: new Date().toISOString(), data: openAfterRefresh
+        ? [{ ...settings, presentationVersion: 2, isOpen: true, isSubmitted: false, questionsCount: 1 }] : [],
+    } }));
+    await lostAvailability.route(`**/students/me/quizzes/${fixtureId}/start`, (route) => {
+      openAfterRefresh = false;
+      return route.fulfill({ status: 403, json: { code: 'QUIZ_UNAVAILABLE', message: 'Unavailable' } });
+    });
+    await lostAvailability.goto(`${address}/en/dashboard/quizzes`);
+    await lostAvailability.getByRole('button', { name: 'Start Quiz Now', exact: true }).click();
+    await lostAvailability.getByRole('button', { name: 'I Understand & Start Quiz', exact: true }).click();
+    await lostAvailability.getByText('Quiz availability changed. Check the quiz list for the current schedule.', { exact: true }).waitFor();
+    await lostAvailability.getByRole('button', { name: 'Got it, Close', exact: true }).click();
+    await lostAvailability.getByText('No Online Quizzes Available', { exact: true }).waitFor();
+  } finally {
+    await lostAvailability.close();
+  }
   reset(-10_000);
   settings = { ...settings, presentationVersion: 2, publishedAt: new Date().toISOString(), revision: 4, canEdit: true };
   await page.goto(`${address}/en/admin/quizzes?edit=${fixtureId}`);
@@ -1217,7 +1575,8 @@ try {
   ]);
   assert.equal(settings.reviewReleaseMode, 'manual');
   await page.unroute(quizDetails, interceptRevision);
-  await inlineBuilder.getByRole('button', { name: 'Back to quiz list' }).click();
+  await page.locator('[data-sonner-toast]').getByText('Changes saved', { exact: true }).waitFor();
+  await page.getByRole('tab', { name: 'Quiz List', exact: true }).click();
   await page.getByRole('tab', { name: 'Quiz List', selected: true }).waitFor();
 
   const importPath = `**/admin/courses/${courseId}/question-bank/import/`;
