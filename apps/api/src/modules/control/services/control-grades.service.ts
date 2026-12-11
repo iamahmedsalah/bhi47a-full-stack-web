@@ -894,7 +894,11 @@ export class ControlGradesService {
             $unset: {
               controlApprovedRev: '',
               ...(rules.key === 'coursework'
-                ? { attendanceMark: '', quizzesMark: '', courseworkCalculation: '' }
+                ? {
+                    attendanceMark: '',
+                    quizzesMark: '',
+                    courseworkCalculation: '',
+                  }
                 : {}),
             },
           },

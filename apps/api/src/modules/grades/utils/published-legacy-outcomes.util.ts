@@ -75,7 +75,11 @@ export function publishedLegacyOutcomes<T extends Grade>(grades: T[]) {
       result.passed &&
       result.total !== null &&
       grade.officialPointsScaleVersion === LEGACY_OFFICIAL_POINTS_SCALE_VERSION
-        ? officialScaleForTotal(result.total, result.totalMax, LEGACY_OFFICIAL_POINTS_SCALE_VERSION)
+        ? officialScaleForTotal(
+            result.total,
+            result.totalMax,
+            LEGACY_OFFICIAL_POINTS_SCALE_VERSION,
+          )
         : null;
     const officialResult = legacyScale
       ? {

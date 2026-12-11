@@ -903,18 +903,27 @@ describe('Control workbook import and review', () => {
     ['W', 'standard'],
     ['MW', 'military'],
     ['منسحب لأداء الخدمة العسكرية', 'military'],
-  ])('previews scoreless %s as a final withdrawal request', async (status, withdrawalKind) => {
-    const ctx = build('final');
-    ctx.access.getCapabilities = () => ({ canManageStates: true });
-    const preview = await ctx.service.preview(ctx.user, ctx.sheetId, [
-      { ...ctx.row, status, score: '' },
-    ]);
-    expect(preview).toMatchObject({
-      valid: 1,
-      withdrawalCount: 1,
-      changes: [{ studentId: ctx.row.studentId, withdrawalRequested: true, withdrawalKind }],
-    });
-  });
+  ])(
+    'previews scoreless %s as a final withdrawal request',
+    async (status, withdrawalKind) => {
+      const ctx = build('final');
+      ctx.access.getCapabilities = () => ({ canManageStates: true });
+      const preview = await ctx.service.preview(ctx.user, ctx.sheetId, [
+        { ...ctx.row, status, score: '' },
+      ]);
+      expect(preview).toMatchObject({
+        valid: 1,
+        withdrawalCount: 1,
+        changes: [
+          {
+            studentId: ctx.row.studentId,
+            withdrawalRequested: true,
+            withdrawalKind,
+          },
+        ],
+      });
+    },
+  );
   it('rejects new excused entries in the final', async () => {
     const ctx = build('final');
     ctx.access.getCapabilities = () => ({ canManageStates: true });

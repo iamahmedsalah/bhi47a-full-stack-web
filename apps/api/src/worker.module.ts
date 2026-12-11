@@ -91,9 +91,12 @@ export class WorkerModule implements OnModuleInit, OnModuleDestroy {
       ).finally(() => {
         this.controlTick = undefined;
       });
-      this.courseworkTick ??= this.coursework.processQueued()
+      this.courseworkTick ??= this.coursework
+        .processQueued()
         .catch(() => this.logger.warn('Coursework worker tick failed'))
-        .finally(() => { this.courseworkTick = undefined; });
+        .finally(() => {
+          this.courseworkTick = undefined;
+        });
       this.quizTick ??= this.runMaintenance('quizzes', () =>
         this.quizzes.recoverQuizSubmissions(),
       ).finally(() => {

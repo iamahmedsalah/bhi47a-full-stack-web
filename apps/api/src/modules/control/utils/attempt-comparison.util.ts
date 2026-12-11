@@ -36,7 +36,9 @@ export const attemptFingerprint = (attempt: CourseAttempt) =>
           ? [
               attempt.policy.passPercentage,
               attempt.policy.finalMinimumPercentage,
-              ...(attempt.policy.courseworkAutomation ? [attempt.policy.courseworkAutomation] : []),
+              ...(attempt.policy.courseworkAutomation
+                ? [attempt.policy.courseworkAutomation]
+                : []),
             ]
           : null,
         [...attempt.marks]

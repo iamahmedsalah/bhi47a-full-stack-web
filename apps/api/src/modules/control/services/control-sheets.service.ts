@@ -623,8 +623,12 @@ export class ControlSheetsService {
         passThreshold,
       },
       capabilities: {
-        canPreviewCoursework: sheet.component === 'coursework' && caps.canPreviewCoursework,
-        canApplyCoursework: sheet.component === 'coursework' && caps.canApplyCoursework && canWriteGrades,
+        canPreviewCoursework:
+          sheet.component === 'coursework' && caps.canPreviewCoursework,
+        canApplyCoursework:
+          sheet.component === 'coursework' &&
+          caps.canApplyCoursework &&
+          canWriteGrades,
         canGrace: caps.canGrace && canWriteGrades,
         canManagePassThreshold: caps.canManagePassThreshold,
         canEdit:

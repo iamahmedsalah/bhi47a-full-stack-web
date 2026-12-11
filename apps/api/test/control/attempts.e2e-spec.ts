@@ -175,69 +175,82 @@ describe('Whole attempts and final-only IC persistence', () => {
       },
     };
   }
-  it.each(['first', 'summer'] as const)('copies IC contributions into %s, retries safely, and undoes the copies', async (semester) => {
-    const f = await fixture('incomplete', [17, 25, 0], semester);
-    const sourceBefore = await grades
-      .find({ courseId: f.courseId, academicYear: '2097-2098' })
-      .lean();
-    const preview = await service.preview(actor, f.target.sheet.id, 1);
-    expect(preview.icSources).toHaveLength(1);
-    const source = preview.icSources[0].source;
-    const finalId = source.marks.find((m) => m.component === 'final')!.id;
-    await grades.collection.insertOne({
-      studentId: f.studentId,
-      studentCode: f.studentCode,
-      ...f.scope,
-      examType: 'final',
-      grade: 40,
-      maxGrade: 50,
-      status: 'present',
-      rev: 1,
-      controlManaged: true,
-      isPublished: false,
-    });
-    await service.carry(actor, f.target.sheet.id, finalId, source.fingerprint);
-    await service.carry(actor, f.target.sheet.id, finalId, source.fingerprint);
-    const copies = await grades
-      .find({ ...f.scope, carriedFrom: { $exists: true } })
-      .sort({ examType: 1 })
-      .lean();
-    expect(copies.map((m) => [m.examType, m.grade, m.isPublished])).toEqual([
-      ['coursework', 17, false],
-      ['midterm', 25, false],
-    ]);
-    expect(
-      await grades
+  it.each(['first', 'summer'] as const)(
+    'copies IC contributions into %s, retries safely, and undoes the copies',
+    async (semester) => {
+      const f = await fixture('incomplete', [17, 25, 0], semester);
+      const sourceBefore = await grades
         .find({ courseId: f.courseId, academicYear: '2097-2098' })
-        .lean(),
-    ).toEqual(sourceBefore);
-    expect(
-      (await service.preview(actor, f.target.sheet.id, 1)).carriedTotal,
-    ).toBe(1);
-    await service.undoCarry(
-      actor,
-      f.target.sheet.id,
-      String(f.studentId),
-      source.fingerprint,
-    );
-    expect(
-      await grades.countDocuments({
+        .lean();
+      const preview = await service.preview(actor, f.target.sheet.id, 1);
+      expect(preview.icSources).toHaveLength(1);
+      const source = preview.icSources[0].source;
+      const finalId = source.marks.find((m) => m.component === 'final')!.id;
+      await grades.collection.insertOne({
+        studentId: f.studentId,
+        studentCode: f.studentCode,
         ...f.scope,
-        carriedFrom: { $exists: true },
-      }),
-    ).toBe(0);
-    expect(await grades.countDocuments({ courseId: f.courseId })).toBe(4);
-    expect(
-      await db
-        .model('GradeAuditLog')
-        .countDocuments({ courseId: f.courseId, action: 'CREATE' }),
-    ).toBe(2);
-    expect(
-      await db
-        .model('GradeAuditLog')
-        .countDocuments({ courseId: f.courseId, action: 'CLEAR' }),
-    ).toBe(2);
-  });
+        examType: 'final',
+        grade: 40,
+        maxGrade: 50,
+        status: 'present',
+        rev: 1,
+        controlManaged: true,
+        isPublished: false,
+      });
+      await service.carry(
+        actor,
+        f.target.sheet.id,
+        finalId,
+        source.fingerprint,
+      );
+      await service.carry(
+        actor,
+        f.target.sheet.id,
+        finalId,
+        source.fingerprint,
+      );
+      const copies = await grades
+        .find({ ...f.scope, carriedFrom: { $exists: true } })
+        .sort({ examType: 1 })
+        .lean();
+      expect(copies.map((m) => [m.examType, m.grade, m.isPublished])).toEqual([
+        ['coursework', 17, false],
+        ['midterm', 25, false],
+      ]);
+      expect(
+        await grades
+          .find({ courseId: f.courseId, academicYear: '2097-2098' })
+          .lean(),
+      ).toEqual(sourceBefore);
+      expect(
+        (await service.preview(actor, f.target.sheet.id, 1)).carriedTotal,
+      ).toBe(1);
+      await service.undoCarry(
+        actor,
+        f.target.sheet.id,
+        String(f.studentId),
+        source.fingerprint,
+      );
+      expect(
+        await grades.countDocuments({
+          ...f.scope,
+          carriedFrom: { $exists: true },
+        }),
+      ).toBe(0);
+      expect(await grades.countDocuments({ courseId: f.courseId })).toBe(4);
+      expect(
+        await db
+          .model('GradeAuditLog')
+          .countDocuments({ courseId: f.courseId, action: 'CREATE' }),
+      ).toBe(2);
+      expect(
+        await db
+          .model('GradeAuditLog')
+          .countDocuments({ courseId: f.courseId, action: 'CLEAR' }),
+      ).toBe(2);
+    },
+  );
   it('rejects stale source, mismatched maximums and carry to a non-final sheet', async () => {
     const f = await fixture('incomplete', [17, 25, 0]);
     const source = (await service.preview(actor, f.target.sheet.id, 1))

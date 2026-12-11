@@ -198,9 +198,7 @@ export class GradesService implements OnModuleInit {
     );
   }
 
-  async bumpPublicationRevision(
-    session?: import('mongoose').ClientSession,
-  ) {
+  async bumpPublicationRevision(session?: import('mongoose').ClientSession) {
     await this.publicationRevisions().updateOne(
       { _id: 'publication' },
       { $inc: { revision: 1 } },

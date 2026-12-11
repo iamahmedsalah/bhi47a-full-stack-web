@@ -348,7 +348,10 @@ export class OfficialScaleRegradeService {
     }
     try {
       if (job.scaleVersion !== OFFICIAL_POINTS_SCALE_VERSION)
-        await this.tasks.updateMany({ jobId, state: 'pending' }, { $set: { state: 'stale' } });
+        await this.tasks.updateMany(
+          { jobId, state: 'pending' },
+          { $set: { state: 'stale' } },
+        );
       const pending = await this.tasks
         .find({
           jobId,

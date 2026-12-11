@@ -1,7 +1,10 @@
 import 'reflect-metadata';
 import { Types } from 'mongoose';
 import { validate } from 'class-validator';
-import { OFFICIAL_POINTS_SCALE_VERSION, PERMISSIONS } from '@student-portal/shared';
+import {
+  OFFICIAL_POINTS_SCALE_VERSION,
+  PERMISSIONS,
+} from '@student-portal/shared';
 import { HistoricalPublicationService } from './historical-publication.service';
 import { HistoricalPublicationController } from './historical-publication.controller';
 import { PublishHistoricalGradesDto } from './dto/grade.dto';

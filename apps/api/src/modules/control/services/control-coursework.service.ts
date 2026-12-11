@@ -1013,7 +1013,7 @@ export class ControlCourseworkService {
                 updatedBy: run.actorId,
                 courseworkCalculation: {
                   runId: String(runId),
-                  fingerprint: row.fingerprint!,
+                  fingerprint: row.fingerprint,
                   ...(run.lowIc === undefined ? {} : { lowIc: run.lowIc }),
                   base: calculation.base,
                   passingBoost: calculation.passingBoost,
@@ -1083,7 +1083,7 @@ export class ControlCourseworkService {
                 status: change.status,
                 ...change.courseworkCalculation,
               },
-              opId: `coursework:${runId}:${row.studentId}`,
+              opId: `coursework:${runId.toHexString()}:${row.studentId.toHexString()}`,
               at: new Date(),
             })),
             { session },

@@ -236,7 +236,12 @@ describe('Control real replica-set persistence, approval and Grades visibility',
       access,
       schemeService,
     );
-    coursework = new ControlCourseworkService(grade, sheets, access, schemeService);
+    coursework = new ControlCourseworkService(
+      grade,
+      sheets,
+      access,
+      schemeService,
+    );
     checkpoints = new ControlEditorCheckpointService(
       checkpointModel,
       access,
@@ -329,9 +334,11 @@ describe('Control real replica-set persistence, approval and Grades visibility',
         .collection('control_import_batches')
         .deleteMany({ actorId: new Types.ObjectId(actor._id) });
       if (regradeJobIds.length) {
-        await connection.db!.collection('official_scale_regrade_tasks')
+        await connection
+          .db!.collection('official_scale_regrade_tasks')
           .deleteMany({ jobId: { $in: regradeJobIds } });
-        await connection.db!.collection<{ _id: string }>('official_scale_regrade_jobs')
+        await connection
+          .db!.collection<{ _id: string }>('official_scale_regrade_jobs')
           .deleteMany({ _id: { $in: regradeJobIds } });
       }
       await Promise.all(
@@ -2819,7 +2826,9 @@ describe('Control real replica-set persistence, approval and Grades visibility',
         changes: [pmStudentId, pmPeerId].map((id) =>
           change({
             studentId: String(id),
-            ...(component === 'final' && id.equals(pmPeerId) ? { score: 50 } : {}),
+            ...(component === 'final' && id.equals(pmPeerId)
+              ? { score: 50 }
+              : {}),
           }),
         ),
       });
@@ -2978,7 +2987,12 @@ describe('Control real replica-set persistence, approval and Grades visibility',
       (await releases.studentMarks(pmPeerId)).find(
         (mark) => mark.examType === 'final',
       )?.officialResult,
-    ).toMatchObject({ official: true, total: 80, letterGrade: 'B+', gradePoints: 3.3 });
+    ).toMatchObject({
+      official: true,
+      total: 80,
+      letterGrade: 'B+',
+      gradePoints: 3.3,
+    });
     const published = await activate();
     expect(await releases.studentMarks(pmStudentId)).toMatchObject([
       {
@@ -2994,58 +3008,95 @@ describe('Control real replica-set persistence, approval and Grades visibility',
 
     const oldOutcomes = published.results.map((outcome) =>
       outcome.studentId.equals(pmPeerId)
-        ? { ...outcome, result: { ...outcome.result, letterGrade: 'B', gradePoints: 3 } }
+        ? {
+            ...outcome,
+            result: { ...outcome.result, letterGrade: 'B', gradePoints: 3 },
+          }
         : outcome,
     );
-    await connection.db!.collection('control_releases').updateOne(
-      { _id: published._id },
-      { $set: { results: oldOutcomes } },
-    );
+    await connection
+      .db!.collection('control_releases')
+      .updateOne({ _id: published._id }, { $set: { results: oldOutcomes } });
     const regrades = new OfficialScaleRegradeService(gradeModel, grades);
     const correction = await regrades.preview(term, 1);
-    expect(correction).toMatchObject({ controlChanges: 1, affectedStudents: 1 });
+    expect(correction).toMatchObject({
+      controlChanges: 1,
+      affectedStudents: 1,
+    });
     const job = await regrades.start(term, correction.digest, actor._id);
     regradeJobIds.push(job.id);
-    await expect(regrades.process(job.id)).resolves.toMatchObject({ complete: true, stale: 0 });
-    await expect(regrades.process(job.id)).resolves.toMatchObject({ complete: true, done: 1 });
-    expect((await releases.studentMarks(pmPeerId)).find((mark) => mark.examType === 'final')?.officialResult)
-      .toMatchObject({ total: 80, letterGrade: 'B+', gradePoints: 3.3 });
-    expect((await connection.db!.collection('control_releases').findOne({ _id: published._id }))?.results)
-      .toMatchObject(oldOutcomes);
+    await expect(regrades.process(job.id)).resolves.toMatchObject({
+      complete: true,
+      stale: 0,
+    });
+    await expect(regrades.process(job.id)).resolves.toMatchObject({
+      complete: true,
+      done: 1,
+    });
+    expect(
+      (await releases.studentMarks(pmPeerId)).find(
+        (mark) => mark.examType === 'final',
+      )?.officialResult,
+    ).toMatchObject({ total: 80, letterGrade: 'B+', gradePoints: 3.3 });
+    expect(
+      (
+        await connection
+          .db!.collection('control_releases')
+          .findOne({ _id: published._id })
+      )?.results,
+    ).toMatchObject(oldOutcomes);
   }, 90000);
 
   it('regrades historical Excel by exact term and rejects marks changed after preview', async () => {
     const scope = { academicYear: '2094-2095', semester: 'first' as const };
-    const makeAttempt = async (semester: 'first' | 'second', total: number) => gradeModel.create({
-      ...scope,
-      semester,
-      studentId,
-      studentCode: 'SYNTH1',
-      courseId,
-      courseCode: 'SYNTH101',
-      courseName: 'Synthetic course',
-      examType: 'final',
-      grade: total,
-      maxGrade: 100,
-      status: 'present',
-      historicalImport: true,
-      isPublished: true,
-      officialPointsScaleVersion: 1,
-    });
+    const makeAttempt = async (semester: 'first' | 'second', total: number) =>
+      gradeModel.create({
+        ...scope,
+        semester,
+        studentId,
+        studentCode: 'SYNTH1',
+        courseId,
+        courseCode: 'SYNTH101',
+        courseName: 'Synthetic course',
+        examType: 'final',
+        grade: total,
+        maxGrade: 100,
+        status: 'present',
+        historicalImport: true,
+        isPublished: true,
+        officialPointsScaleVersion: 1,
+      });
     const target = await makeAttempt('first', 67);
     const other = await makeAttempt('second', 67);
     const service = new OfficialScaleRegradeService(gradeModel, grades);
     const before = await service.preview(scope, 1);
     expect(before).toMatchObject({ historicalChanges: 1, affectedStudents: 1 });
     await gradeModel.updateOne({ _id: target._id }, { $set: { grade: 68 } });
-    await expect(service.start(scope, before.digest, actor._id)).rejects.toThrow('SCALE_PREVIEW_STALE');
+    await expect(
+      service.start(scope, before.digest, actor._id),
+    ).rejects.toThrow('SCALE_PREVIEW_STALE');
     const next = await service.preview(scope, 1);
     const job = await service.start(scope, next.digest, actor._id);
     regradeJobIds.push(job.id);
-    await expect(service.process(job.id)).resolves.toMatchObject({ complete: true, stale: 0 });
-    const results = publishedLegacyOutcomes(await gradeModel.find({ _id: { $in: [target._id, other._id] } }).lean());
-    expect(results.map(({ semester, officialResult }) => [semester, officialResult.total, officialResult.gradePoints]))
-      .toEqual(expect.arrayContaining([['first', 68, 2.4], ['second', 67, 2.3]]));
+    await expect(service.process(job.id)).resolves.toMatchObject({
+      complete: true,
+      stale: 0,
+    });
+    const results = publishedLegacyOutcomes(
+      await gradeModel.find({ _id: { $in: [target._id, other._id] } }).lean(),
+    );
+    expect(
+      results.map(({ semester, officialResult }) => [
+        semester,
+        officialResult.total,
+        officialResult.gradePoints,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        ['first', 68, 2.4],
+        ['second', 67, 2.3],
+      ]),
+    );
   }, 30000);
 
   it('previews and applies 3,001 coursework rows in batches with stable results and protected manual marks', async () => {
@@ -3054,123 +3105,305 @@ describe('Control real replica-set persistence, approval and Grades visibility',
     const term = { academicYear: year, semester: 'first' as const };
     const scope = { courseId, ...term };
     const operator = { ...actor, _id: String(new Types.ObjectId()) };
-    const denied = { ...actor, _id: String(new Types.ObjectId()), role: 'staff' as const };
+    const denied = {
+      ...actor,
+      _id: String(new Types.ObjectId()),
+      role: 'staff' as const,
+    };
     const users = Array.from({ length: 3001 }, (_, index) => ({
-      _id: new Types.ObjectId(), role: 'student', name: 'Coursework fixture',
-      studentCode: code + String(index).padStart(4, '0'), isActive: true,
+      _id: new Types.ObjectId(),
+      role: 'student',
+      name: 'Coursework fixture',
+      studentCode: code + String(index).padStart(4, '0'),
+      isActive: true,
     }));
-    await connection.models.Course.collection.insertOne({ _id: courseId, code, name: 'Coursework fixture', isActive: true });
+    await connection.models.Course.collection.insertOne({
+      _id: courseId,
+      code,
+      name: 'Coursework fixture',
+      isActive: true,
+    });
     await connection.models.User.collection.insertMany([
       ...users,
-      { _id: new Types.ObjectId(operator._id), role: 'admin', name: operator.name, isActive: true },
+      {
+        _id: new Types.ObjectId(operator._id),
+        role: 'admin',
+        name: operator.name,
+        isActive: true,
+      },
     ]);
-    await connection.models.CourseRegistration.collection.insertMany(users.map(({ _id }) => ({
-      studentId: _id, courses: [code], ...term, status: 'approved',
-    })));
-    await gradeModel.collection.insertMany(users.flatMap((student) =>
-      (['midterm', 'final'] as const).map((component) => ({
-        ...scope, studentId: student._id, studentCode: student.studentCode, courseCode: code,
-        examType: component, grade: component === 'midterm' ? 24 : 29,
-        maxGrade: component === 'midterm' ? 30 : 50, status: 'present', rev: 1, controlManaged: true,
+    await connection.models.CourseRegistration.collection.insertMany(
+      users.map(({ _id }) => ({
+        studentId: _id,
+        courses: [code],
+        ...term,
+        status: 'approved',
       })),
-    ));
+    );
+    await gradeModel.collection.insertMany(
+      users.flatMap((student) =>
+        (['midterm', 'final'] as const).map((component) => ({
+          ...scope,
+          studentId: student._id,
+          studentCode: student.studentCode,
+          courseCode: code,
+          examType: component,
+          grade: component === 'midterm' ? 24 : 29,
+          maxGrade: component === 'midterm' ? 30 : 50,
+          status: 'present',
+          rev: 1,
+          controlManaged: true,
+        })),
+      ),
+    );
     await gradeModel.collection.insertOne({
-      ...scope, studentId: users[0]._id, studentCode: users[0].studentCode, courseCode: code,
-      examType: 'coursework', grade: 11, maxGrade: 20, status: 'present', rev: 1, controlManaged: true,
+      ...scope,
+      studentId: users[0]._id,
+      studentCode: users[0].studentCode,
+      courseCode: code,
+      examType: 'coursework',
+      grade: 11,
+      maxGrade: 20,
+      status: 'present',
+      rev: 1,
+      controlManaged: true,
     });
-    const [target] = await Promise.all((['coursework', 'midterm', 'final'] as const).map((component) =>
-      sheets.openSheet(actor, { courseId: String(courseId), ...term, component }),
-    ));
+    const [target] = await Promise.all(
+      (['coursework', 'midterm', 'final'] as const).map((component) =>
+        sheets.openSheet(actor, {
+          courseId: String(courseId),
+          ...term,
+          component,
+        }),
+      ),
+    );
     const id = target.sheet.id;
     const initial = await coursework.settings(operator, id);
     expect(initial).toMatchObject({
-      enabled: true, lowIc: false, eligible: true, midtermReviewBelow: 15, lowIcRange: [7, 8],
+      enabled: true,
+      lowIc: false,
+      eligible: true,
+      midtermReviewBelow: 15,
+      lowIcRange: [7, 8],
     });
-    await expect(coursework.preview(denied, id)).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(coursework.configure(denied, initial)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(coursework.preview(denied, id)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    await expect(coursework.configure(denied, initial)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
     const bulk = jest.spyOn(gradeModel, 'bulkWrite');
     const savedRuns: string[] = [];
     let markReads = 0;
-    const countMarkReads: Parameters<ReturnType<Connection['getClient']>['on']>[1] = (event) => {
-      if (event.commandName === 'find' && event.command?.find === gradeModel.collection.name) markReads++;
+    const countMarkReads: Parameters<
+      ReturnType<Connection['getClient']>['on']
+    >[1] = (event) => {
+      if (
+        event.commandName === 'find' &&
+        event.command?.find === gradeModel.collection.name
+      )
+        markReads++;
     };
     connection.getClient().on('commandStarted', countMarkReads);
     try {
       const firstPreview = await coursework.preview(operator, id);
       savedRuns.push(firstPreview.runId);
-      const off = await coursework.configure(operator, { enabled: false, lowIc: false, version: initial.version });
-      await expect(coursework.preview(operator, id)).rejects.toThrow('COURSEWORK_RULES_DISABLED');
-      await expect(coursework.enqueue(operator, id, firstPreview.runId)).rejects.toThrow('COURSEWORK_RULES_DISABLED');
-      const on = await coursework.configure(operator, { enabled: true, lowIc: true, version: off.version });
-      await expect(coursework.configure(operator, { enabled: true, lowIc: false, version: off.version })).rejects.toThrow('COURSEWORK_SETTINGS_CHANGED');
-      await expect(coursework.enqueue(operator, id, firstPreview.runId)).rejects.toThrow('COURSEWORK_PREVIEW_STALE');
+      const off = await coursework.configure(operator, {
+        enabled: false,
+        lowIc: false,
+        version: initial.version,
+      });
+      await expect(coursework.preview(operator, id)).rejects.toThrow(
+        'COURSEWORK_RULES_DISABLED',
+      );
+      await expect(
+        coursework.enqueue(operator, id, firstPreview.runId),
+      ).rejects.toThrow('COURSEWORK_RULES_DISABLED');
+      const on = await coursework.configure(operator, {
+        enabled: true,
+        lowIc: true,
+        version: off.version,
+      });
+      await expect(
+        coursework.configure(operator, {
+          enabled: true,
+          lowIc: false,
+          version: off.version,
+        }),
+      ).rejects.toThrow('COURSEWORK_SETTINGS_CHANGED');
+      await expect(
+        coursework.enqueue(operator, id, firstPreview.runId),
+      ).rejects.toThrow('COURSEWORK_PREVIEW_STALE');
       markReads = 0;
       const started = performance.now();
       const preview = await coursework.preview(operator, id);
       const previewMs = performance.now() - started;
       savedRuns.push(preview.runId);
-      expect(preview).toMatchObject({ pages: 61, totalBatches: 13, counts: { change: 3000, protected: 1 } });
+      expect(preview).toMatchObject({
+        pages: 61,
+        totalBatches: 13,
+        counts: { change: 3000, protected: 1 },
+      });
       expect(markReads).toBe(13);
-      const last = await coursework.status(operator, id, preview.runId, 0, { search: users[3000].studentCode.toLowerCase(), status: 'change' });
-      expect(last).toMatchObject({ filteredCount: 1, pages: 1, rows: [{ studentCode: users[3000].studentCode }] });
-      const protectedMarks = await coursework.status(operator, id, preview.runId, 0, { status: 'protected' });
-      expect(protectedMarks.rows.map(({ studentCode }) => studentCode)).toEqual([users[0].studentCode]);
-      expect(preview.rows.find((row) => row.studentId.equals(users[2]._id))?.calculation)
-        .toMatchObject({
-          base: 18, score: 18, upgrade: 0, total: 71, letterGrade: 'C+',
-          explanation: {
-            initialTotal: 71,
-            boost: { reason: 'already_passing', threshold: 50 },
-            upgrade: { reason: 'grade_gap', required: 4, targetGrade: 'B' },
-          },
-        });
-      await gradeModel.updateOne({ ...scope, studentId: users[1]._id, examType: 'final' }, { $set: { grade: 28 }, $inc: { rev: 1 } });
+      const last = await coursework.status(operator, id, preview.runId, 0, {
+        search: users[3000].studentCode.toLowerCase(),
+        status: 'change',
+      });
+      expect(last).toMatchObject({
+        filteredCount: 1,
+        pages: 1,
+        rows: [{ studentCode: users[3000].studentCode }],
+      });
+      const protectedMarks = await coursework.status(
+        operator,
+        id,
+        preview.runId,
+        0,
+        { status: 'protected' },
+      );
+      expect(protectedMarks.rows.map(({ studentCode }) => studentCode)).toEqual(
+        [users[0].studentCode],
+      );
+      expect(
+        preview.rows.find((row) => row.studentId.equals(users[2]._id))
+          ?.calculation,
+      ).toMatchObject({
+        base: 18,
+        score: 18,
+        upgrade: 0,
+        total: 71,
+        letterGrade: 'C+',
+        explanation: {
+          initialTotal: 71,
+          boost: { reason: 'already_passing', threshold: 50 },
+          upgrade: { reason: 'grade_gap', required: 4, targetGrade: 'B' },
+        },
+      });
+      await gradeModel.updateOne(
+        { ...scope, studentId: users[1]._id, examType: 'final' },
+        { $set: { grade: 28 }, $inc: { rev: 1 } },
+      );
       const queued = await coursework.enqueue(operator, id, preview.runId);
       expect(queued.state).toBe('queued');
-      await coursework.configure(operator, { enabled: true, lowIc: false, version: on.version });
+      await coursework.configure(operator, {
+        enabled: true,
+        lowIc: false,
+        version: on.version,
+      });
       const applyStarted = performance.now();
       markReads = 0;
       await coursework.processQueued();
-      expect(await coursework.status(operator, id, preview.runId, 0)).toMatchObject({ state: 'queued', processedBatches: 8 });
+      expect(
+        await coursework.status(operator, id, preview.runId, 0),
+      ).toMatchObject({ state: 'queued', processedBatches: 8 });
       await coursework.processQueued();
       const applyMs = performance.now() - applyStarted;
-      expect(await coursework.status(operator, id, preview.runId, 0))
-        .toMatchObject({ state: 'applied', applied: 2999, stale: 1, processedBatches: 13 });
-      expect(await coursework.status(operator, id, preview.runId, 0, { status: 'stale' }))
-        .toMatchObject({ filteredCount: 1, rows: [{ studentCode: users[1].studentCode, displayStatus: 'stale' }] });
-      expect(await coursework.status(operator, id, preview.runId, 0, { status: 'saved' }))
-        .toMatchObject({ filteredCount: 2999 });
+      expect(
+        await coursework.status(operator, id, preview.runId, 0),
+      ).toMatchObject({
+        state: 'applied',
+        applied: 2999,
+        stale: 1,
+        processedBatches: 13,
+      });
+      expect(
+        await coursework.status(operator, id, preview.runId, 0, {
+          status: 'stale',
+        }),
+      ).toMatchObject({
+        filteredCount: 1,
+        rows: [{ studentCode: users[1].studentCode, displayStatus: 'stale' }],
+      });
+      expect(
+        await coursework.status(operator, id, preview.runId, 0, {
+          status: 'saved',
+        }),
+      ).toMatchObject({ filteredCount: 2999 });
       expect(bulk).toHaveBeenCalledTimes(13);
       expect(markReads).toBe(13);
-      expect(await gradeModel.countDocuments({ ...scope, examType: 'coursework', 'courseworkCalculation.runId': preview.runId })).toBe(2999);
-      expect(await gradeModel.findOne({ ...scope, examType: 'coursework', studentId: users[0]._id })).toMatchObject({ grade: 11, rev: 1 });
-      expect(await gradeModel.countDocuments({ ...scope, examType: 'coursework', isPublished: true })).toBe(0);
-      expect(await auditModel.countDocuments({ ...scope, reason: 'Automatic coursework' })).toBe(2999);
+      expect(
+        await gradeModel.countDocuments({
+          ...scope,
+          examType: 'coursework',
+          'courseworkCalculation.runId': preview.runId,
+        }),
+      ).toBe(2999);
+      expect(
+        await gradeModel.findOne({
+          ...scope,
+          examType: 'coursework',
+          studentId: users[0]._id,
+        }),
+      ).toMatchObject({ grade: 11, rev: 1 });
+      expect(
+        await gradeModel.countDocuments({
+          ...scope,
+          examType: 'coursework',
+          isPublished: true,
+        }),
+      ).toBe(0);
+      expect(
+        await auditModel.countDocuments({
+          ...scope,
+          reason: 'Automatic coursework',
+        }),
+      ).toBe(2999);
       const retry = await coursework.enqueue(operator, id, preview.runId);
       expect(retry.state).toBe('applied');
       const refreshed = await coursework.preview(operator, id);
       savedRuns.push(refreshed.runId);
-      expect(refreshed.counts).toMatchObject({ unchanged: 2999, change: 1, protected: 1 });
+      expect(refreshed.counts).toMatchObject({
+        unchanged: 2999,
+        change: 1,
+        protected: 1,
+      });
       await coursework.enqueue(operator, id, refreshed.runId);
       await coursework.processQueued();
       await coursework.processQueued();
-      await gradeModel.collection.updateMany(scope, [{ $set: { controlApprovedRev: '$rev' } }]);
-      await connection.models.ControlSheet.collection.updateMany(scope, { $set: { workflowState: 'APPROVED' } });
-      const final = await connection.model('ControlSheet').findOne({ ...scope, component: 'final' }).lean<ControlSheet & { _id: Types.ObjectId }>();
+      await gradeModel.collection.updateMany(scope, [
+        { $set: { controlApprovedRev: '$rev' } },
+      ]);
+      await connection.models.ControlSheet.collection.updateMany(scope, {
+        $set: { workflowState: 'APPROVED' },
+      });
+      const final = await connection
+        .model('ControlSheet')
+        .findOne({ ...scope, component: 'final' })
+        .lean<ControlSheet & { _id: Types.ObjectId }>();
       const store = new ControlReleaseStore(connection);
       const result = await store.preview(final!);
-      expect(result.results.find((entry) => entry.studentId.equals(users[2]._id))?.result)
-        .toMatchObject({ official: true, total: 71, letterGrade: 'C+', gradePoints: 2.7 });
-      await gradeModel.updateOne({ ...scope, studentId: users[2]._id, examType: 'final' }, { $set: { grade: 28 }, $inc: { rev: 1, controlApprovedRev: 1 } });
-      await expect(store.preview(final!)).rejects.toThrow('COURSEWORK_RECALCULATION_REQUIRED');
-      console.info(`Coursework 3001: preview ${Math.round(previewMs)} ms / 13 mark reads; apply ${Math.round(applyMs)} ms / 13 mark reads and write batches (local fixture)`);
+      expect(
+        result.results.find((entry) => entry.studentId.equals(users[2]._id))
+          ?.result,
+      ).toMatchObject({
+        official: true,
+        total: 71,
+        letterGrade: 'C+',
+        gradePoints: 2.7,
+      });
+      await gradeModel.updateOne(
+        { ...scope, studentId: users[2]._id, examType: 'final' },
+        { $set: { grade: 28 }, $inc: { rev: 1, controlApprovedRev: 1 } },
+      );
+      await expect(store.preview(final!)).rejects.toThrow(
+        'COURSEWORK_RECALCULATION_REQUIRED',
+      );
+      console.info(
+        `Coursework 3001: preview ${Math.round(previewMs)} ms / 13 mark reads; apply ${Math.round(applyMs)} ms / 13 mark reads and write batches (local fixture)`,
+      );
     } finally {
       connection.getClient().removeListener('commandStarted', countMarkReads);
       bulk.mockRestore();
       const ids = savedRuns.map((runId) => new Types.ObjectId(runId));
-      await connection.db!.collection('control_coursework_batches').deleteMany({ runId: { $in: ids } });
-      await connection.db!.collection('control_coursework_runs').deleteMany({ _id: { $in: ids } });
-      await connection.db!.collection('control_coursework_settings').deleteOne({ updatedBy: new Types.ObjectId(operator._id) });
+      await connection
+        .db!.collection('control_coursework_batches')
+        .deleteMany({ runId: { $in: ids } });
+      await connection
+        .db!.collection('control_coursework_runs')
+        .deleteMany({ _id: { $in: ids } });
+      await connection
+        .db!.collection('control_coursework_settings')
+        .deleteOne({ updatedBy: new Types.ObjectId(operator._id) });
     }
   }, 120000);
 });

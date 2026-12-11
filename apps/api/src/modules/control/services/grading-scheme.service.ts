@@ -71,7 +71,8 @@ export class GradingSchemeService {
       semester,
       version: stored?.version ?? 0,
       courseworkAttendanceMax: stored?.courseworkAttendanceMax ?? 5,
-      courseworkQuizzesMax: CONTROL_COURSEWORK_MAX - (stored?.courseworkAttendanceMax ?? 5),
+      courseworkQuizzesMax:
+        CONTROL_COURSEWORK_MAX - (stored?.courseworkAttendanceMax ?? 5),
       frozenAt: stored?.frozenAt ?? null,
       components,
     };
@@ -97,7 +98,10 @@ export class GradingSchemeService {
       const byKey = new Map<ControlComponentKey, number>();
       for (const comp of scheme.components ?? []) {
         if (typeof comp.max === 'number' && Number.isFinite(comp.max)) {
-          byKey.set(comp.key, comp.key === 'coursework' ? CONTROL_COURSEWORK_MAX : comp.max);
+          byKey.set(
+            comp.key,
+            comp.key === 'coursework' ? CONTROL_COURSEWORK_MAX : comp.max,
+          );
         }
       }
       result.set(String(scheme.courseId), byKey);
@@ -214,7 +218,9 @@ export class GradingSchemeService {
         );
       }
       if (input.key === 'coursework' && input.max !== CONTROL_COURSEWORK_MAX)
-        throw new BadRequestException(`Coursework maximum must be ${CONTROL_COURSEWORK_MAX}`);
+        throw new BadRequestException(
+          `Coursework maximum must be ${CONTROL_COURSEWORK_MAX}`,
+        );
       if (input.step > input.max) {
         throw new BadRequestException('Step cannot exceed the maximum mark');
       }
@@ -374,7 +380,8 @@ export class GradingSchemeService {
       courseworkAttendanceMax:
         dto.courseworkAttendanceMax ?? before.courseworkAttendanceMax,
       courseworkQuizzesMax:
-        CONTROL_COURSEWORK_MAX - (dto.courseworkAttendanceMax ?? before.courseworkAttendanceMax),
+        CONTROL_COURSEWORK_MAX -
+        (dto.courseworkAttendanceMax ?? before.courseworkAttendanceMax),
     };
   }
 }

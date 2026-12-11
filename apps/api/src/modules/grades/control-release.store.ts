@@ -1059,7 +1059,7 @@ export class ControlReleaseStore {
             )
           )
             withdrawnScopes.add(
-              `${request.courseId}|${registration.academicYear}|${registration.semester}`,
+              `${request.courseId.toHexString()}|${registration.academicYear}|${registration.semester}`,
             );
         }
       }
@@ -1094,7 +1094,7 @@ export class ControlReleaseStore {
     );
     for (const release of releases)
       for (const mark of release.marks) {
-        const courseTerm = `${mark.courseId}|${mark.academicYear}|${mark.semester}`;
+        const courseTerm = `${mark.courseId.toHexString()}|${mark.academicYear}|${mark.semester}`;
         if (withdrawnScopes.has(courseTerm) !== (mark.status === 'withdrawn'))
           continue;
         if (

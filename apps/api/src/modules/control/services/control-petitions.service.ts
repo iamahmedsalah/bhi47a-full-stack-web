@@ -803,7 +803,9 @@ export class ControlPetitionsService {
             };
 
             const unsetPayload: Record<string, unknown> = {
-              ...(petition.component === 'coursework' ? { courseworkCalculation: '' } : {}),
+              ...(petition.component === 'coursework'
+                ? { courseworkCalculation: '' }
+                : {}),
               ...(!keepApproved ? { controlApprovedRev: '' } : {}),
               ...(petition.component !== 'coursework' ||
               score === null ||

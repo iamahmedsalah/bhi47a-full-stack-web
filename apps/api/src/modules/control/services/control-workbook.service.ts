@@ -410,7 +410,11 @@ export class ControlWorkbookService {
           ? [entry?.rev ?? 0]
           : [
               component === 'final' && row.withdrawal === 'approved'
-                ? STATUS_ARABIC_LABELS[row.withdrawalKind === 'military' ? 'military_withdrawal' : 'withdrawn']
+                ? STATUS_ARABIC_LABELS[
+                    row.withdrawalKind === 'military'
+                      ? 'military_withdrawal'
+                      : 'withdrawn'
+                  ]
                 : entry?.status
                   ? STATUS_ARABIC_LABELS[entry.status]
                   : '',
@@ -1151,7 +1155,11 @@ export class ControlWorkbookService {
         continue;
       const localizedStatus =
         row.withdrawal === 'approved'
-          ? STATUS_ARABIC_LABELS[row.withdrawalKind === 'military' ? 'military_withdrawal' : 'withdrawn']
+          ? STATUS_ARABIC_LABELS[
+              row.withdrawalKind === 'military'
+                ? 'military_withdrawal'
+                : 'withdrawn'
+            ]
           : active?.status
             ? (STATUS_ARABIC_LABELS[active.status] ?? active.status)
             : '';
@@ -1869,7 +1877,10 @@ export class ControlWorkbookService {
       if (student.notRegistered) {
         if (
           student.withdrawal === 'approved' &&
-          normalizedStatus === (student.withdrawalKind === 'military' ? 'military_withdrawal' : 'withdrawn') &&
+          normalizedStatus ===
+            (student.withdrawalKind === 'military'
+              ? 'military_withdrawal'
+              : 'withdrawn') &&
           importedScore.ok &&
           importedScore.value === null
         )
@@ -1934,7 +1945,8 @@ export class ControlWorkbookService {
         const change: GradeChangeDto = {
           studentId: id,
           withdrawalRequested: true,
-          withdrawalKind: status === 'military_withdrawal' ? 'military' : 'standard',
+          withdrawalKind:
+            status === 'military_withdrawal' ? 'military' : 'standard',
           expectedRev: current?.rev ?? 0,
           opId: randomUUID(),
           reason: typeof row.reason === 'string' ? row.reason : undefined,

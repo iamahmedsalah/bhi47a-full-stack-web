@@ -1421,28 +1421,41 @@ export class RegistrationsService {
         )
       : [];
     return registrations.map(({ controlWithdrawals, ...registration }) => {
-      const registered = new Set(registration.courses.map((code) => code.toUpperCase()));
+      const registered = new Set(
+        registration.courses.map((code) => code.toUpperCase()),
+      );
       const outcomes = [
         ...published
-          .filter((mark) =>
-            mark.officialResult?.letterGrade === 'IC' &&
-            mark.academicYear === registration.academicYear &&
-            mark.semester === registration.semester,
+          .filter(
+            (mark) =>
+              mark.officialResult?.letterGrade === 'IC' &&
+              mark.academicYear === registration.academicYear &&
+              mark.semester === registration.semester,
           )
-          .map(({ courseCode, courseName }) => ({ courseCode, courseName, code: 'IC' as const })),
+          .map(({ courseCode, courseName }) => ({
+            courseCode,
+            courseName,
+            code: 'IC' as const,
+          })),
         ...(controlWithdrawals ?? [])
-          .filter((request) => request.state === 'approved' &&
-            !registered.has(request.courseCode.toUpperCase()),
+          .filter(
+            (request) =>
+              request.state === 'approved' &&
+              !registered.has(request.courseCode.toUpperCase()),
           )
           .map(({ courseCode, courseName, kind }) => ({
             courseCode,
             courseName,
-            code: kind === 'military' ? 'MW' as const : 'W' as const,
+            code: kind === 'military' ? ('MW' as const) : ('W' as const),
           })),
       ];
       return {
         ...registration,
-        courseOutcomes: [...new Map(outcomes.map((item) => [item.courseCode.toUpperCase(), item])).values()],
+        courseOutcomes: [
+          ...new Map(
+            outcomes.map((item) => [item.courseCode.toUpperCase(), item]),
+          ).values(),
+        ],
       };
     });
   }
